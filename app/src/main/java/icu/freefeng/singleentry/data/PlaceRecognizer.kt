@@ -1,0 +1,73 @@
+package icu.freefeng.singleentry.data
+
+import java.util.Locale
+
+data class RecognizedPlace(val id: Long?, val name: String)
+
+/** Infers a place from a short expense title without overriding a manual choice. */
+object PlaceRecognizer {
+    private val aliases = linkedMapOf(
+        "肯德基" to listOf("肯德基", "kfc"),
+        "麦当劳" to listOf("麦当劳", "mcdonalds", "mcdonald"),
+        "必胜客" to listOf("必胜客", "pizzahut", "pizza hut"),
+        "老乡鸡" to listOf("老乡鸡"),
+        "汉堡王" to listOf("汉堡王", "burgerking", "burger king"),
+        "德克士" to listOf("德克士", "dicos"),
+        "华莱士" to listOf("华莱士"),
+        "塔斯汀中国汉堡" to listOf("塔斯汀", "tastien"),
+        "海底捞" to listOf("海底捞"),
+        "星巴克" to listOf("星巴克", "starbucks"),
+        "瑞幸咖啡" to listOf("瑞幸", "luckin"),
+        "库迪咖啡" to listOf("库迪", "cotti"),
+        "蜜雪冰城" to listOf("蜜雪冰城", "蜜雪"),
+        "霸王茶姬" to listOf("霸王茶姬", "chagee"),
+        "喜茶" to listOf("喜茶", "heytea"),
+        "奈雪的茶" to listOf("奈雪的茶", "奈雪", "nayuki"),
+        "大润发" to listOf("大润发", "rtmart", "rt-mart"),
+        "沃尔玛" to listOf("沃尔玛", "walmart"),
+        "永辉超市" to listOf("永辉超市", "永辉"),
+        "盒马鲜生" to listOf("盒马鲜生", "盒马")
+    )
+
+    fun recognize(title: String, savedPlaces: List<Place>): RecognizedPlace? {
+        val normalizedTitle = normalize(title)
+        if (normalizedTitle.isBlank()) return null
+
+        // A user's own place name has priority. Longest match avoids picking a
+        // generic branch when a more precise saved branch is present.
+        savedPlaces.asSequence()
+            .map { it to normalize(it.name) }
+            .filter { (_, key) -> key.length >= 2 && normalizedTitle.contains(key) }
+            .maxByOrNull { (_, key) -> key.length }
+            ?.first
+            ?.let { return RecognizedPlace(it.id.takeIf { id -> id > 0 }, it.name) }
+
+        aliases.forEach { (canonical, words) ->
+            if (words.any { normalizedTitle.contains(normalize(it)) }) {
+                val saved = savedPlaces.firstOrNull { place ->
+                    val savedName = normalize(place.name)
+                    savedName.contains(normalize(canonical)) || words.any { savedName.contains(normalize(it)) }
+                }
+                return saved?.let { RecognizedPlace(it.id.takeIf { id -> id > 0 }, it.name) }
+                    ?: RecognizedPlace(null, canonical)
+            }
+        }
+
+        // The built-in catalogue covers hundreds of additional local and
+        // national restaurants. Prefer the longest name to avoid partial hits.
+        val catalog = PlaceCatalog.entries.asSequence()
+            .map { it to normalize(it.name) }
+            .filter { (_, key) -> key.length >= 3 && normalizedTitle.contains(key) }
+            .maxByOrNull { (_, key) -> key.length }
+            ?.first ?: return null
+        val saved = savedPlaces.firstOrNull {
+            it.kind == catalog.kind && normalize(it.name).contains(normalize(catalog.name))
+        }
+        return saved?.let { RecognizedPlace(it.id.takeIf { id -> id > 0 }, it.name) }
+            ?: RecognizedPlace(null, catalog.name)
+    }
+
+    private fun normalize(value: String): String = value
+        .lowercase(Locale.ROOT)
+        .replace(Regex("[\\s·•._()（）【】\\[\\]{}'\"-]+"), "")
+}

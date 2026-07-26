@@ -1,0 +1,60 @@
+package icu.freefeng.singleentry.data
+
+object EntryClassifier {
+    private val expenseRules = linkedMapOf(
+        "vpn" to listOf("vpn", "梯子", "机场订阅", "机场节点", "代理订阅", "代理服务", "科学上网", "翻墙"),
+        "token" to listOf("token", "api", "chatgpt", "gpt", "claude", "deepseek", "mimo", "中转站", "算力", "模型"),
+        "drink" to listOf("奶茶", "果茶", "咖啡", "拿铁", "美式", "瑞幸", "星巴克", "甜啦啦", "蜜雪冰城", "霸王茶姬", "古茗", "茶百道", "沪上阿姨", "益禾堂", "一点点", "饮料", "可乐", "雪碧", "气泡水", "豆浆", "酸奶"),
+        "fruit" to listOf("水果", "西瓜", "苹果", "香蕉", "橙", "柚", "草莓", "芒果", "葡萄", "哈密瓜", "榴莲", "荔枝"),
+        "junk_food" to listOf("泡面", "方便面", "方便粉丝", "辣条", "无骨鸡爪", "瓦味鸡爪", "即食鸡爪", "魔芋爽"),
+        "snack" to listOf("零食", "雪糕", "冰淇淋", "薯片", "饼干", "曲奇", "糖果", "软糖", "巧克力", "果冻", "布丁", "瓜子", "坚果"),
+        "furniture" to listOf("家具", "桌子", "餐桌", "书桌", "椅子", "沙发", "床垫", "衣柜", "书柜", "书架", "茶几", "床头柜"),
+        "tools" to listOf("工具", "螺丝刀", "扳手", "钳子", "电钻", "锤子", "卷尺", "美工刀", "工具箱", "螺丝钉"),
+        "laundry" to listOf("洗衣机洗衣", "洗衣服", "自助洗衣", "洗衣店", "洗鞋", "刷鞋", "干洗", "烘干衣服", "烘衣服", "衣物烘干"),
+        "appliance" to listOf("家电", "冰箱", "空调", "洗衣机", "电视机", "热水器", "电饭煲", "微波炉", "电磁炉", "空气炸锅", "吹风机", "电风扇", "吸尘器", "加湿器", "净水器"),
+        "tableware" to listOf("餐具", "饭碗", "汤碗", "盘子", "餐盘", "筷子", "勺子", "汤勺", "叉子", "玻璃杯", "马克杯", "保温杯", "水杯"),
+        "tissue" to listOf("纸巾", "卫生纸", "抽纸", "卷纸", "厨房纸", "湿巾", "手帕纸", "棉柔巾"),
+        "mobile" to listOf("话费", "流量包", "手机充值", "通信费", "电话费"),
+        "membership" to listOf("会员", "vip", "续费", "月卡", "季卡", "年卡"),
+        "clothing" to listOf("衣服", "上衣", "外套", "卫衣", "衬衫", "裤子", "短裤", "裙子", "袜子", "内衣", "内裤", "文胸", "睡衣", "鞋子", "运动鞋", "帽子", "围巾", "服装"),
+        "medical" to listOf("医院", "挂号", "诊所", "体检", "牙科", "眼科", "药", "药品", "药店", "碘伏", "棉签", "创可贴", "绷带", "纱布", "口罩", "体温计", "血压计", "医用"),
+        "digital" to listOf("照相机", "相机", "电脑", "笔记本电脑", "手机", "耳机", "键盘", "鼠标", "u盘", "优盘", "硬盘", "平板", "显示器", "充电器", "数据线", "充电宝", "数码"),
+        "skincare" to listOf("护肤", "面膜", "精华", "爽肤水", "乳液", "面霜", "防晒", "洁面", "洗面奶", "眼霜", "卸妆", "化妆水", "口红", "粉底"),
+        "haircut" to listOf("理发", "剪发", "烫发", "染发", "洗剪吹", "发型设计"),
+        "shower" to listOf("淋浴", "洗澡", "浴室", "澡堂", "澡票", "浴资"),
+        "daily" to listOf("卫生巾", "护垫", "洗衣液", "洗发", "沐浴", "牙膏", "牙刷", "清洁", "日用品"),
+        "meal" to listOf(
+            "餐", "饭", "面", "凉皮", "米线", "米粉", "螺蛳粉", "麻辣烫", "火锅", "外卖", "食堂", "饭店",
+            "老乡鸡", "kfc", "肯德基", "麦当劳", "mcdonald", "必胜客", "pizzahut", "pizza hut", "汉堡王", "德克士", "华莱士", "塔斯汀",
+            "海底捞", "烧烤", "烤肉", "鸡腿", "包子", "饺子", "馄饨", "卷馍", "格拉条", "粉鸡", "牛肉汤"
+        ),
+        "transport" to listOf("公交", "地铁", "打车", "滴滴", "出租车", "高铁", "火车", "机票", "车票", "加油", "停车", "过路费", "共享单车"),
+        "study" to listOf("书", "教材", "课程", "考试", "报名费", "文具", "本子", "笔", "打印", "论文", "词汇"),
+        "housing" to listOf("房租", "物业", "水费", "电费", "燃气", "宽带", "网费", "维修"),
+        "shopping" to listOf("手机壳", "饰品", "淘宝", "京东", "拼多多", "快递", "超市", "购物"),
+        "travel" to listOf("旅游", "旅行", "景区", "景点", "酒店", "民宿", "度假", "跟团", "行李", "旅行社"),
+        "lottery" to listOf("彩票", "体育彩票", "福利彩票", "体彩", "福彩", "刮刮乐", "足彩", "双色球", "大乐透"),
+        "fun" to listOf("电影", "游戏", "ktv", "娱乐", "演出")
+    )
+
+    private val incomeRules = linkedMapOf(
+        "salary" to listOf("工资", "薪资", "薪水"),
+        "part_time" to listOf("兼职", "劳务"),
+        "tutoring" to listOf("家教", "补课"),
+        "lottery" to listOf("彩票", "体彩", "中奖"),
+        "scholarship" to listOf("奖学金", "助学金"),
+        "refund" to listOf("退款", "退货", "返现"),
+        "gift" to listOf("红包", "礼金", "转账"),
+        "investment" to listOf("理财", "利息", "投资", "分红", "基金"),
+        "allowance" to listOf("零花钱", "生活费")
+    )
+
+    fun classifyExpense(text: String): String = classify(text, expenseRules) ?: "other"
+
+    fun classifyIncome(text: String): String? = classify(text, incomeRules)
+
+    private fun classify(text: String, rules: Map<String, List<String>>): String? {
+        val normalized = text.lowercase()
+        return rules.entries.firstOrNull { (_, keywords) -> keywords.any(normalized::contains) }?.key
+    }
+}

@@ -1,0 +1,597 @@
+package icu.freefeng.singleentry.ui.screens
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.PinDrop
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import icu.freefeng.singleentry.ui.GlassAlertDialog
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import icu.freefeng.singleentry.DataTransferState
+import icu.freefeng.singleentry.BillImportState
+import icu.freefeng.singleentry.UpdateState
+import icu.freefeng.singleentry.SharedBillState
+import icu.freefeng.singleentry.MoreFeatureAction
+import icu.freefeng.singleentry.MoreFeatureState
+import icu.freefeng.singleentry.R
+import icu.freefeng.singleentry.data.AppPreferences
+import icu.freefeng.singleentry.data.LedgerEntry
+import icu.freefeng.singleentry.data.Place
+import icu.freefeng.singleentry.data.RecycleBinEntry
+import icu.freefeng.singleentry.ui.LocalLayoutScale
+import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private enum class ProfilePage { HOME, PLACES, BUDGET, PERSONALIZATION, MORE, DATA, RECYCLE_BIN, ABOUT }
+
+private val financeQuotes = listOf(
+    "先照顾好今天的每一笔，明天就会更从容",
+    "把钱花在真正在意的地方",
+    "清楚地记录，是安心生活的开始",
+    "收入有方向，支出有分寸",
+    "不追求每笔完美，只让每笔都明白",
+    "留一点余地，也给生活留一点轻松",
+    "小钱认真记，大目标慢慢靠近",
+    "会管理当下，也会拥有未来",
+    "预算不是束缚，是给喜欢的事留位置",
+    "今天比昨天更懂自己的钱"
+)
+
+@Composable
+fun ProfileScreen(
+    entries: List<LedgerEntry>,
+    places: List<Place>,
+    preferences: AppPreferences,
+    updateState: UpdateState,
+    dataTransferState: DataTransferState,
+    billImportState: BillImportState,
+    sharedBillState: SharedBillState,
+    recycleBinEntries: List<RecycleBinEntry>,
+    onSavePlace: (Place) -> Unit,
+    onDeletePlace: (Place) -> Unit,
+    onPreferencesChanged: (AppPreferences) -> Unit,
+    onCheckUpdates: () -> Unit,
+    onBackup: () -> Unit,
+    onImportBackup: (Uri) -> Unit,
+    onPrepareBillFile: (Uri) -> Unit,
+    onPrepareBillText: (String) -> Unit,
+    onSetBillImportDate: (Long) -> Unit,
+    onConfirmBillImport: () -> Unit,
+    onDismissBillImport: () -> Unit,
+    onExportPdf: (String) -> Unit,
+    onExportExcel: (String) -> Unit,
+    onExportMarkdown: (String) -> Unit,
+    onShareBill: (String, String, Long, Long) -> Unit,
+    onReceiveSharedBill: (String, String) -> Unit,
+    onDismissSharedMessage: () -> Unit,
+    onRestoreRecycleBinEntry: (Long) -> Unit,
+    onClearRecycleBin: () -> Unit,
+    onClearEntries: () -> Unit,
+    onDismissDataMessage: () -> Unit,
+    moreFeatureState: MoreFeatureState,
+    onPreviewMoreFeature: (MoreFeatureAction) -> Unit,
+    onConfirmMoreFeature: () -> Unit,
+    onCancelMoreFeature: () -> Unit,
+    onDismissMoreFeature: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var page by rememberSaveable { mutableStateOf(ProfilePage.HOME) }
+    val backHome = { page = ProfilePage.HOME }
+    val goBack = {
+        page = if (page == ProfilePage.RECYCLE_BIN) ProfilePage.DATA else ProfilePage.HOME
+    }
+    BackHandler(enabled = page != ProfilePage.HOME, onBack = goBack)
+
+    AnimatedContent(
+        targetState = page,
+        modifier = modifier.fillMaxSize(),
+        transitionSpec = {
+            if (targetState == ProfilePage.HOME) {
+                (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { it / 5 } + fadeOut())
+            } else {
+                (slideInHorizontally { it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { -it / 5 } + fadeOut())
+            }
+        },
+        label = "profile_page_transition"
+    ) { current ->
+        when (current) {
+            ProfilePage.HOME -> ProfileHome(
+                entries = entries,
+                places = places,
+                preferences = preferences,
+                onPreferencesChanged = onPreferencesChanged,
+                onOpenPlaces = { page = ProfilePage.PLACES },
+                onOpenBudget = { page = ProfilePage.BUDGET },
+                onOpenPersonalization = { page = ProfilePage.PERSONALIZATION },
+                onOpenMore = { page = ProfilePage.MORE },
+                onOpenData = { page = ProfilePage.DATA },
+                onOpenAbout = { page = ProfilePage.ABOUT }
+            )
+            ProfilePage.PLACES -> PlaceManagerScreen(places, backHome, onSavePlace, onDeletePlace)
+            ProfilePage.BUDGET -> BudgetManagementScreen(entries, preferences, backHome, onPreferencesChanged)
+            ProfilePage.PERSONALIZATION -> PersonalizationScreen(preferences, backHome, onPreferencesChanged)
+            ProfilePage.MORE -> MoreFeaturesScreen(
+                state = moreFeatureState,
+                onBack = backHome,
+                onPreview = onPreviewMoreFeature,
+                onConfirm = onConfirmMoreFeature,
+                onCancel = onCancelMoreFeature,
+                onDismissState = onDismissMoreFeature
+            )
+            ProfilePage.DATA -> SoftwareDataScreen(
+                entries = entries,
+                dataTransferState = dataTransferState,
+                billImportState = billImportState,
+                sharedBillState = sharedBillState,
+                onBack = backHome,
+                onBackup = onBackup,
+                onImportBackup = onImportBackup,
+                onPrepareBillFile = onPrepareBillFile,
+                onPrepareBillText = onPrepareBillText,
+                onSetBillImportDate = onSetBillImportDate,
+                onConfirmBillImport = onConfirmBillImport,
+                onDismissBillImport = onDismissBillImport,
+                onExportPdf = onExportPdf,
+                onExportExcel = onExportExcel,
+                onExportMarkdown = onExportMarkdown,
+                onShareBill = onShareBill,
+                onReceiveSharedBill = onReceiveSharedBill,
+                onDismissSharedMessage = onDismissSharedMessage,
+                recycleBinCount = recycleBinEntries.size,
+                onOpenRecycleBin = { page = ProfilePage.RECYCLE_BIN },
+                onClearEntries = onClearEntries,
+                onDismissMessage = onDismissDataMessage
+            )
+            ProfilePage.RECYCLE_BIN -> RecycleBinScreen(
+                entries = recycleBinEntries,
+                onBack = { page = ProfilePage.DATA },
+                onRestore = onRestoreRecycleBinEntry,
+                onClear = onClearRecycleBin
+            )
+            ProfilePage.ABOUT -> AboutSingleEntryScreen(
+                preferences = preferences,
+                updateState = updateState,
+                onBack = backHome,
+                onPreferencesChanged = onPreferencesChanged,
+                onCheckUpdates = onCheckUpdates
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileHome(
+    entries: List<LedgerEntry>,
+    places: List<Place>,
+    preferences: AppPreferences,
+    onPreferencesChanged: (AppPreferences) -> Unit,
+    onOpenPlaces: () -> Unit,
+    onOpenBudget: () -> Unit,
+    onOpenPersonalization: () -> Unit,
+    onOpenMore: () -> Unit,
+    onOpenData: () -> Unit,
+    onOpenAbout: () -> Unit
+) {
+    val scale = LocalLayoutScale.current
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    var editProfile by remember { mutableStateOf(false) }
+    var financeQuote by remember { mutableStateOf(financeQuotes.random()) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) {
+                financeQuote = financeQuotes.filterNot { it == financeQuote }.random()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val avatarLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            val storedUri = withContext(Dispatchers.IO) { storeProfileImage(context, uri) }
+            storedUri?.let { onPreferencesChanged(preferences.copy(profileImageUri = it)) }
+        }
+    }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Text(
+            text = "我",
+            modifier = Modifier.padding(
+                start = 18.dp * scale,
+                top = 16.dp * scale,
+                end = 18.dp * scale,
+                bottom = 10.dp * scale
+            ),
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.ExtraBold
+        )
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f).elasticVerticalOverscroll(maxTravel = 56.dp),
+            contentPadding = PaddingValues(18.dp * scale, 2.dp * scale, 18.dp * scale, 120.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp * scale)
+        ) {
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth().clickable { editProfile = true },
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 16.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        ProfileAvatar(
+                            imageUri = preferences.profileImageUri,
+                            avatarIndex = preferences.profileAvatar,
+                            modifier = Modifier.clickable {
+                                avatarLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                        )
+                        Column(
+                            Modifier.weight(1f).padding(start = 12.dp).clickable { editProfile = true }
+                        ) {
+                            Text(preferences.profileName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                            Text(
+                                financeQuote,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.68f)
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 7.dp, top = 14.dp, end = 7.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("累计笔数 ${entries.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f))
+                        Text("常去地点 ${places.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f))
+                    }
+                }
+            }
+        }
+        item { SectionTitle("账本") }
+        item {
+            SettingsCard {
+                SettingsRow(Icons.Rounded.PinDrop, "常去地点", "", onOpenPlaces)
+                SettingsDivider()
+                SettingsRow(
+                    Icons.Rounded.AccountBalanceWallet,
+                    "每月预算",
+                    "",
+                    onOpenBudget
+                )
+                SettingsDivider()
+                SettingsRow(Icons.Rounded.Style, "个性化", "", onOpenPersonalization)
+            }
+        }
+        item { SectionTitle("应用") }
+        item {
+            SettingsCard {
+                SettingsRow(Icons.Rounded.CloudSync, "软件数据", "", onOpenData)
+                SettingsDivider()
+                SettingsRow(Icons.Rounded.Star, "更多功能", "", onOpenMore)
+            }
+        }
+        item { SectionTitle("关于") }
+        item {
+            SettingsCard {
+                SettingsRow(Icons.Rounded.Info, "关于 single entry", "", onOpenAbout)
+            }
+        }
+        item {
+            Text(
+                "single entry · 让每一笔都有温度",
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                color = MaterialTheme.colorScheme.outline,
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+        }
+        }
+    }
+
+    if (editProfile) {
+        ProfileEditorDialog(
+            preferences = preferences,
+            onDismiss = { editProfile = false },
+            onSave = { onPreferencesChanged(it); editProfile = false }
+        )
+    }
+
+}
+
+private val builtInAvatars = listOf(
+    R.drawable.avatar_fox,
+    R.drawable.avatar_cat,
+    R.drawable.avatar_capybara,
+    R.drawable.avatar_whale,
+    R.drawable.avatar_red_panda,
+    R.drawable.avatar_crane
+)
+
+@Composable
+private fun ProfileAvatar(imageUri: String, avatarIndex: Int, modifier: Modifier = Modifier) {
+    val bitmap by rememberProfileBitmap(imageUri)
+    Surface(
+        modifier = modifier.size(58.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+        shadowElevation = 3.dp
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap!!,
+                contentDescription = "头像",
+                modifier = Modifier.fillMaxSize().clip(CircleShape),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            Image(
+                painter = painterResource(builtInAvatars.getOrElse(avatarIndex) { builtInAvatars.first() }),
+                contentDescription = "内置头像",
+                modifier = Modifier.fillMaxSize().clip(CircleShape),
+                contentScale = ContentScale.Crop
+            )
+        }
+    }
+}
+
+private fun storeProfileImage(context: Context, sourceUri: Uri): String? = runCatching {
+    val target = File(context.filesDir, "profile_avatar_${System.currentTimeMillis()}.img")
+    val input = context.contentResolver.openInputStream(sourceUri) ?: return null
+    input.use { source -> target.outputStream().use { destination -> source.copyTo(destination) } }
+    context.filesDir.listFiles()
+        ?.filter { it != target && it.name.startsWith("profile_avatar") }
+        ?.forEach { it.delete() }
+    Uri.fromFile(target).toString()
+}.getOrNull()
+
+@Composable
+private fun rememberProfileBitmap(uriText: String): androidx.compose.runtime.State<ImageBitmap?> {
+    val context = LocalContext.current
+    return produceState<ImageBitmap?>(initialValue = null, key1 = uriText) {
+        value = if (uriText.isBlank()) null else withContext(Dispatchers.IO) {
+            runCatching {
+                val uri = Uri.parse(uriText)
+                fun openStream() = if (uri.scheme == "file") {
+                    uri.path?.let { File(it).inputStream() }
+                } else {
+                    context.contentResolver.openInputStream(uri)
+                }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                openStream()?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                var sample = 1
+                while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) sample *= 2
+                val options = BitmapFactory.Options().apply { inSampleSize = sample }
+                openStream()?.use { BitmapFactory.decodeStream(it, null, options) }?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+}
+
+@Composable
+private fun ProfileEditorDialog(
+    preferences: AppPreferences,
+    onDismiss: () -> Unit,
+    onSave: (AppPreferences) -> Unit
+) {
+    var name by remember(preferences.profileName) { mutableStateOf(preferences.profileName) }
+    var avatar by remember(preferences.profileAvatar) { mutableStateOf(preferences.profileAvatar) }
+    var clearPhoto by remember { mutableStateOf(false) }
+    var closing by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val scope = rememberCoroutineScope()
+
+    fun finishDialog(action: () -> Unit) {
+        if (closing) return
+        closing = true
+        // Release the text field and IME while the dialog still covers the
+        // page. Otherwise the remaining inset update lands on the page after
+        // the dialog is gone and looks like a small second bounce.
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        scope.launch {
+            delay(120)
+            action()
+        }
+    }
+
+    GlassAlertDialog(
+        onDismissRequest = { finishDialog(onDismiss) },
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("编辑名片") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                Text("内置头像", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                builtInAvatars.chunked(3).forEachIndexed { rowIndex, row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        row.forEachIndexed { columnIndex, drawable ->
+                            val index = rowIndex * 3 + columnIndex
+                            val selected = avatar == index && (clearPhoto || preferences.profileImageUri.isBlank())
+                            Surface(
+                                modifier = Modifier.size(62.dp).clickable { avatar = index; clearPhoto = true },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    if (selected) 3.dp else 1.dp,
+                                    if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)
+                                ),
+                                shadowElevation = if (selected) 3.dp else 1.dp
+                            ) {
+                                Image(
+                                    painter = painterResource(drawable),
+                                    contentDescription = "内置头像 ${index + 1}",
+                                    modifier = Modifier.fillMaxSize().clip(CircleShape),
+                                    contentScale = ContentScale.Crop
+                                )
+                            }
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { if (it.length <= 16) name = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("昵称") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(17.dp)
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank() && !closing,
+                onClick = {
+                    finishDialog {
+                        onSave(
+                            preferences.copy(
+                                profileName = name.trim(),
+                                profileAvatar = avatar,
+                                profileImageUri = if (clearPhoto) "" else preferences.profileImageUri
+                            )
+                        )
+                    }
+                }
+            ) { Text("保存") }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !closing,
+                onClick = { finishDialog(onDismiss) }
+            ) { Text("取消") }
+        }
+    )
+}
+
+@Composable
+fun SectionTitle(text: String) {
+    Text(text, modifier = Modifier.padding(start = 4.dp, top = 3.dp), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) { Column(content = content) }
+}
+
+@Composable
+fun SettingsDivider() {
+    HorizontalDivider(Modifier.padding(start = 68.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
+}
+
+@Composable
+fun SettingsIcon(icon: ImageVector, danger: Boolean = false) {
+    Surface(
+        modifier = Modifier.size(42.dp),
+        shape = RoundedCornerShape(15.dp),
+        color = if (danger) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.40f)
+        else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                icon,
+                null,
+                modifier = Modifier.size(22.dp),
+                tint = if (danger) MaterialTheme.colorScheme.error.copy(alpha = 0.58f)
+                else MaterialTheme.colorScheme.primary.copy(alpha = 0.48f)
+            )
+        }
+    }
+}
+
+@Composable
+fun SettingsRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 15.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SettingsIcon(icon)
+        Column(Modifier.weight(1f).padding(horizontal = 11.dp)) {
+            Text(title, fontWeight = FontWeight.SemiBold)
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Icon(
+            Icons.Rounded.ChevronRight,
+            null,
+            modifier = Modifier.size(21.dp),
+            tint = MaterialTheme.colorScheme.outline.copy(alpha = 0.48f)
+        )
+    }
+}

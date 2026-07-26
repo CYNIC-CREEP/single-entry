@@ -1,0 +1,330 @@
+package icu.freefeng.singleentry.ui
+
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Today
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import icu.freefeng.singleentry.LedgerViewModel
+import icu.freefeng.singleentry.UpdateState
+import icu.freefeng.singleentry.ui.screens.ProfileScreen
+import icu.freefeng.singleentry.ui.screens.AnalysisScreen
+import icu.freefeng.singleentry.ui.screens.TodayScreen
+import kotlinx.coroutines.launch
+
+@Composable
+fun SingleEntryApp(viewModel: LedgerViewModel) {
+    val pagerState = rememberPagerState(pageCount = { 3 })
+    val scope = rememberCoroutineScope()
+    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val view = LocalView.current
+    var ledgerManagerClipboardDay by remember { mutableStateOf<Long?>(null) }
+    BackHandler(enabled = pagerState.currentPage != 0) { scope.launch { pagerState.animateScrollToPage(0) } }
+
+    LaunchedEffect(Unit) {
+        if (viewModel.preferences.autoCheckUpdates) viewModel.checkForUpdates()
+    }
+
+    DisposableEffect(lifecycleOwner, context, view, viewModel.preferences.autoClipboardRecognition) {
+        var lastInspectedText: String? = null
+
+        fun inspectClipboard() {
+            if (!viewModel.preferences.autoClipboardRecognition) return
+            runCatching {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = clipboard.primaryClip ?: return@runCatching
+                if (clip.itemCount > 0) {
+                    val text = clip.getItemAt(0).coerceToText(context)?.toString() ?: return@runCatching
+                    if (text == lastInspectedText) return@runCatching
+                    lastInspectedText = text
+                    viewModel.considerClipboardText(text)
+                }
+            }
+        }
+
+        fun inspectWhenForeground() {
+            if (
+                lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                view.hasWindowFocus()
+            ) {
+                inspectClipboard()
+            }
+        }
+
+        val observer = LifecycleEventObserver { _, event ->
+            // Android 10+ only allows clipboard reads once the app window is actually focused.
+            // ON_RESUME can arrive before that, so post once and let the focus listener below
+            // perform the reliable read when the window becomes interactive.
+            if (event == Lifecycle.Event.ON_RESUME) view.post(::inspectWhenForeground)
+        }
+        val focusListener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
+            if (hasFocus) inspectWhenForeground()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        view.viewTreeObserver.addOnWindowFocusChangeListener(focusListener)
+        view.post(::inspectWhenForeground)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (view.viewTreeObserver.isAlive) {
+                view.viewTreeObserver.removeOnWindowFocusChangeListener(focusListener)
+            }
+        }
+    }
+
+    // Keep the navigation capsule as a true overlay. Reserving Scaffold's
+    // bottom-bar slot painted an opaque rectangular strip around the ellipse on
+    // a few vendor ROMs. The page now continues underneath and every pixel
+    // outside the capsule remains transparent.
+    Box(Modifier.fillMaxSize()) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize(),
+            beyondViewportPageCount = 1,
+            key = { it }
+        ) { page ->
+            if (page == 0) {
+                TodayScreen(
+                    entries = viewModel.entries,
+                    places = viewModel.places,
+                    preferences = viewModel.preferences,
+                    onSave = viewModel::saveEntry,
+                    onAddPlace = viewModel::addPlaceFromEntry,
+                    onDeleteEntries = viewModel::deleteEntries,
+                    onRestoreEntries = viewModel::restoreEntries,
+                    onClipboardTargetDayChanged = { ledgerManagerClipboardDay = it }
+                )
+            } else if (page == 1) {
+                AnalysisScreen(
+                    entries = viewModel.entries,
+                    places = viewModel.places,
+                    preferences = viewModel.preferences,
+                    onSave = viewModel::saveEntry,
+                    onAddPlace = viewModel::addPlaceFromEntry,
+                    onNavigateMainPage = { targetPage ->
+                        scope.launch { pagerState.animateScrollToPage(targetPage.coerceIn(0, 2)) }
+                    }
+                )
+            } else {
+                ProfileScreen(
+                    entries = viewModel.entries,
+                    places = viewModel.places,
+                    preferences = viewModel.preferences,
+                    updateState = viewModel.updateState,
+                    dataTransferState = viewModel.dataTransferState,
+                    billImportState = viewModel.billImportState,
+                    sharedBillState = viewModel.sharedBillState,
+                    recycleBinEntries = viewModel.recycleBinEntries,
+                    onSavePlace = viewModel::savePlace,
+                    onDeletePlace = viewModel::deletePlace,
+                    onPreferencesChanged = viewModel::updatePreferences,
+                    onCheckUpdates = { viewModel.checkForUpdates(showLatest = true) },
+                    onBackup = { viewModel.backupData(context) },
+                    onImportBackup = { viewModel.importData(context, it) },
+                    onPrepareBillFile = { viewModel.prepareBillFile(context, it) },
+                    onPrepareBillText = viewModel::prepareBillText,
+                    onSetBillImportDate = viewModel::setBillImportDate,
+                    onConfirmBillImport = viewModel::confirmBillImport,
+                    onDismissBillImport = viewModel::dismissBillImport,
+                    onExportPdf = { viewModel.exportPdf(context, it) },
+                    onExportExcel = { viewModel.exportExcel(context, it) },
+                    onExportMarkdown = { viewModel.exportMarkdown(context, it) },
+                    onShareBill = viewModel::shareBill,
+                    onReceiveSharedBill = viewModel::receiveSharedBill,
+                    onDismissSharedMessage = viewModel::dismissSharedBillMessage,
+                    onRestoreRecycleBinEntry = viewModel::restoreRecycleBinEntry,
+                    onClearRecycleBin = viewModel::clearRecycleBin,
+                    onClearEntries = viewModel::clearEntries,
+                    onDismissDataMessage = viewModel::dismissDataTransferMessage,
+                    moreFeatureState = viewModel.moreFeatureState,
+                    onPreviewMoreFeature = viewModel::previewMoreFeature,
+                    onConfirmMoreFeature = viewModel::confirmMoreFeatureAction,
+                    onCancelMoreFeature = viewModel::cancelMoreFeatureAction,
+                    onDismissMoreFeature = viewModel::dismissMoreFeatureState
+                )
+            }
+        }
+        CompactBottomBar(
+            pagerState = pagerState,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            onSelected = { page -> scope.launch { pagerState.animateScrollToPage(page) } }
+        )
+    }
+
+    viewModel.clipboardSuggestion?.let { suggestion ->
+        val clipboardTargetDay = ledgerManagerClipboardDay.takeIf { pagerState.currentPage == 0 }
+        val clipboardTargetLabel = clipboardTargetDay?.let(::dayOfMonthLabel) ?: "今日"
+        GlassAlertDialog(
+            onDismissRequest = viewModel::dismissClipboardSuggestion,
+            shape = RoundedCornerShape(28.dp),
+            title = { Text("发现一笔可能的消费") },
+            text = {
+                Text("是否把“${suggestion.title}”消费 ¥${formatMoney(suggestion.amountCents)} 添加到${clipboardTargetLabel}账单？")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val timestamp = clipboardTargetDay?.let(::timeOnDay)
+                    viewModel.confirmClipboardSuggestion(timestamp ?: System.currentTimeMillis())
+                }) { Text("确定") }
+            },
+            dismissButton = { TextButton(onClick = viewModel::dismissClipboardSuggestion) { Text("取消") } }
+        )
+    }
+
+    if (viewModel.clipboardSuggestion == null) when (val state = viewModel.updateState) {
+        is UpdateState.Available -> GlassAlertDialog(
+            onDismissRequest = viewModel::dismissUpdateMessage,
+            title = { Text("发现新版本 ${state.info.versionName} 🎉") },
+            text = { Text(state.info.notes + if (state.info.publishedAt.isNotBlank()) "\n\n发布于 ${state.info.publishedAt}" else "") },
+            confirmButton = {
+                TextButton(onClick = {
+                    uriHandler.openUri(state.info.apkUrl)
+                    viewModel.dismissUpdateMessage()
+                }) { Text("去下载") }
+            },
+            dismissButton = { TextButton(onClick = viewModel::dismissUpdateMessage) { Text("稍后") } }
+        )
+        UpdateState.Latest -> SimpleMessageDialog("已经是最新版", "当前版本很新鲜，不用更新啦。", viewModel::dismissUpdateMessage)
+        is UpdateState.Error -> SimpleMessageDialog("检查失败", "${state.message}\n请检查网络后再试。", viewModel::dismissUpdateMessage)
+        else -> Unit
+    }
+}
+
+@Composable
+private fun CompactBottomBar(
+    pagerState: PagerState,
+    modifier: Modifier = Modifier,
+    onSelected: (Int) -> Unit
+) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(start = 18.dp, top = 3.dp, end = 18.dp)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().height(58.dp),
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(29.dp),
+            // A real elevation shadow becomes an oversized grey veil on a few
+            // vendor renderers. The narrow translucent outline keeps the bar
+            // separated from the page without covering nearby content.
+            shadowElevation = 0.dp,
+            tonalElevation = 0.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
+        ) {
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize().padding(5.dp)
+            ) {
+                val slotWidth = maxWidth / 3
+                val position = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 2f)
+                val indicatorOffset = slotWidth * position
+                Surface(
+                    modifier = Modifier.offset(x = indicatorOffset).width(slotWidth).height(48.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f),
+                    shadowElevation = 0.dp
+                ) {}
+                Row(Modifier.fillMaxSize()) {
+                    BottomItem(Icons.Rounded.Today, "今日", pagerState.currentPage == 0, Modifier.weight(1f)) { onSelected(0) }
+                    BottomItem(Icons.Rounded.Insights, "分析", pagerState.currentPage == 1, Modifier.weight(1f)) { onSelected(1) }
+                    BottomItem(Icons.Rounded.Person, "我", pagerState.currentPage == 2, Modifier.weight(1f)) { onSelected(2) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomItem(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val bounce by animateFloatAsState(
+        targetValue = if (selected) 1.08f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 650f),
+        label = "bottom_item_bounce"
+    )
+    Box(modifier = modifier.fillMaxSize().clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Icon(
+                icon,
+                null,
+                Modifier.size(20.dp).graphicsLayer { scaleX = bounce; scaleY = bounce },
+                tint = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
+                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f)
+            )
+            Text(
+                label,
+                modifier = Modifier.padding(top = 2.dp),
+                color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.86f)
+                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
+    }
+}
+
+@Composable
+private fun SimpleMessageDialog(title: String, message: String, onDismiss: () -> Unit) {
+    GlassAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(message) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("知道啦") } }
+    )
+}

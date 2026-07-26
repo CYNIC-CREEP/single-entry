@@ -1,0 +1,833 @@
+package icu.freefeng.singleentry.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SelectableDates
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import icu.freefeng.singleentry.data.AppPreferences
+import icu.freefeng.singleentry.data.EntryType
+import icu.freefeng.singleentry.data.LedgerEntry
+import icu.freefeng.singleentry.data.Place
+import icu.freefeng.singleentry.data.PlaceCatalog
+import icu.freefeng.singleentry.data.PlaceKind
+import icu.freefeng.singleentry.ui.dayOfMonthLabel
+import icu.freefeng.singleentry.ui.formatMoney
+import icu.freefeng.singleentry.ui.formatSignedMoney
+import icu.freefeng.singleentry.ui.GlassAlertDialog
+import icu.freefeng.singleentry.ui.GlassDialogWindowEffect
+import icu.freefeng.singleentry.ui.isSameDay
+import icu.freefeng.singleentry.ui.monthBookLabel
+import icu.freefeng.singleentry.ui.monthKey
+import icu.freefeng.singleentry.ui.monthTitle
+import icu.freefeng.singleentry.ui.moveDay
+import icu.freefeng.singleentry.ui.relativeDayLabel
+import icu.freefeng.singleentry.ui.timeOnDay
+import icu.freefeng.singleentry.ui.glassDialogContainerColor
+import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import java.util.Calendar
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LedgerManagerScreen(
+    entries: List<LedgerEntry>,
+    places: List<Place>,
+    preferences: AppPreferences,
+    onBack: () -> Unit,
+    onSave: (LedgerEntry) -> Unit,
+    onAddPlace: (Place) -> Place,
+    onDeleteEntries: (Set<Long>) -> Unit,
+    onRestoreEntries: (List<LedgerEntry>) -> Unit,
+    initialArchiveMonth: String? = null,
+    onClipboardTargetDayChanged: (Long?) -> Unit = {}
+) {
+    var archiveMonth by rememberSaveable(initialArchiveMonth) { mutableStateOf(initialArchiveMonth) }
+    var selectionMode by rememberSaveable { mutableStateOf(false) }
+    var selectedIds by rememberSaveable { mutableStateOf(emptySet<Long>()) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    val closeArchive: () -> Unit = {
+        if (initialArchiveMonth != null) onBack() else archiveMonth = null
+    }
+    BackHandler {
+        when {
+            selectionMode -> { selectionMode = false; selectedIds = emptySet() }
+            archiveMonth != null -> closeArchive()
+            else -> onBack()
+        }
+    }
+
+    archiveMonth?.let { key ->
+        LaunchedEffect(key) { onClipboardTargetDayChanged(null) }
+        MonthlyArchiveScreen(
+            month = key,
+            entries = entries.filter { monthKey(it.timestamp) == key },
+            places = places,
+            preferences = preferences,
+            onBack = closeArchive,
+            onSave = onSave,
+            onAddPlace = onAddPlace,
+            onDeleteEntries = onDeleteEntries,
+            onRestoreEntries = onRestoreEntries
+        )
+        return
+    }
+
+    val today = remember { startOfLocalDay(System.currentTimeMillis()) }
+    val todayPage = 10_000
+    val dayPager = rememberPagerState(initialPage = todayPage, pageCount = { todayPage + 1 })
+    val selectedDay = remember(dayPager.currentPage, today) { moveDay(today, dayPager.currentPage - todayPage) }
+    LaunchedEffect(selectedDay) {
+        onClipboardTargetDayChanged(selectedDay)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onClipboardTargetDayChanged(null) }
+    }
+    var editing by remember { mutableStateOf<LedgerEntry?>(null) }
+    var showEditor by remember { mutableStateOf(false) }
+    var markingEntry by remember { mutableStateOf<LedgerEntry?>(null) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    val dayEntries = remember(entries, selectedDay) {
+        entries.filter { isSameDay(it.timestamp, selectedDay) }
+            .sortedWith(compareByDescending<LedgerEntry> { it.type == EntryType.NOTE }.thenByDescending { it.timestamp })
+    }
+    val expense = dayEntries.filter { it.type == EntryType.EXPENSE }.sumOf { it.amountCents }
+    val income = dayEntries.filter { it.type == EntryType.INCOME }.sumOf { it.amountCents }
+    val haptics = LocalHapticFeedback.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+            TopAppBar(
+                title = { Text(if (selectionMode) "已选择 ${selectedIds.size} 笔" else "每日账目", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = {
+                        if (selectionMode) { selectionMode = false; selectedIds = emptySet() } else onBack()
+                    }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
+                    }
+                },
+                actions = {
+                    if (selectionMode) {
+                        TextButton(enabled = selectedIds.isNotEmpty(), onClick = { showDeleteConfirm = true }) {
+                            Text("删除", color = if (selectedIds.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline)
+                        }
+                    } else {
+                        TextButton(onClick = {
+                            if (dayPager.currentPage != todayPage) {
+                                scope.launch { dayPager.animateScrollToPage(todayPage) }
+                            }
+                        }) {
+                            Text(relativeDayLabel(selectedDay))
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.background
+                )
+            )
+            },
+            snackbarHost = { LedgerSnackbarHost(snackbarHostState) }
+        ) { padding ->
+            HorizontalPager(
+                state = dayPager,
+                modifier = Modifier.fillMaxSize().padding(padding),
+                beyondViewportPageCount = 1,
+                userScrollEnabled = !selectionMode,
+                key = { it }
+            ) { page ->
+            val pageDay = remember(page, today) { moveDay(today, page - todayPage) }
+            val pageEntries = remember(entries, pageDay) {
+                entries.filter { isSameDay(it.timestamp, pageDay) }
+                    .sortedWith(compareByDescending<LedgerEntry> { it.type == EntryType.NOTE }.thenByDescending { it.timestamp })
+            }
+                DayLedgerPage(
+                day = pageDay,
+                entries = pageEntries,
+                selectedIds = selectedIds,
+                selectionMode = selectionMode,
+                showSpecificTime = preferences.showSpecificTime,
+                hideMarkers = preferences.hideEntryMarkers,
+                onChooseDate = { showDatePicker = true },
+                onEdit = { editing = it; showEditor = true },
+                onMark = { markingEntry = it },
+                onToggle = { entry ->
+                    selectedIds = if (entry.id in selectedIds) selectedIds - entry.id else selectedIds + entry.id
+                },
+                onLongClick = { entry ->
+                    if (preferences.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    selectionMode = true
+                    selectedIds = selectedIds + entry.id
+                },
+                onSwipeDelete = { entry ->
+                    onDeleteEntries(setOf(entry.id))
+                    scope.launch {
+                        if (snackbarHostState.showRecycleBinUndo("已移入回收站")) {
+                            onRestoreEntries(listOf(entry))
+                        }
+                    }
+                }
+                )
+            }
+        }
+        if (!selectionMode) {
+            FloatingActionButton(
+                onClick = { editing = null; showEditor = true },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 20.dp, bottom = 78.dp),
+                shape = RoundedCornerShape(18.dp)
+            ) { Icon(Icons.Rounded.Add, "记一笔") }
+        }
+    }
+
+    if (showDatePicker) {
+        RoundedDatePickerDialog(
+            selectedDay = selectedDay,
+            onDismiss = { showDatePicker = false },
+            maximumDay = today,
+            onSelected = { chosen ->
+                showDatePicker = false
+                selectionMode = false
+                selectedIds = emptySet()
+                val page = (todayPage + dayDifference(today, chosen)).coerceIn(0, todayPage)
+                scope.launch { dayPager.animateScrollToPage(page) }
+            }
+        )
+    }
+    if (showDeleteConfirm) {
+        GlassAlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("删除选中的 ${selectedIds.size} 笔？") },
+            text = { Text("今日备注也会在选中时一起移入回收站，并保留 24 小时。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val deleted = dayEntries.filter { it.id in selectedIds }
+                    onDeleteEntries(selectedIds)
+                    selectedIds = emptySet()
+                    selectionMode = false
+                    showDeleteConfirm = false
+                    scope.launch {
+                        if (snackbarHostState.showRecycleBinUndo("已移入回收站 ${deleted.size} 笔")) {
+                            onRestoreEntries(deleted)
+                        }
+                    }
+                }) { Text("确认删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") } }
+        )
+    }
+    if (showEditor) {
+        EntryEditorSheet(
+            editing = editing,
+            places = places,
+            recentEntries = entries,
+            initialTimestamp = timeOnDay(selectedDay),
+            customEntryTimeEnabled = preferences.showSpecificTime && preferences.customEntryTimeEnabled,
+            onAddPlace = onAddPlace,
+            onDismiss = { showEditor = false; editing = null },
+            onSave = {
+                onSave(it)
+                if (preferences.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                showEditor = false
+                editing = null
+            },
+            onDelete = null
+        )
+    }
+    markingEntry?.let { entry ->
+        if (entry.type == EntryType.EXPENSE) {
+            CategoryPickerDialog(entry, { markingEntry = null }) { category ->
+                onSave(entry.copy(category = category)); markingEntry = null
+            }
+        } else if (entry.type == EntryType.INCOME) {
+            IncomeSourcePickerDialog(entry, { markingEntry = null }) { source ->
+                onSave(entry.copy(incomeSource = source)); markingEntry = null
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RoundedDatePickerDialog(
+    selectedDay: Long,
+    onDismiss: () -> Unit,
+    maximumDay: Long = System.currentTimeMillis(),
+    onSelected: (Long) -> Unit
+) {
+    val latest = remember(maximumDay) { endOfLocalDay(maximumDay) }
+    val state = rememberDatePickerState(
+        initialSelectedDateMillis = selectedDay.coerceAtMost(latest),
+        selectableDates = object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis <= latest
+        }
+    )
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        GlassDialogWindowEffect(nativeDepthBlur = true)
+        Box(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+          Card(
+            modifier = Modifier.fillMaxWidth().widthIn(max = 360.dp),
+            shape = RoundedCornerShape(30.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))
+          ) {
+            Column(Modifier.padding(bottom = 8.dp)) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.86f)
+                ) {
+                    val preview = state.selectedDateMillis ?: selectedDay
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(dailyDateLabel(preview), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                        Text(weekdayLabel(preview), color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.74f))
+                    }
+                }
+                DatePicker(
+                    state = state,
+                    modifier = Modifier.fillMaxWidth().height(365.dp),
+                    colors = DatePickerDefaults.colors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f)),
+                    showModeToggle = false,
+                    title = null,
+                    headline = null
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+                    ) { TextButton(onClick = onDismiss) { Text("取消") } }
+                    androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.74f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+                    ) {
+                        TextButton(onClick = { state.selectedDateMillis?.takeIf { it <= latest }?.let(onSelected) }) { Text("确定") }
+                    }
+                }
+            }
+          }
+        }
+    }
+}
+
+@Composable
+private fun DayLedgerPage(
+    day: Long,
+    entries: List<LedgerEntry>,
+    selectedIds: Set<Long>,
+    selectionMode: Boolean,
+    showSpecificTime: Boolean,
+    hideMarkers: Boolean,
+    onChooseDate: () -> Unit,
+    onEdit: (LedgerEntry) -> Unit,
+    onMark: (LedgerEntry) -> Unit,
+    onToggle: (LedgerEntry) -> Unit,
+    onLongClick: (LedgerEntry) -> Unit,
+    onSwipeDelete: (LedgerEntry) -> Unit
+) {
+    val expense = entries.filter { it.type == EntryType.EXPENSE }.sumOf { it.amountCents }
+    val income = entries.filter { it.type == EntryType.INCOME }.sumOf { it.amountCents }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
+        contentPadding = PaddingValues(start = 18.dp, top = 4.dp, end = 18.dp, bottom = 120.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onChooseDate),
+                shape = RoundedCornerShape(25.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+            ) {
+                Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                        Text(dailyDateLabel(day), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
+                        Text(
+                            weekdayLabel(day),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DailyTotal("支出", expense, Modifier.weight(1f))
+                        DailyTotal("收入", income, Modifier.weight(1f))
+                        DailyTotal("结余", income - expense, Modifier.weight(1f), signed = true)
+                    }
+                }
+            }
+        }
+        item {
+            Text(
+                "小账本 · ${entries.size} 笔",
+                modifier = Modifier.padding(top = 8.dp, start = 3.dp),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        if (entries.isEmpty()) {
+            item {
+                Box(Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
+                    Text("这一天还没有记录", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } else {
+            items(entries, key = { it.id }) { entry ->
+                LedgerEntryRow(
+                    entry = entry,
+                    selected = entry.id in selectedIds,
+                    selectionMode = selectionMode,
+                    showSpecificTime = showSpecificTime,
+                    hideMarkers = hideMarkers,
+                    onClick = { if (selectionMode) onToggle(entry) else onEdit(entry) },
+                    onMarkerClick = if (hideMarkers || entry.type == EntryType.NOTE) null else ({ onMark(entry) }),
+                    onLongClick = { onLongClick(entry) },
+                    onSwipeDelete = if (selectionMode) null else ({ onSwipeDelete(entry) })
+                )
+            }
+        }
+    }
+}
+
+private fun startOfLocalDay(timestamp: Long): Long = Calendar.getInstance().run {
+    timeInMillis = timestamp
+    set(Calendar.HOUR_OF_DAY, 12)
+    set(Calendar.MINUTE, 0)
+    set(Calendar.SECOND, 0)
+    set(Calendar.MILLISECOND, 0)
+    timeInMillis
+}
+
+private fun endOfLocalDay(timestamp: Long): Long = Calendar.getInstance().run {
+    timeInMillis = timestamp
+    set(Calendar.HOUR_OF_DAY, 23)
+    set(Calendar.MINUTE, 59)
+    set(Calendar.SECOND, 59)
+    set(Calendar.MILLISECOND, 999)
+    timeInMillis
+}
+
+private fun dayDifference(from: Long, to: Long): Int {
+    val zone = ZoneId.systemDefault()
+    val first = Instant.ofEpochMilli(from).atZone(zone).toLocalDate()
+    val second = Instant.ofEpochMilli(to).atZone(zone).toLocalDate()
+    return ChronoUnit.DAYS.between(first, second).toInt()
+}
+
+private fun dailyDateLabel(timestamp: Long): String = Calendar.getInstance().run {
+    timeInMillis = timestamp
+    "${get(Calendar.MONTH) + 1}月${get(Calendar.DAY_OF_MONTH)}日"
+}
+
+private fun weekdayLabel(timestamp: Long): String = Calendar.getInstance().run {
+    timeInMillis = timestamp
+    listOf("星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六")[get(Calendar.DAY_OF_WEEK) - 1]
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MonthlyArchiveScreen(
+    month: String,
+    entries: List<LedgerEntry>,
+    places: List<Place>,
+    preferences: AppPreferences,
+    onBack: () -> Unit,
+    onSave: (LedgerEntry) -> Unit,
+    onAddPlace: (Place) -> Place,
+    onDeleteEntries: (Set<Long>) -> Unit,
+    onRestoreEntries: (List<LedgerEntry>) -> Unit
+) {
+    var editing by remember { mutableStateOf<LedgerEntry?>(null) }
+    var markingEntry by remember { mutableStateOf<LedgerEntry?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val expenseEntries = entries.filter { it.type == EntryType.EXPENSE }
+    val expense = expenseEntries.sumOf { it.amountCents }
+    val income = entries.filter { it.type == EntryType.INCOME }.sumOf { it.amountCents }
+    val dining = expenseEntries.filter { it.category in setOf("food", "meal", "drink") }.sumOf { it.amountCents }
+    val supermarketPlaceIds = remember(places) {
+        places.filter { it.kind == PlaceKind.SUPERMARKET }.map { it.id }.toSet()
+    }
+    val supermarketNames = remember(places) {
+        (places.filter { it.kind == PlaceKind.SUPERMARKET }.map { it.name } +
+            PlaceCatalog.entries.filter { it.kind == PlaceKind.SUPERMARKET }.map { it.name })
+            .map { it.trim().lowercase() }
+            .toSet()
+    }
+    val supermarketShopping = expenseEntries.filter { entry ->
+        entry.category == "shopping" ||
+            entry.placeId?.let(supermarketPlaceIds::contains) == true ||
+            entry.placeName?.trim()?.lowercase()?.let(supermarketNames::contains) == true
+    }.sumOf { it.amountCents }
+    val days = entries.groupBy { dayOfMonthLabel(it.timestamp) }
+        .toList().sortedBy { (_, values) -> values.minOf { it.timestamp } }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { LedgerSnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = { Text(monthTitle(month), fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.background
+                )
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding).elasticVerticalOverscroll(),
+            contentPadding = PaddingValues(18.dp, 4.dp, 18.dp, 120.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    MonthlySummaryCard(
+                        label = "结余",
+                        value = formatSignedMoney(income - expense),
+                        modifier = Modifier.fillMaxWidth(),
+                        emphasized = true
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        MonthlySummaryCard("支出", "￥-${formatMoney(expense)}", Modifier.weight(1f))
+                        MonthlySummaryCard("收入", "￥+${formatMoney(income)}", Modifier.weight(1f))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        MonthlySummaryCard("餐饮", "￥-${formatMoney(dining)}", Modifier.weight(1f))
+                        MonthlySummaryCard("购物", "￥-${formatMoney(supermarketShopping)}", Modifier.weight(1f))
+                    }
+                }
+            }
+            if (days.isEmpty()) {
+                item {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
+                        Text("这个月还没有记录", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            } else {
+                days.forEach { (day, dayEntries) ->
+                    item(key = "header-$day") {
+                        val out = dayEntries.filter { it.type == EntryType.EXPENSE }.sumOf { it.amountCents }
+                        val incoming = dayEntries.filter { it.type == EntryType.INCOME }.sumOf { it.amountCents }
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 10.dp, start = 3.dp, end = 3.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(day, fontWeight = FontWeight.Bold)
+                            Text(
+                                "支 ¥${formatMoney(out)}  ·  收 ¥${formatMoney(incoming)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    itemsIndexed(dayEntries.sortedByDescending { it.timestamp }, key = { _, entry -> entry.id }) { _, entry ->
+                        LedgerEntryRow(
+                            entry = entry,
+                            showSpecificTime = preferences.showSpecificTime,
+                            hideMarkers = preferences.hideEntryMarkers,
+                            onClick = { editing = entry },
+                            onMarkerClick = if (preferences.hideEntryMarkers || entry.type == EntryType.NOTE) null else ({ markingEntry = entry }),
+                            onSwipeDelete = {
+                                onDeleteEntries(setOf(entry.id))
+                                scope.launch {
+                                    if (snackbarHostState.showRecycleBinUndo("已移入回收站")) {
+                                        onRestoreEntries(listOf(entry))
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    editing?.let { entry ->
+        EntryEditorSheet(
+            editing = entry,
+            places = places,
+            recentEntries = entries,
+            initialTimestamp = entry.timestamp,
+            customEntryTimeEnabled = preferences.showSpecificTime && preferences.customEntryTimeEnabled,
+            onAddPlace = onAddPlace,
+            onDismiss = { editing = null },
+            onSave = { onSave(it); editing = null },
+            onDelete = null
+        )
+    }
+    markingEntry?.let { entry ->
+        if (entry.type == EntryType.EXPENSE) {
+            CategoryPickerDialog(entry, { markingEntry = null }) { onSave(entry.copy(category = it)); markingEntry = null }
+        } else if (entry.type == EntryType.INCOME) {
+            IncomeSourcePickerDialog(entry, { markingEntry = null }) { onSave(entry.copy(incomeSource = it)); markingEntry = null }
+        }
+    }
+}
+
+@Composable
+private fun MonthlySummaryCard(
+    label: String,
+    value: String,
+    modifier: Modifier,
+    emphasized: Boolean = false
+) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(if (emphasized) 22.dp else 19.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (emphasized) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (emphasized) 2.dp else 1.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+            Text(value, fontWeight = FontWeight.ExtraBold)
+        }
+    }
+}
+
+@Composable
+internal fun MonthBooksDialog(
+    months: List<String>,
+    onDismiss: () -> Unit,
+    onSelected: (String) -> Unit,
+    onOtherSelected: (() -> Unit)? = null
+) {
+    val grouped = months.groupBy { it.substringBefore('-') }
+    GlassAlertDialog(
+        onDismissRequest = onDismiss,
+        nativeDepthBlur = true,
+        title = { Text("翻开哪一页？", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.height(5.dp))
+                if (months.isEmpty() && onOtherSelected == null) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                        Text("还没有可以翻阅的月份")
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 390.dp).elasticVerticalOverscroll(maxTravel = 30.dp),
+                        verticalArrangement = Arrangement.spacedBy(11.dp)
+                    ) {
+                        if (months.isEmpty() && onOtherSelected != null) {
+                            item(key = "other-only-row") {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    MonthBookChoiceCard(
+                                        label = "其他",
+                                        onClick = onOtherSelected,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    repeat(2) { Box(Modifier.weight(1f)) }
+                                }
+                            }
+                        }
+                        grouped.entries.forEachIndexed { groupIndex, (year, yearMonths) ->
+                            if (grouped.size > 1) {
+                                item(key = "year-$year") { YearDivider(year) }
+                            }
+                            val choices = buildList<String?> {
+                                if (groupIndex == 0 && onOtherSelected != null) add(null)
+                                addAll(yearMonths)
+                            }
+                            choices.chunked(3).forEachIndexed { rowIndex, rowChoices ->
+                                item(key = "$year-row-$rowIndex") {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        rowChoices.forEach { key ->
+                                            MonthBookChoiceCard(
+                                                label = key?.let(::monthBookLabel) ?: "其他",
+                                                onClick = {
+                                                    if (key == null) {
+                                                        onOtherSelected?.invoke()
+                                                    } else {
+                                                        onSelected(key)
+                                                    }
+                                                },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        repeat(3 - rowChoices.size) { Box(Modifier.weight(1f)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("合上") } }
+    )
+}
+
+@Composable
+private fun MonthBookChoiceCard(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.aspectRatio(0.86f).clickable(onClick = onClick),
+        shape = RoundedCornerShape(
+            topStart = 9.dp,
+            topEnd = 20.dp,
+            bottomEnd = 20.dp,
+            bottomStart = 9.dp
+        ),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.58f),
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+        ),
+        shadowElevation = 1.dp
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxHeight()
+                    .width(6.dp)
+                    .background(
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.055f),
+                        RoundedCornerShape(topStart = 7.dp, bottomStart = 7.dp)
+                    )
+            )
+            Text(
+                label,
+                modifier = Modifier.padding(horizontal = 8.dp),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 2
+            )
+        }
+    }
+}
+
+@Composable
+private fun YearDivider(year: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
+        Text(
+            "$year 年",
+            modifier = Modifier.padding(horizontal = 10.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)
+        )
+        HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
+    }
+}
+
+@Composable
+private fun DailyTotal(label: String, cents: Long, modifier: Modifier = Modifier, signed: Boolean = false) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.48f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
+    ) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                if (signed) formatSignedMoney(cents) else "¥${formatMoney(cents)}",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+    }
+}

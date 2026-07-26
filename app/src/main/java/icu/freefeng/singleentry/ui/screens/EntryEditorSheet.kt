@@ -1,0 +1,522 @@
+package icu.freefeng.singleentry.ui.screens
+
+import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import icu.freefeng.singleentry.data.EntryType
+import icu.freefeng.singleentry.data.LedgerEntry
+import icu.freefeng.singleentry.data.Place
+import icu.freefeng.singleentry.data.PlaceRecognizer
+import icu.freefeng.singleentry.data.canonicalPlaceKey
+import icu.freefeng.singleentry.data.inferPlaceKind
+import icu.freefeng.singleentry.ui.dateTitle
+import icu.freefeng.singleentry.ui.GlassAlertDialog
+import icu.freefeng.singleentry.ui.GlassDialogWindowEffect
+import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
+import icu.freefeng.singleentry.ui.glassDialogContainerColor
+import icu.freefeng.singleentry.ui.parseCents
+import java.util.Calendar
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EntryEditorSheet(
+    editing: LedgerEntry?,
+    places: List<Place>,
+    recentEntries: List<LedgerEntry> = emptyList(),
+    initialTimestamp: Long = System.currentTimeMillis(),
+    customEntryTimeEnabled: Boolean = false,
+    onAddPlace: (Place) -> Place,
+    onDismiss: () -> Unit,
+    onSave: (LedgerEntry) -> Unit,
+    onDelete: (() -> Unit)?
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var amount by rememberSaveable(editing?.id) {
+        mutableStateOf(editing?.let { "%.2f".format(it.amountCents / 100.0) } ?: "")
+    }
+    var title by rememberSaveable(editing?.id) { mutableStateOf(editing?.title.orEmpty()) }
+    var note by rememberSaveable(editing?.id) { mutableStateOf(editing?.note.orEmpty()) }
+    var entryType by remember(editing?.id) { mutableStateOf(editing?.type ?: EntryType.EXPENSE) }
+    var quickIncomeSource by remember(editing?.id) { mutableStateOf(editing?.incomeSource) }
+    var selectedPlace by remember(editing?.id) {
+        mutableStateOf(
+            places.firstOrNull { it.id == editing?.placeId } ?:
+                places.firstOrNull { it.name == editing?.placeName } ?:
+                editing?.placeName?.takeIf(String::isNotBlank)?.let { placeName ->
+                    Place(
+                        id = editing.placeId ?: 0,
+                        name = placeName,
+                        kind = inferPlaceKind(placeName)
+                    )
+                }
+        )
+    }
+    var placePickerOpen by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val baseTimestamp = editing?.timestamp ?: initialTimestamp
+    val initialClock = remember(editing?.id, initialTimestamp) {
+        Calendar.getInstance().apply { timeInMillis = baseTimestamp }
+    }
+    var selectedHour by rememberSaveable(editing?.id, initialTimestamp) {
+        mutableIntStateOf(initialClock.get(Calendar.HOUR_OF_DAY))
+    }
+    var selectedMinute by rememberSaveable(editing?.id, initialTimestamp) {
+        mutableIntStateOf(initialClock.get(Calendar.MINUTE))
+    }
+    var timePickerOpen by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val amountCents = parseCents(amount)
+    val automaticPlace = remember(entryType, title, places) {
+        if (entryType == EntryType.EXPENSE) PlaceRecognizer.recognize(title, places) else null
+    }
+    val equivalentSavedPlace = remember(title, places) {
+        val cleanTitle = title.trim()
+        places.firstOrNull { place ->
+            cleanTitle.isNotBlank() && (
+                cleanTitle.equals(place.name, ignoreCase = true) ||
+                    canonicalPlaceKey(cleanTitle, place.kind) == canonicalPlaceKey(place.name, place.kind)
+                )
+        }
+    }
+    val effectivePlace = selectedPlace ?: equivalentSavedPlace ?: automaticPlace?.id?.let { recognizedId ->
+        places.firstOrNull { it.id == recognizedId }
+    }
+    val validAmountAndTitle = title.isNotBlank() && amountCents != null && amountCents > 0
+    val showAddFrequentPlace = entryType == EntryType.EXPENSE &&
+        validAmountAndTitle &&
+        effectivePlace == null
+    val quickEntries = remember(recentEntries, entryType, editing?.id) {
+        recentEntries.asSequence()
+            .filter { it.id != editing?.id && it.type == entryType && it.type != EntryType.NOTE }
+            .sortedByDescending { it.timestamp }
+            .distinctBy { it.title.trim().lowercase() }
+            .take(6)
+            .toList()
+    }
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.58f),
+        unfocusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+        focusedLabelColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.82f),
+        cursorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
+    )
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .elasticVerticalOverscroll(maxTravel = 34.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 18.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text(if (editing == null) "收进小账本" else "修改这一笔", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text(dateTitle(editing?.timestamp ?: initialTimestamp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                }
+                if (onDelete != null) {
+                    TextButton(onClick = { confirmDelete = true }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+            AnimatedVisibility(
+                visible = editing == null && quickEntries.isNotEmpty(),
+                enter = fadeIn(tween(180)) + expandVertically(tween(220)),
+                exit = fadeOut(tween(100)) + shrinkVertically(tween(180))
+            ) {
+                Column(Modifier.padding(top = 7.dp)) {
+                    Text("最近常记", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        items(quickEntries, key = { it.id }) { quick ->
+                            AssistChip(
+                                onClick = {
+                                    title = quick.title
+                                    amount = String.format(Locale.US, "%.2f", quick.amountCents / 100.0)
+                                    note = quick.note
+                                    quickIncomeSource = quick.incomeSource
+                                    selectedPlace = places.firstOrNull { it.id == quick.placeId }
+                                        ?: places.firstOrNull { it.name == quick.placeName }
+                                },
+                                label = { Text(quick.title, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TypePill("支出", entryType == EntryType.EXPENSE, Modifier.weight(1f)) { entryType = EntryType.EXPENSE }
+                TypePill("收入", entryType == EntryType.INCOME, Modifier.weight(1f)) { entryType = EntryType.INCOME }
+                TypePill("备注", entryType == EntryType.NOTE, Modifier.weight(1f)) { entryType = EntryType.NOTE }
+            }
+            Spacer(Modifier.height(14.dp))
+
+            AnimatedContent(
+                targetState = entryType,
+                transitionSpec = {
+                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(120)))
+                        .using(SizeTransform(clip = false))
+                },
+                label = "entry_type_fields"
+            ) { type ->
+                Column {
+                    if (type == EntryType.NOTE) {
+                        OutlinedTextField(
+                            value = title,
+                            onValueChange = { if (it.length <= 300) title = it },
+                            modifier = Modifier.fillMaxWidth().height(150.dp),
+                            label = { Text("今天想记下的话") },
+                            placeholder = { Text("心情、计划，或者今天发生的小事……") },
+                            minLines = 5,
+                            shape = RoundedCornerShape(18.dp),
+                            colors = fieldColors
+                        )
+                        Text(
+                            "每天只保存一条说明；再次添加会更新当天的内容。",
+                            modifier = Modifier.padding(start = 4.dp, top = 7.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = title,
+                            onValueChange = { if (it.length <= 30) title = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text(if (type == EntryType.INCOME) "收入来源" else "支出项目") },
+                            placeholder = { Text(if (type == EntryType.INCOME) "例如：工资" else "例如：扬州炒饭") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(18.dp),
+                            colors = fieldColors
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = amount,
+                            onValueChange = { value ->
+                                if (value.length <= 12 && value.matches(Regex("\\d{0,8}(\\.\\d{0,2})?"))) amount = value
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text(if (type == EntryType.INCOME) "收入金额" else "支出金额") },
+                            prefix = { Text("¥ ") },
+                            placeholder = { Text("0.00") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            shape = RoundedCornerShape(18.dp),
+                            colors = fieldColors
+                        )
+                        if (customEntryTimeEnabled) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 10.dp)
+                                    .clickable { timePickerOpen = true },
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            if (type == EntryType.INCOME) "收入时间" else "支出时间",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.82f)
+                                        )
+                                        Text(
+                                            String.format(Locale.CHINA, "%02d:%02d", selectedHour, selectedMinute),
+                                            modifier = Modifier.padding(top = 2.dp),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                    Icon(
+                                        Icons.Rounded.Schedule,
+                                        contentDescription = "选择时间",
+                                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = entryType != EntryType.NOTE && validAmountAndTitle,
+                enter = fadeIn(tween(180)) + expandVertically(tween(260)),
+                exit = fadeOut(tween(120)) + shrinkVertically(tween(220))
+            ) {
+                Column {
+                    if (entryType == EntryType.EXPENSE) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp)
+                                .clickable { placePickerOpen = true },
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    effectivePlace?.let { "${it.kind.emoji} ${it.name}" }
+                                        ?: if (places.isEmpty()) "还没有常去地点" else "选择地点（可选）",
+                                    modifier = Modifier.weight(1f),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.outline)
+                            }
+                        }
+                        AnimatedVisibility(
+                            visible = showAddFrequentPlace,
+                            enter = fadeIn(tween(160)) + expandVertically(tween(220)),
+                            exit = fadeOut(tween(100)) + shrinkVertically(tween(180))
+                        ) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp)
+                                    .clickable {
+                                        val cleanName = title.trim()
+                                        selectedPlace = onAddPlace(
+                                            Place(
+                                                name = cleanName,
+                                                kind = inferPlaceKind(cleanName)
+                                            )
+                                        )
+                                        Toast.makeText(context, "已添加到常去地点", Toast.LENGTH_SHORT).show()
+                                    },
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                                shape = RoundedCornerShape(16.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "添加“${title.trim()}”到常去地点",
+                                        modifier = Modifier.weight(1f),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Text(
+                                        "+",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { if (it.length <= 100) note = it },
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        label = { Text("备注（可不填）") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = fieldColors
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+            Button(
+                onClick = {
+                    val cents = if (entryType == EntryType.NOTE) 0L else amountCents ?: return@Button
+                    val expense = entryType == EntryType.EXPENSE
+                    onSave(
+                        LedgerEntry(
+                            id = editing?.id ?: 0,
+                            title = title.trim(),
+                            amountCents = cents,
+                            type = entryType,
+                            category = when (entryType) {
+                                EntryType.EXPENSE -> editing?.category ?: "other"
+                                EntryType.INCOME -> "income"
+                                EntryType.NOTE -> "note"
+                            },
+                            incomeSource = if (entryType == EntryType.INCOME) quickIncomeSource else null,
+                            placeId = if (expense) effectivePlace?.id else null,
+                            placeName = if (expense) effectivePlace?.name else null,
+                            note = if (entryType != EntryType.NOTE) note.trim() else "",
+                            timestamp = if (customEntryTimeEnabled && entryType != EntryType.NOTE) {
+                                timestampWithClock(baseTimestamp, selectedHour, selectedMinute)
+                            } else baseTimestamp
+                        )
+                    )
+                },
+                enabled = title.isNotBlank() && (entryType == EntryType.NOTE || amountCents != null),
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(17.dp)
+            ) { Text("放进小账本", fontWeight = FontWeight.Bold) }
+        }
+    }
+
+    if (confirmDelete && onDelete != null) {
+        GlassAlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("删除这笔记录？") },
+            text = { Text("删除后就找不回来啦。") },
+            confirmButton = { TextButton(onClick = onDelete) { Text("删除", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } }
+        )
+    }
+    if (placePickerOpen) {
+        PlacePickerDialog(
+            places = places,
+            selected = effectivePlace,
+            onDismiss = { placePickerOpen = false },
+            onSelected = {
+                selectedPlace = it
+                placePickerOpen = false
+            }
+        )
+    }
+    if (timePickerOpen) {
+        val timeState = rememberTimePickerState(
+            initialHour = selectedHour,
+            initialMinute = selectedMinute,
+            is24Hour = true
+        )
+        Dialog(onDismissRequest = { timePickerOpen = false }) {
+            GlassDialogWindowEffect(nativeDepthBlur = true)
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = glassDialogContainerColor(),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+                tonalElevation = 0.dp,
+                shadowElevation = 16.dp
+            ) {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+                    Text("选择时间", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    TimePicker(
+                        state = timeState,
+                        modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+                        ) { TextButton(onClick = { timePickerOpen = false }) { Text("取消") } }
+                        androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.74f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+                        ) {
+                            TextButton(onClick = {
+                                selectedHour = timeState.hour
+                                selectedMinute = timeState.minute
+                                timePickerOpen = false
+                            }) { Text("确定") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun timestampWithClock(dayTimestamp: Long, hour: Int, minute: Int): Long =
+    Calendar.getInstance().run {
+        timeInMillis = dayTimestamp
+        set(Calendar.HOUR_OF_DAY, hour.coerceIn(0, 23))
+        set(Calendar.MINUTE, minute.coerceIn(0, 59))
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+        timeInMillis
+    }
+
+@Composable
+private fun TypePill(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Surface(
+        modifier = modifier.clickable(onClick = onClick),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        shape = RoundedCornerShape(17.dp)
+    ) {
+        Text(
+            text,
+            modifier = Modifier.padding(vertical = 11.dp),
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+    }
+}

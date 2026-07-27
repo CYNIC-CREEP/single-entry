@@ -39,7 +39,7 @@ $env:JAVA_HOME='C:\path\to\jdk-17'
 
 ## 发布新版本
 
-1. 在 `app/build.gradle.kts` 增加 `versionCode`；`versionName` 只递增最后一位小版本号，例如 `1.3.2 → 1.3.3`。
+1. 在 `app/build.gradle.kts` 增加 `versionCode`；`versionName` 。
 2. 用同一签名证书构建 APK。
 3. 把 APK 上传到 OpenList 目录 `lanzou/Myapp/single entry/`。
 4. 修改并最后上传 `version.json`。应用通过 OpenList 匿名文件 API 解析下列虚拟路径，不会在 APK 中保存 OpenList 账号或密码：

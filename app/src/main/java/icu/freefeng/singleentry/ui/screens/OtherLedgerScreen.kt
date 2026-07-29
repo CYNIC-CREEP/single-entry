@@ -70,6 +70,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -179,6 +180,7 @@ fun OtherLedgerScreen(
                             onEditBook = { editingBook = book },
                             onEditEntry = { editingEntry = it },
                             onAddEntry = { addingToBook = book.id },
+                            onDeleteEntry = viewModel::deleteEntry,
                             onDeleteBook = { deletingBook = book }
                         )
                 } ?: OtherLedgerCreatePage(onCreate = viewModel::createBook)
@@ -384,6 +386,7 @@ private fun OtherLedgerPage(
     onEditBook: () -> Unit,
     onEditEntry: (OtherLedgerEntry) -> Unit,
     onAddEntry: () -> Unit,
+    onDeleteEntry: (Long) -> Unit,
     onDeleteBook: () -> Unit
 ) {
     val expense = entries.filter { it.type == OtherLedgerEntryType.EXPENSE }.sumOf { it.amountCents }
@@ -427,7 +430,11 @@ private fun OtherLedgerPage(
                 }
             } else {
                 items(entries, key = { it.id }) { entry ->
-                    OtEntryRow(entry = entry, onClick = { onEditEntry(entry) })
+                    OtEntryRow(
+                        entry = entry,
+                        onClick = { onEditEntry(entry) },
+                        onDelete = { onDeleteEntry(entry.id) }
+                    )
                 }
             }
         }
@@ -514,51 +521,59 @@ private fun OtStatLine(label: String, value: String) {
 }
 
 @Composable
-private fun OtEntryRow(entry: OtherLedgerEntry, onClick: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onClick),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically
+private fun OtEntryRow(entry: OtherLedgerEntry, onClick: () -> Unit, onDelete: () -> Unit) {
+    SwipeRevealContainer(
+        modifier = Modifier,
+        enabled = true,
+        onDelete = onDelete
+    ) { foregroundModifier, handleModifier ->
+        Card(
+            modifier = foregroundModifier
+                .fillMaxWidth()
+                .combinedClickable(onClick = onClick, onLongClick = onClick),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
         ) {
-            Surface(
-                modifier = Modifier.size(42.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.56f)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        if (entry.type == OtherLedgerEntryType.NOTE) Icons.Rounded.NoteAlt else Icons.Rounded.ReceiptLong,
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp)
-                    )
+                Surface(
+                    modifier = handleModifier.size(42.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.56f)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            if (entry.type == OtherLedgerEntryType.NOTE) Icons.Rounded.NoteAlt else Icons.Rounded.ReceiptLong,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
-            }
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(entry.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (entry.note.isNotBlank()) {
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(entry.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (entry.note.isNotBlank()) {
+                        Text(
+                            entry.note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (entry.type != OtherLedgerEntryType.NOTE) {
                     Text(
-                        entry.note,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        when (entry.type) {
+                            OtherLedgerEntryType.EXPENSE -> "￥-${formatMoney(entry.amountCents)}"
+                            OtherLedgerEntryType.INCOME -> "￥+${formatMoney(entry.amountCents)}"
+                            OtherLedgerEntryType.NOTE -> ""
+                        },
+                        fontWeight = FontWeight.Bold
                     )
                 }
-            }
-            if (entry.type != OtherLedgerEntryType.NOTE) {
-                Text(
-                    when (entry.type) {
-                        OtherLedgerEntryType.EXPENSE -> "￥-${formatMoney(entry.amountCents)}"
-                        OtherLedgerEntryType.INCOME -> "￥+${formatMoney(entry.amountCents)}"
-                        OtherLedgerEntryType.NOTE -> ""
-                    },
-                    fontWeight = FontWeight.Bold
-                )
             }
         }
     }
@@ -705,6 +720,7 @@ private fun EditOtherBookDialog(
 ) {
     var title by remember(book.id) { mutableStateOf(book.title) }
     var note by remember(book.id) { mutableStateOf(book.note) }
+    val focusManager = LocalFocusManager.current
     GlassAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("账本名片", fontWeight = FontWeight.Bold) },
@@ -731,8 +747,26 @@ private fun EditOtherBookDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
         confirmButton = {
-            Button(enabled = title.isNotBlank(), onClick = { onSave(title, note) }) {
-                Text("保存")
+            TextButton(
+                enabled = title.isNotBlank(),
+                onClick = {
+                    val cleanTitle = title.trim()
+                    if (cleanTitle.isNotEmpty()) {
+                        focusManager.clearFocus(force = true)
+                        onSave(cleanTitle, note.trim())
+                    }
+                },
+                modifier = Modifier.height(44.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
+                colors = ButtonDefaults.textButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                ),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Text("保存", fontWeight = FontWeight.Bold)
             }
         }
     )

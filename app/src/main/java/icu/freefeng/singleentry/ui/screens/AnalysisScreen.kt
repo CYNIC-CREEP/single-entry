@@ -1,5 +1,6 @@
 package icu.freefeng.singleentry.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -190,7 +191,54 @@ fun AnalysisScreen(
     val scale = LocalLayoutScale.current
     var selectedKeyword by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedKeywordIncome by rememberSaveable { mutableStateOf(false) }
+    var selectedDestinationPage by rememberSaveable { mutableIntStateOf(-1) }
+    var selectedDestinationValue by rememberSaveable { mutableStateOf<String?>(null) }
     var editingKeywordEntry by remember { mutableStateOf<LedgerEntry?>(null) }
+
+    BackHandler(enabled = selectedKeyword != null || selectedDestinationValue != null) {
+        editingKeywordEntry = null
+        selectedKeyword = null
+        selectedDestinationPage = -1
+        selectedDestinationValue = null
+    }
+
+    selectedDestinationValue?.let { value ->
+        val detailLabel = if (selectedDestinationPage == 0) categoryOf(value).label else value
+        val matchingEntries = periodEntries.filter { entry ->
+            entry.type == EntryType.EXPENSE && when (selectedDestinationPage) {
+                0 -> entry.category == value
+                2 -> entry.placeName?.trim() == value
+                else -> false
+            }
+        }
+        KeywordStatisticsScreen(
+            keyword = detailLabel,
+            entries = matchingEntries,
+            onBack = {
+                editingKeywordEntry = null
+                selectedDestinationPage = -1
+                selectedDestinationValue = null
+            },
+            onEntryClick = { editingKeywordEntry = it }
+        )
+        editingKeywordEntry?.let { entry ->
+            EntryEditorSheet(
+                editing = entry,
+                places = places,
+                recentEntries = entries,
+                customEntryTimeEnabled = preferences.showSpecificTime && preferences.customEntryTimeEnabled,
+                showRecentFrequent = preferences.showRecentFrequent,
+                onAddPlace = onAddPlace,
+                onDismiss = { editingKeywordEntry = null },
+                onSave = { updated ->
+                    onSave(updated)
+                    editingKeywordEntry = null
+                },
+                onDelete = null
+            )
+        }
+        return
+    }
 
     selectedKeyword?.let { keyword ->
         val matchingEntries = periodEntries.filter { entry ->
@@ -216,6 +264,7 @@ fun AnalysisScreen(
                 places = places,
                 recentEntries = entries,
                 customEntryTimeEnabled = preferences.showSpecificTime && preferences.customEntryTimeEnabled,
+                showRecentFrequent = preferences.showRecentFrequent,
                 onAddPlace = onAddPlace,
                 onDismiss = { editingKeywordEntry = null },
                 onSave = { updated ->
@@ -327,7 +376,11 @@ fun AnalysisScreen(
                         placeTotals = placeTotals,
                         periodLabel = periodLabel,
                         periodOffset = monthOffset,
-                        transitionStyle = preferences.analysisTransitionStyle
+                        transitionStyle = preferences.analysisTransitionStyle,
+                        onRankClick = { page, value ->
+                            selectedDestinationPage = page
+                            selectedDestinationValue = value
+                        }
                     )
                 }
             }
@@ -638,6 +691,12 @@ private data class SpendingRankAnimationState(
     val cents: Long
 )
 
+private data class SpendingDestinationRow(
+    val label: String,
+    val cents: Long,
+    val value: String?
+)
+
 @Composable
 private fun KeywordFrequencyPager(
     expenseItems: List<Pair<String, Int>>,
@@ -847,7 +906,8 @@ private fun SpendingDestinationPager(
     placeTotals: List<Pair<String, Long>>,
     periodLabel: String,
     periodOffset: Int,
-    transitionStyle: Int
+    transitionStyle: Int,
+    onRankClick: (page: Int, value: String) -> Unit
 ) {
     var currentPage by rememberSaveable { mutableIntStateOf(0) }
     var fadeTransitionSerial by rememberSaveable { mutableIntStateOf(0) }
@@ -868,7 +928,8 @@ private fun SpendingDestinationPager(
                 periodLabel = periodLabel,
                 periodOffset = periodOffset,
                 animateIncomingRows = incomingAnimationKey != null,
-                incomingAnimationKey = incomingAnimationKey
+                incomingAnimationKey = incomingAnimationKey,
+                onRankClick = onRankClick
             )
         }
     } else {
@@ -904,7 +965,8 @@ private fun SpendingDestinationPager(
                     periodLabel = periodLabel,
                     periodOffset = periodOffset,
                     animateIncomingRows = true,
-                    incomingAnimationKey = "fade:$fadeTransitionSerial:$page"
+                    incomingAnimationKey = "fade:$fadeTransitionSerial:$page",
+                    onRankClick = onRankClick
                 )
             }
         }
@@ -920,7 +982,8 @@ private fun SpendingDestinationCard(
     periodLabel: String,
     periodOffset: Int,
     animateIncomingRows: Boolean,
-    incomingAnimationKey: Any?
+    incomingAnimationKey: Any?,
+    onRankClick: (page: Int, value: String) -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxSize(),
@@ -936,7 +999,8 @@ private fun SpendingDestinationCard(
             periodLabel = periodLabel,
             periodOffset = periodOffset,
             animateIncomingRows = animateIncomingRows,
-            incomingAnimationKey = incomingAnimationKey
+            incomingAnimationKey = incomingAnimationKey,
+            onRankClick = onRankClick
         )
     }
 }
@@ -950,16 +1014,27 @@ private fun SpendingDestinationPageContent(
     periodLabel: String,
     periodOffset: Int,
     animateIncomingRows: Boolean,
-    incomingAnimationKey: Any?
+    incomingAnimationKey: Any?,
+    onRankClick: (page: Int, value: String) -> Unit
 ) {
     val rows = when (page) {
         0 -> categoryTotals.map { (category, cents) ->
-            "${categoryOf(category).emoji} ${categoryOf(category).label}" to cents
+            SpendingDestinationRow(
+                label = "${categoryOf(category).emoji} ${categoryOf(category).label}",
+                cents = cents,
+                value = category
+            )
         }
         1 -> singleExpenses.map { entry ->
-            "${shortDateLabel(entry.timestamp)} · ${entry.title}" to entry.amountCents
+            SpendingDestinationRow(
+                label = "${shortDateLabel(entry.timestamp)} · ${entry.title}",
+                cents = entry.amountCents,
+                value = null
+            )
         }
-        else -> placeTotals.map { (place, cents) -> "📍 $place" to cents }
+        else -> placeTotals.map { (place, cents) ->
+            SpendingDestinationRow(label = "📍 $place", cents = cents, value = place)
+        }
     }
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
         Text(
@@ -981,14 +1056,22 @@ private fun SpendingDestinationPageContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         } else {
-            val maximum = rows.maxOf { it.second }.coerceAtLeast(1)
-            rows.forEachIndexed { index, (label, cents) ->
+            val maximum = rows.maxOf { it.cents }.coerceAtLeast(1)
+            rows.forEachIndexed { index, destinationRow ->
                 val row: @Composable () -> Unit = {
                     SpendingDestinationRankRow(
                         index = index,
                         page = page,
                         maximum = maximum,
-                        state = SpendingRankAnimationState(periodOffset, page, label, cents)
+                        state = SpendingRankAnimationState(
+                            periodOffset,
+                            page,
+                            destinationRow.label,
+                            destinationRow.cents
+                        ),
+                        onClick = destinationRow.value?.let { value ->
+                            { onRankClick(page, value) }
+                        }
                     )
                 }
                 if (animateIncomingRows) {
@@ -1011,11 +1094,14 @@ private fun SpendingDestinationRankRow(
     index: Int,
     page: Int,
     maximum: Long,
-    state: SpendingRankAnimationState
+    state: SpendingRankAnimationState,
+    onClick: (() -> Unit)?
 ) {
     AnimatedContent(
         targetState = state,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)),
         contentAlignment = Alignment.Center,
         transitionSpec = {
             val delayMillis = synchronizedRankDelay(index).toInt()
@@ -1050,7 +1136,7 @@ private fun SpendingDestinationRankRow(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun KeywordStatisticsScreen(
+internal fun KeywordStatisticsScreen(
     keyword: String,
     entries: List<LedgerEntry>,
     onBack: () -> Unit,

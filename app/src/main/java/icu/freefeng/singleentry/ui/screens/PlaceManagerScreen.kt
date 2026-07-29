@@ -1,5 +1,6 @@
 package icu.freefeng.singleentry.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
@@ -57,6 +58,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import icu.freefeng.singleentry.data.AppPreferences
+import icu.freefeng.singleentry.data.EntryType
+import icu.freefeng.singleentry.data.LedgerEntry
 import icu.freefeng.singleentry.data.Place
 import icu.freefeng.singleentry.data.PlaceCatalog
 import icu.freefeng.singleentry.data.PlaceKind
@@ -70,8 +74,12 @@ import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaceManagerScreen(
+    entries: List<LedgerEntry>,
     places: List<Place>,
+    preferences: AppPreferences,
     onBack: () -> Unit,
+    onSaveEntry: (LedgerEntry) -> Unit,
+    onAddPlaceFromEntry: (Place) -> Place,
     onSave: (Place) -> Unit,
     onDelete: (Place) -> Unit
 ) {
@@ -80,8 +88,51 @@ fun PlaceManagerScreen(
     var newPlaceKind by remember { mutableStateOf(PlaceKind.RESTAURANT) }
     var deleting by remember { mutableStateOf<Place?>(null) }
     var showCatalog by remember { mutableStateOf(false) }
+    var selectedPlace by remember { mutableStateOf<Place?>(null) }
+    var editingPlaceEntry by remember { mutableStateOf<LedgerEntry?>(null) }
     val visibleKinds = remember { listOf(PlaceKind.RESTAURANT, PlaceKind.TEA_DRINK, PlaceKind.SUPERMARKET) }
     val pagerState = rememberPagerState(pageCount = { visibleKinds.size })
+
+    BackHandler(enabled = selectedPlace != null) {
+        editingPlaceEntry = null
+        selectedPlace = null
+    }
+
+    selectedPlace?.let { place ->
+        val matchingEntries = entries.filter { entry ->
+            entry.type == EntryType.EXPENSE && (
+                entry.placeId == place.id ||
+                    entry.placeName?.trim()?.equals(place.name.trim(), ignoreCase = true) == true
+                )
+        }
+        KeywordStatisticsScreen(
+            keyword = place.name,
+            entries = matchingEntries,
+            onBack = {
+                editingPlaceEntry = null
+                selectedPlace = null
+            },
+            onEntryClick = { editingPlaceEntry = it }
+        )
+        editingPlaceEntry?.let { entry ->
+            EntryEditorSheet(
+                editing = entry,
+                places = places,
+                recentEntries = entries,
+                customEntryTimeEnabled = preferences.showSpecificTime && preferences.customEntryTimeEnabled,
+                showRecentFrequent = preferences.showRecentFrequent,
+                onAddPlace = onAddPlaceFromEntry,
+                onDismiss = { editingPlaceEntry = null },
+                onSave = { updated ->
+                    onSaveEntry(updated)
+                    editingPlaceEntry = null
+                },
+                onDelete = null
+            )
+        }
+        return
+    }
+
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -157,7 +208,9 @@ fun PlaceManagerScreen(
                                 } else {
                                     items(group, key = { it.id }) { place ->
                                         Card(
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { selectedPlace = place },
                                             shape = RoundedCornerShape(17.dp),
                                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                                         ) {

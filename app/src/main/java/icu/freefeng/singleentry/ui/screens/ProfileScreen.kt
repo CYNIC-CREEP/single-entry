@@ -117,6 +117,8 @@ fun ProfileScreen(
     billImportState: BillImportState,
     sharedBillState: SharedBillState,
     recycleBinEntries: List<RecycleBinEntry>,
+    onSaveEntry: (LedgerEntry) -> Unit,
+    onAddPlaceFromEntry: (Place) -> Place,
     onSavePlace: (Place) -> Unit,
     onDeletePlace: (Place) -> Unit,
     onPreferencesChanged: (AppPreferences) -> Unit,
@@ -177,7 +179,16 @@ fun ProfileScreen(
                 onOpenData = { page = ProfilePage.DATA },
                 onOpenAbout = { page = ProfilePage.ABOUT }
             )
-            ProfilePage.PLACES -> PlaceManagerScreen(places, backHome, onSavePlace, onDeletePlace)
+            ProfilePage.PLACES -> PlaceManagerScreen(
+                entries = entries,
+                places = places,
+                preferences = preferences,
+                onBack = backHome,
+                onSaveEntry = onSaveEntry,
+                onAddPlaceFromEntry = onAddPlaceFromEntry,
+                onSave = onSavePlace,
+                onDelete = onDeletePlace
+            )
             ProfilePage.BUDGET -> BudgetManagementScreen(entries, preferences, backHome, onPreferencesChanged)
             ProfilePage.PERSONALIZATION -> PersonalizationScreen(preferences, backHome, onPreferencesChanged)
             ProfilePage.MORE -> MoreFeaturesScreen(

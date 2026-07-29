@@ -30,6 +30,15 @@ class ClipboardExpenseParserTest {
     }
 
     @Test
+    fun parsesMultipleExpensesAsSeparateSuggestions() {
+        val results = ClipboardExpenseParser.parseAll("哈啰单车4\n奶茶6.9\n蛋糕 18元")
+
+        assertEquals(3, results.size)
+        assertEquals(listOf("哈啰单车", "奶茶", "蛋糕"), results.map { it.title })
+        assertEquals(listOf(400L, 690L, 1800L), results.map { it.amountCents })
+    }
+
+    @Test
     fun rejectsMoreThanFourLines() {
         assertNull(ClipboardExpenseParser.parse("一\n二\n三\n四\n奶茶6.9"))
     }
@@ -48,5 +57,10 @@ class ClipboardExpenseParserTest {
         assertEquals("meal", EntryClassifier.classifyExpense("扬州炒饭"))
         assertEquals("skincare", EntryClassifier.classifyExpense("补货防晒霜"))
         assertEquals("travel", EntryClassifier.classifyExpense("周末旅游民宿"))
+        assertEquals("shoes", EntryClassifier.classifyExpense("买一双运动鞋"))
+        assertEquals("digital_accessory", EntryClassifier.classifyExpense("电脑保护膜"))
+        assertEquals("stationery", EntryClassifier.classifyExpense("文具店买中性笔"))
+        assertEquals("kitchenware", EntryClassifier.classifyExpense("厨房用的平底锅"))
+        assertEquals("consumables", EntryClassifier.classifyExpense("打印机硒鼓"))
     }
 }

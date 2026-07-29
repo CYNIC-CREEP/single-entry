@@ -13,6 +13,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -26,11 +27,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -84,6 +82,7 @@ fun EntryEditorSheet(
     recentEntries: List<LedgerEntry> = emptyList(),
     initialTimestamp: Long = System.currentTimeMillis(),
     customEntryTimeEnabled: Boolean = false,
+    showRecentFrequent: Boolean = true,
     onAddPlace: (Place) -> Place,
     onDismiss: () -> Unit,
     onSave: (LedgerEntry) -> Unit,
@@ -147,10 +146,24 @@ fun EntryEditorSheet(
     val quickEntries = remember(recentEntries, entryType, editing?.id) {
         recentEntries.asSequence()
             .filter { it.id != editing?.id && it.type == entryType && it.type != EntryType.NOTE }
-            .sortedByDescending { it.timestamp }
+            // A record created for an earlier calendar day is still newly recorded.
+            // Database ids follow save order, while timestamps represent occurrence time.
+            .sortedByDescending { it.id }
             .distinctBy { it.title.trim().lowercase() }
-            .take(6)
+            .take(10)
             .toList()
+    }
+    val selectEntryType: (EntryType) -> Unit = { nextType ->
+        if (editing == null && nextType != entryType) {
+            // New expense and income drafts are intentionally independent.
+            // Switching type must not carry a tapped quick entry into the other form.
+            title = ""
+            amount = ""
+            note = ""
+            quickIncomeSource = null
+            selectedPlace = null
+        }
+        entryType = nextType
     }
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.58f),
@@ -180,41 +193,80 @@ fun EntryEditorSheet(
             ) {
                 Column {
                     Text(if (editing == null) "收进小账本" else "修改这一笔", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text(dateTitle(editing?.timestamp ?: initialTimestamp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    if (editing != null) {
+                        Text(dateTitle(editing.timestamp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 if (onDelete != null) {
                     TextButton(onClick = { confirmDelete = true }) { Text("删除", color = MaterialTheme.colorScheme.error) }
                 }
             }
             AnimatedVisibility(
-                visible = editing == null && quickEntries.isNotEmpty(),
+                visible = showRecentFrequent && editing == null && quickEntries.isNotEmpty(),
                 enter = fadeIn(tween(180)) + expandVertically(tween(220)),
                 exit = fadeOut(tween(100)) + shrinkVertically(tween(180))
             ) {
                 Column(Modifier.padding(top = 7.dp)) {
-                    Text("最近常记", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        items(quickEntries, key = { it.id }) { quick ->
-                            AssistChip(
-                                onClick = {
-                                    title = quick.title
-                                    amount = String.format(Locale.US, "%.2f", quick.amountCents / 100.0)
-                                    note = quick.note
-                                    quickIncomeSource = quick.incomeSource
-                                    selectedPlace = places.firstOrNull { it.id == quick.placeId }
-                                        ?: places.firstOrNull { it.name == quick.placeName }
-                                },
-                                label = { Text(quick.title, maxLines = 1) }
-                            )
+                    Text("最近常记", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(
+                        modifier = Modifier
+                            .padding(top = 3.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        val rows = if (quickEntries.size <= 5) {
+                            listOf(quickEntries)
+                        } else {
+                            listOf(quickEntries.take(5), quickEntries.drop(5))
+                        }
+                        rows.forEach { rowEntries ->
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                rowEntries.forEach { quick ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .height(29.dp)
+                                            .clickable {
+                                                title = quick.title
+                                                amount = String.format(Locale.US, "%.2f", quick.amountCents / 100.0)
+                                                quickIncomeSource = if (entryType == EntryType.INCOME) {
+                                                    quick.incomeSource
+                                                } else null
+                                                selectedPlace = if (entryType == EntryType.EXPENSE) {
+                                                    places.firstOrNull { it.id == quick.placeId }
+                                                        ?: places.firstOrNull { it.name == quick.placeName }
+                                                } else null
+                                            },
+                                        shape = RoundedCornerShape(13.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                        )
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(horizontal = 9.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                quick.title,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TypePill("支出", entryType == EntryType.EXPENSE, Modifier.weight(1f)) { entryType = EntryType.EXPENSE }
-                TypePill("收入", entryType == EntryType.INCOME, Modifier.weight(1f)) { entryType = EntryType.INCOME }
-                TypePill("备注", entryType == EntryType.NOTE, Modifier.weight(1f)) { entryType = EntryType.NOTE }
+                TypePill("支出", entryType == EntryType.EXPENSE, Modifier.weight(1f)) { selectEntryType(EntryType.EXPENSE) }
+                TypePill("收入", entryType == EntryType.INCOME, Modifier.weight(1f)) { selectEntryType(EntryType.INCOME) }
+                TypePill("备注", entryType == EntryType.NOTE, Modifier.weight(1f)) { selectEntryType(EntryType.NOTE) }
             }
             Spacer(Modifier.height(14.dp))
 

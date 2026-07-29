@@ -165,6 +165,8 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
                     billImportState = viewModel.billImportState,
                     sharedBillState = viewModel.sharedBillState,
                     recycleBinEntries = viewModel.recycleBinEntries,
+                    onSaveEntry = viewModel::saveEntry,
+                    onAddPlaceFromEntry = viewModel::addPlaceFromEntry,
                     onSavePlace = viewModel::savePlace,
                     onDeletePlace = viewModel::deletePlace,
                     onPreferencesChanged = viewModel::updatePreferences,
@@ -201,27 +203,37 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
         )
     }
 
-    viewModel.clipboardSuggestion?.let { suggestion ->
+    viewModel.clipboardSuggestions.takeIf { it.isNotEmpty() }?.let { suggestions ->
         val clipboardTargetDay = ledgerManagerClipboardDay.takeIf { pagerState.currentPage == 0 }
         val clipboardTargetLabel = clipboardTargetDay?.let(::dayOfMonthLabel) ?: "今日"
         GlassAlertDialog(
             onDismissRequest = viewModel::dismissClipboardSuggestion,
             shape = RoundedCornerShape(28.dp),
-            title = { Text("发现一笔可能的消费") },
+            title = {
+                Text(
+                    if (suggestions.size == 1) "发现一笔可能的消费"
+                    else "发现 ${suggestions.size} 笔可能的消费"
+                )
+            },
             text = {
-                Text("是否把“${suggestion.title}”消费 ¥${formatMoney(suggestion.amountCents)} 添加到${clipboardTargetLabel}账单？")
+                Text(
+                    suggestions.joinToString(
+                        separator = "\n",
+                        postfix = "\n\n是否添加到${clipboardTargetLabel}账单？"
+                    ) { "• ${it.title}  ¥${formatMoney(it.amountCents)}" }
+                )
             },
             confirmButton = {
                 TextButton(onClick = {
                     val timestamp = clipboardTargetDay?.let(::timeOnDay)
                     viewModel.confirmClipboardSuggestion(timestamp ?: System.currentTimeMillis())
-                }) { Text("确定") }
+                }) { Text(if (suggestions.size == 1) "确定" else "全部添加") }
             },
             dismissButton = { TextButton(onClick = viewModel::dismissClipboardSuggestion) { Text("取消") } }
         )
     }
 
-    if (viewModel.clipboardSuggestion == null) when (val state = viewModel.updateState) {
+    if (viewModel.clipboardSuggestions.isEmpty()) when (val state = viewModel.updateState) {
         is UpdateState.Available -> GlassAlertDialog(
             onDismissRequest = viewModel::dismissUpdateMessage,
             title = { Text("发现新版本 ${state.info.versionName} 🎉") },

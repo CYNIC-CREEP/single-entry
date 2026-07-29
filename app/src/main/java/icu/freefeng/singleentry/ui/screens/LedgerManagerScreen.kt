@@ -209,9 +209,13 @@ fun LedgerManagerScreen(
                 entries.filter { isSameDay(it.timestamp, pageDay) }
                     .sortedWith(compareByDescending<LedgerEntry> { it.type == EntryType.NOTE }.thenByDescending { it.timestamp })
             }
+            val weeklySummary = remember(entries, pageDay) {
+                weeklySummaryForSunday(entries, pageDay)
+            }
                 DayLedgerPage(
                 day = pageDay,
                 entries = pageEntries,
+                weeklySummary = weeklySummary,
                 selectedIds = selectedIds,
                 selectionMode = selectionMode,
                 showSpecificTime = preferences.showSpecificTime,
@@ -293,6 +297,7 @@ fun LedgerManagerScreen(
             recentEntries = entries,
             initialTimestamp = timeOnDay(selectedDay),
             customEntryTimeEnabled = preferences.showSpecificTime && preferences.customEntryTimeEnabled,
+            showRecentFrequent = preferences.showRecentFrequent,
             onAddPlace = onAddPlace,
             onDismiss = { showEditor = false; editing = null },
             onSave = {
@@ -395,6 +400,7 @@ fun RoundedDatePickerDialog(
 private fun DayLedgerPage(
     day: Long,
     entries: List<LedgerEntry>,
+    weeklySummary: WeeklySummary?,
     selectedIds: Set<Long>,
     selectionMode: Boolean,
     showSpecificTime: Boolean,
@@ -438,6 +444,11 @@ private fun DayLedgerPage(
                 }
             }
         }
+        weeklySummary?.let { summary ->
+            item {
+                WeeklySummaryCard(summary)
+            }
+        }
         item {
             Text(
                 "小账本 · ${entries.size} 笔",
@@ -468,6 +479,93 @@ private fun DayLedgerPage(
             }
         }
     }
+}
+
+private data class WeeklySummary(
+    val expenseCents: Long,
+    val incomeCents: Long
+) {
+    val balanceCents: Long get() = incomeCents - expenseCents
+}
+
+private fun weeklySummaryForSunday(entries: List<LedgerEntry>, timestamp: Long): WeeklySummary? {
+    val sunday = Calendar.getInstance().apply {
+        timeInMillis = timestamp
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    if (sunday.get(Calendar.DAY_OF_WEEK) != Calendar.SUNDAY) return null
+
+    val mondayStart = (sunday.clone() as Calendar).apply {
+        add(Calendar.DAY_OF_MONTH, -6)
+    }.timeInMillis
+    val nextMonday = (sunday.clone() as Calendar).apply {
+        add(Calendar.DAY_OF_MONTH, 1)
+    }.timeInMillis
+
+    var expense = 0L
+    var income = 0L
+    entries.forEach { entry ->
+        if (entry.timestamp in mondayStart until nextMonday) {
+            when (entry.type) {
+                EntryType.EXPENSE -> expense += entry.amountCents
+                EntryType.INCOME -> income += entry.amountCents
+                EntryType.NOTE -> Unit
+            }
+        }
+    }
+    return WeeklySummary(expense, income)
+}
+
+@Composable
+private fun WeeklySummaryCard(summary: WeeklySummary) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 13.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            WeeklyTotal("本周支出", -summary.expenseCents, Modifier.weight(1f))
+            WeeklyTotal("本周收入", summary.incomeCents, Modifier.weight(1f))
+            WeeklyTotal("本周结余", summary.balanceCents, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun WeeklyTotal(label: String, cents: Long, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            signedWeeklyMoney(cents),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+private fun signedWeeklyMoney(cents: Long): String = when {
+    cents > 0 -> "￥+${formatMoney(cents)}"
+    cents < 0 -> "￥-${formatMoney(-cents)}"
+    else -> "￥0.00"
 }
 
 private fun startOfLocalDay(timestamp: Long): Long = Calendar.getInstance().run {
@@ -637,6 +735,7 @@ private fun MonthlyArchiveScreen(
             recentEntries = entries,
             initialTimestamp = entry.timestamp,
             customEntryTimeEnabled = preferences.showSpecificTime && preferences.customEntryTimeEnabled,
+            showRecentFrequent = preferences.showRecentFrequent,
             onAddPlace = onAddPlace,
             onDismiss = { editing = null },
             onSave = { onSave(it); editing = null },

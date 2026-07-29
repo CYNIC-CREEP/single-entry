@@ -5,6 +5,20 @@ import org.junit.Test
 
 class EntryClassifierTest {
     @Test
+    fun markerOrderAndNewIncomeSourcesMatchPickerLayout() {
+        assertEquals(
+            listOf("meal", "snack", "drink", "grain", "cake", "bread", "fruit"),
+            defaultCategories.take(7).map { it.value }
+        )
+        assertEquals(
+            listOf("entertainment", "invoice_reimbursement", "other"),
+            defaultIncomeSources.takeLast(3).map { it.value }
+        )
+        assertEquals("invoice_reimbursement", EntryClassifier.classifyIncome("差旅报销款"))
+        assertEquals("entertainment", EntryClassifier.classifyIncome("娱乐收入"))
+    }
+
+    @Test
     fun recognizesNewPreciseMarkersBeforeBroadMealWords() {
         assertEquals("junk_food", EntryClassifier.classifyExpense("无骨鸡爪 19.9"))
         assertEquals("junk_food", EntryClassifier.classifyExpense("泡面 5"))
@@ -34,6 +48,17 @@ class EntryClassifierTest {
         assertEquals("laundry", EntryClassifier.classifyExpense("洗衣机洗衣服和烘干衣服 10"))
         assertEquals("laundry", EntryClassifier.classifyExpense("干洗外套 28"))
         assertEquals("appliance", EntryClassifier.classifyExpense("购买洗衣机 1999"))
+    }
+
+    @Test
+    fun recognizesNewHousingClothingAndShoppingMarkers() {
+        assertEquals("utilities", EntryClassifier.classifyExpense("七月水电费"))
+        assertEquals("housing", EntryClassifier.classifyExpense("本月房租"))
+        assertEquals("express", EntryClassifier.classifyExpense("寄件快递费"))
+        assertEquals("souvenir", EntryClassifier.classifyExpense("旅行纪念品"))
+        assertEquals("accessories", EntryClassifier.classifyExpense("买了一对耳环"))
+        assertEquals("hat", EntryClassifier.classifyExpense("渔夫帽"))
+        assertEquals("makeup", EntryClassifier.classifyExpense("补货口红和粉底"))
     }
 
     @Test

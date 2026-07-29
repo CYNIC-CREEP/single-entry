@@ -12,6 +12,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -301,6 +302,7 @@ private fun TodayHome(
             places = places,
             recentEntries = entries,
             customEntryTimeEnabled = preferences.showSpecificTime && preferences.customEntryTimeEnabled,
+            showRecentFrequent = preferences.showRecentFrequent,
             onAddPlace = onAddPlace,
             onDismiss = { showEditor = false; editingEntry = null },
             onSave = { entry ->
@@ -395,11 +397,17 @@ private fun SummaryPager(entries: List<LedgerEntry>, preferences: AppPreferences
 private fun EmptyLedgerCard(onAdd: () -> Unit) {
     Card(
         onClick = onAdd,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(1f),
         shape = RoundedCornerShape(21.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(Modifier.fillMaxWidth().padding(vertical = 25.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
             Text("📝", style = MaterialTheme.typography.headlineMedium)
             Text("从今天的第一笔开始", fontWeight = FontWeight.Bold)
         }

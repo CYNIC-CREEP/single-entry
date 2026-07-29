@@ -132,7 +132,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var sharedBillState by mutableStateOf<SharedBillState>(SharedBillState.Idle)
         private set
-    var clipboardSuggestion by mutableStateOf<ClipboardExpenseSuggestion?>(null)
+    var clipboardSuggestions by mutableStateOf<List<ClipboardExpenseSuggestion>>(emptyList())
         private set
     var moreFeatureState by mutableStateOf<MoreFeatureState>(MoreFeatureState.Idle)
         private set
@@ -220,29 +220,33 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun considerClipboardText(text: String) {
         if (!preferences.autoClipboardRecognition) return
-        if (clipboardSuggestion != null) return
-        val suggestion = ClipboardExpenseParser.parse(text) ?: return
-        if (suggestion.fingerprint == preferencesStore.lastClipboardFingerprint()) return
-        clipboardSuggestion = suggestion
+        if (clipboardSuggestions.isNotEmpty()) return
+        val suggestions = ClipboardExpenseParser.parseAll(text)
+        if (suggestions.isEmpty()) return
+        if (suggestions.first().fingerprint == preferencesStore.lastClipboardFingerprint()) return
+        clipboardSuggestions = suggestions
     }
 
     fun confirmClipboardSuggestion(timestamp: Long = System.currentTimeMillis()) {
-        val suggestion = clipboardSuggestion ?: return
-        preferencesStore.rememberClipboardFingerprint(suggestion.fingerprint)
-        saveEntry(
-            LedgerEntry(
-                title = suggestion.title,
-                amountCents = suggestion.amountCents,
-                type = EntryType.EXPENSE,
-                timestamp = timestamp
+        val suggestions = clipboardSuggestions
+        if (suggestions.isEmpty()) return
+        preferencesStore.rememberClipboardFingerprint(suggestions.first().fingerprint)
+        suggestions.forEachIndexed { index, suggestion ->
+            saveEntry(
+                LedgerEntry(
+                    title = suggestion.title,
+                    amountCents = suggestion.amountCents,
+                    type = EntryType.EXPENSE,
+                    timestamp = timestamp - index
+                )
             )
-        )
-        clipboardSuggestion = null
+        }
+        clipboardSuggestions = emptyList()
     }
 
     fun dismissClipboardSuggestion() {
-        clipboardSuggestion?.let { preferencesStore.rememberClipboardFingerprint(it.fingerprint) }
-        clipboardSuggestion = null
+        clipboardSuggestions.firstOrNull()?.let { preferencesStore.rememberClipboardFingerprint(it.fingerprint) }
+        clipboardSuggestions = emptyList()
     }
 
     fun deleteEntry(entry: LedgerEntry) {
@@ -552,7 +556,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
     fun updatePreferences(value: AppPreferences) {
         preferences = value
         preferencesStore.save(value)
-        if (!value.autoClipboardRecognition) clipboardSuggestion = null
+        if (!value.autoClipboardRecognition) clipboardSuggestions = emptyList()
     }
 
     fun clearEntries() {

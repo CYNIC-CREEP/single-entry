@@ -27,6 +27,7 @@ data class AppPreferences(
     val hapticsEnabled: Boolean = true,
     val expandPlaceByDefault: Boolean = false,
     val showIncomeInSummary: Boolean = true,
+    val showRecentFrequent: Boolean = true,
     val autoClipboardRecognition: Boolean = true,
     val showSpecificTime: Boolean = false,
     val customEntryTimeEnabled: Boolean = false,
@@ -85,6 +86,7 @@ class PreferencesStore(context: Context) {
             hapticsEnabled = preferences.getBoolean(KEY_HAPTICS, true),
             expandPlaceByDefault = preferences.getBoolean(KEY_EXPAND_PLACE, false),
             showIncomeInSummary = preferences.getBoolean(KEY_SHOW_INCOME, true),
+            showRecentFrequent = preferences.getBoolean(KEY_SHOW_RECENT_FREQUENT, true),
             autoClipboardRecognition = preferences.getBoolean(KEY_CLIPBOARD_RECOGNITION, true),
             showSpecificTime = preferences.getBoolean(KEY_SHOW_SPECIFIC_TIME, false),
             customEntryTimeEnabled = preferences.getBoolean(KEY_CUSTOM_ENTRY_TIME, false),
@@ -114,6 +116,7 @@ class PreferencesStore(context: Context) {
             putBoolean(KEY_HAPTICS, value.hapticsEnabled)
             putBoolean(KEY_EXPAND_PLACE, value.expandPlaceByDefault)
             putBoolean(KEY_SHOW_INCOME, value.showIncomeInSummary)
+            putBoolean(KEY_SHOW_RECENT_FREQUENT, value.showRecentFrequent)
             putBoolean(KEY_CLIPBOARD_RECOGNITION, value.autoClipboardRecognition)
             putBoolean(KEY_SHOW_SPECIFIC_TIME, value.showSpecificTime)
             putBoolean(KEY_CUSTOM_ENTRY_TIME, value.customEntryTimeEnabled)
@@ -156,6 +159,7 @@ class PreferencesStore(context: Context) {
         private const val KEY_HAPTICS = "haptics"
         private const val KEY_EXPAND_PLACE = "expand_place"
         private const val KEY_SHOW_INCOME = "show_income"
+        private const val KEY_SHOW_RECENT_FREQUENT = "show_recent_frequent"
         private const val KEY_CLIPBOARD_RECOGNITION = "auto_clipboard_recognition"
         private const val KEY_SHOW_SPECIFIC_TIME = "show_specific_time"
         private const val KEY_CUSTOM_ENTRY_TIME = "custom_entry_time"

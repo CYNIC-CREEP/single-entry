@@ -116,6 +116,7 @@ object DataTransferManager {
                 hapticsEnabled = settings.optBoolean("hapticsEnabled", true),
                 expandPlaceByDefault = settings.optBoolean("expandPlaceByDefault", false),
                 showIncomeInSummary = settings.optBoolean("showIncomeInSummary", true),
+                showRecentFrequent = settings.optBoolean("showRecentFrequent", true),
                 autoClipboardRecognition = settings.optBoolean("autoClipboardRecognition", true),
                 showSpecificTime = settings.optBoolean("showSpecificTime", false),
                 customEntryTimeEnabled = settings.optBoolean("customEntryTimeEnabled", false),
@@ -175,6 +176,7 @@ object DataTransferManager {
             put("hapticsEnabled", preferences.hapticsEnabled)
             put("expandPlaceByDefault", preferences.expandPlaceByDefault)
             put("showIncomeInSummary", preferences.showIncomeInSummary)
+            put("showRecentFrequent", preferences.showRecentFrequent)
             put("autoClipboardRecognition", preferences.autoClipboardRecognition)
             put("showSpecificTime", preferences.showSpecificTime)
             put("customEntryTimeEnabled", preferences.customEntryTimeEnabled)

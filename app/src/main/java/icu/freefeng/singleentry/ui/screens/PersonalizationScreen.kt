@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.rounded.MergeType
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.EditCalendar
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TextFields
@@ -254,6 +255,14 @@ fun PersonalizationScreen(
                         subtitle = "今日和本周卡片显示收入小计",
                         checked = preferences.showIncomeInSummary,
                         onChecked = { onChanged(preferences.copy(showIncomeInSummary = it)) }
+                    )
+                    SettingsDivider()
+                    ToggleSetting(
+                        icon = Icons.Rounded.History,
+                        title = "最近常记",
+                        subtitle = "在收进小账本时显示最近记录的常用账目",
+                        checked = preferences.showRecentFrequent,
+                        onChecked = { onChanged(preferences.copy(showRecentFrequent = it)) }
                     )
                     SettingsDivider()
                     ToggleSetting(

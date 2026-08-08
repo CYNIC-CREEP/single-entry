@@ -14,7 +14,8 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
                 kind TEXT NOT NULL,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                aliases TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -30,7 +31,10 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                 place_id INTEGER,
                 place_name TEXT,
                 note TEXT NOT NULL DEFAULT '',
-                entry_time INTEGER NOT NULL
+                entry_time INTEGER NOT NULL,
+                single_level_category TEXT,
+                multi_level_category TEXT,
+                multi_level_categories TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -41,6 +45,19 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) db.execSQL("ALTER TABLE ledger_entries ADD COLUMN income_source TEXT")
         if (oldVersion < 3) createRecycleBinTable(db)
+        if (oldVersion < 4) db.execSQL("ALTER TABLE places ADD COLUMN aliases TEXT NOT NULL DEFAULT ''")
+        if (oldVersion < 5) {
+            db.execSQL("ALTER TABLE ledger_entries ADD COLUMN single_level_category TEXT")
+            db.execSQL("ALTER TABLE ledger_entries ADD COLUMN multi_level_category TEXT")
+            if (oldVersion >= 3) {
+                db.execSQL("ALTER TABLE recycle_bin ADD COLUMN single_level_category TEXT")
+                db.execSQL("ALTER TABLE recycle_bin ADD COLUMN multi_level_category TEXT")
+            }
+        }
+        if (oldVersion < 6) {
+            db.execSQL("ALTER TABLE ledger_entries ADD COLUMN multi_level_categories TEXT NOT NULL DEFAULT ''")
+            if (oldVersion >= 3) db.execSQL("ALTER TABLE recycle_bin ADD COLUMN multi_level_categories TEXT NOT NULL DEFAULT ''")
+        }
     }
 
     fun allEntries(): List<LedgerEntry> {
@@ -65,7 +82,10 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                     placeId = cursor.getColumnIndexOrThrow("place_id").let { if (cursor.isNull(it)) null else cursor.getLong(it) },
                     placeName = cursor.getColumnIndexOrThrow("place_name").let { if (cursor.isNull(it)) null else cursor.getString(it) },
                     note = cursor.getString(cursor.getColumnIndexOrThrow("note")),
-                    timestamp = cursor.getLong(cursor.getColumnIndexOrThrow("entry_time"))
+                    timestamp = cursor.getLong(cursor.getColumnIndexOrThrow("entry_time")),
+                    singleLevelCategory = cursor.nullableString("single_level_category"),
+                    multiLevelCategory = cursor.nullableString("multi_level_category"),
+                    multiLevelCategories = decodeMultiCategories(cursor.nullableString("multi_level_categories"))
                 )
             }
         }
@@ -80,7 +100,8 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                     id = cursor.getLong(cursor.getColumnIndexOrThrow("id")),
                     name = cursor.getString(cursor.getColumnIndexOrThrow("name")),
                     kind = PlaceKind.from(cursor.getString(cursor.getColumnIndexOrThrow("kind"))),
-                    createdAt = cursor.getLong(cursor.getColumnIndexOrThrow("created_at"))
+                    createdAt = cursor.getLong(cursor.getColumnIndexOrThrow("created_at")),
+                    aliases = decodePlaceAliases(cursor.getString(cursor.getColumnIndexOrThrow("aliases")))
                 )
             }
         }
@@ -98,6 +119,9 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
             if (entry.placeName.isNullOrBlank()) putNull("place_name") else put("place_name", entry.placeName)
             put("note", entry.note.trim())
             put("entry_time", entry.timestamp)
+            if (entry.singleLevelCategory.isNullOrBlank()) putNull("single_level_category") else put("single_level_category", entry.singleLevelCategory)
+            if (entry.multiLevelCategory.isNullOrBlank()) putNull("multi_level_category") else put("multi_level_category", entry.multiLevelCategory)
+            put("multi_level_categories", encodeMultiCategories(entry.multiLevelCategories))
         }
         return if (entry.id == 0L) {
             writableDatabase.insertOrThrow("ledger_entries", null, values)
@@ -129,6 +153,9 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                     if (entry.placeName.isNullOrBlank()) putNull("place_name") else put("place_name", entry.placeName)
                     put("note", entry.note)
                     put("entry_time", entry.timestamp)
+                    if (entry.singleLevelCategory.isNullOrBlank()) putNull("single_level_category") else put("single_level_category", entry.singleLevelCategory)
+                    if (entry.multiLevelCategory.isNullOrBlank()) putNull("multi_level_category") else put("multi_level_category", entry.multiLevelCategory)
+                    put("multi_level_categories", encodeMultiCategories(entry.multiLevelCategories))
                     put("deleted_at", deletedAt)
                 })
             }
@@ -157,7 +184,10 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                         placeId = cursor.getColumnIndexOrThrow("place_id").let { if (cursor.isNull(it)) null else cursor.getLong(it) },
                         placeName = cursor.getColumnIndexOrThrow("place_name").let { if (cursor.isNull(it)) null else cursor.getString(it) },
                         note = cursor.getString(cursor.getColumnIndexOrThrow("note")),
-                        timestamp = cursor.getLong(cursor.getColumnIndexOrThrow("entry_time"))
+                        timestamp = cursor.getLong(cursor.getColumnIndexOrThrow("entry_time")),
+                        singleLevelCategory = cursor.nullableString("single_level_category"),
+                        multiLevelCategory = cursor.nullableString("multi_level_category"),
+                        multiLevelCategories = decodeMultiCategories(cursor.nullableString("multi_level_categories"))
                     )
                 )
             }
@@ -178,6 +208,9 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                 if (item.entry.placeName.isNullOrBlank()) putNull("place_name") else put("place_name", item.entry.placeName)
                 put("note", item.entry.note)
                 put("entry_time", item.entry.timestamp)
+                if (item.entry.singleLevelCategory.isNullOrBlank()) putNull("single_level_category") else put("single_level_category", item.entry.singleLevelCategory)
+                if (item.entry.multiLevelCategory.isNullOrBlank()) putNull("multi_level_category") else put("multi_level_category", item.entry.multiLevelCategory)
+                put("multi_level_categories", encodeMultiCategories(item.entry.multiLevelCategories))
             })
             delete("recycle_bin", "recycle_id = ?", arrayOf(recycleId.toString()))
         }
@@ -207,6 +240,7 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
             put("name", place.name.trim())
             put("kind", place.kind.value)
             put("created_at", place.createdAt)
+            put("aliases", encodePlaceAliases(place.aliases))
         }
         return if (place.id == 0L) {
             writableDatabase.insertOrThrow("places", null, values)
@@ -293,6 +327,7 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                     put("name", place.name)
                     put("kind", place.kind.value)
                     put("created_at", place.createdAt)
+                    put("aliases", encodePlaceAliases(place.aliases))
                 })
             }
             entries.forEach { entry ->
@@ -307,14 +342,52 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                     if (entry.placeName.isNullOrBlank()) putNull("place_name") else put("place_name", entry.placeName)
                     put("note", entry.note)
                     put("entry_time", entry.timestamp)
+                    if (entry.singleLevelCategory.isNullOrBlank()) putNull("single_level_category") else put("single_level_category", entry.singleLevelCategory)
+                    if (entry.multiLevelCategory.isNullOrBlank()) putNull("multi_level_category") else put("multi_level_category", entry.multiLevelCategory)
+                    put("multi_level_categories", encodeMultiCategories(entry.multiLevelCategories))
                 })
             }
         }
     }
 
+    /** Switches the active category namespace without losing either choice. */
+    fun switchExpenseCategoryMode(enableMultiLevel: Boolean): Int {
+        val updates = allEntries().mapNotNull { entry ->
+            if (entry.type != EntryType.EXPENSE) return@mapNotNull null
+            val text = "${entry.title} ${entry.note}"
+            if (enableMultiLevel) {
+                val single = entry.singleLevelCategory
+                    ?: entry.category.takeUnless(::isMultiExpenseCategory)
+                    ?: EntryClassifier.classifyExpense(text)
+                val multi = entry.multiLevelCategory?.takeIf(::isMultiExpenseCategory)
+                    ?: classifyMultiExpense(text)
+                    ?: singleCategoryToMultiExpense(single)
+                val categories = entry.multiLevelCategories
+                    .filter(::isMultiExpenseCategory)
+                    .takeIf { multi in it }
+                    ?: listOf(multi)
+                entry.copy(
+                    category = multi,
+                    singleLevelCategory = single,
+                    multiLevelCategory = multi,
+                    multiLevelCategories = categories
+                )
+            } else {
+                val multi = entry.multiLevelCategory
+                    ?: entry.category.takeIf(::isMultiExpenseCategory)
+                val single = entry.singleLevelCategory?.takeUnless(::isMultiExpenseCategory)
+                    ?: EntryClassifier.classifyExpense(text)
+                entry.copy(category = single, singleLevelCategory = single, multiLevelCategory = multi)
+            }.takeIf { switched -> switched != entry }
+        }
+        if (updates.isEmpty()) return 0
+        writableDatabase.transaction { updates.forEach(::saveEntry) }
+        return updates.size
+    }
+
     companion object {
         private const val DB_NAME = "single_entry.db"
-        private const val DB_VERSION = 3
+        private const val DB_VERSION = 6
         private const val RECYCLE_RETENTION_MILLIS = 24L * 60L * 60L * 1000L
 
         private fun createRecycleBinTable(db: SQLiteDatabase) {
@@ -332,6 +405,9 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                     place_name TEXT,
                     note TEXT NOT NULL DEFAULT '',
                     entry_time INTEGER NOT NULL,
+                    single_level_category TEXT,
+                    multi_level_category TEXT,
+                    multi_level_categories TEXT NOT NULL DEFAULT '',
                     deleted_at INTEGER NOT NULL
                 )
                 """.trimIndent()
@@ -340,3 +416,34 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
         }
     }
 }
+
+private fun android.database.Cursor.nullableString(column: String): String? =
+    getColumnIndexOrThrow(column).let { index -> if (isNull(index)) null else getString(index) }
+
+private const val PLACE_ALIAS_SEPARATOR = "\u001F"
+
+private fun encodePlaceAliases(aliases: List<String>): String = aliases.asSequence()
+    .map(String::trim)
+    .filter(String::isNotEmpty)
+    .distinctBy(String::lowercase)
+    .joinToString(PLACE_ALIAS_SEPARATOR)
+
+private fun decodePlaceAliases(raw: String?): List<String> = raw.orEmpty()
+    .split(PLACE_ALIAS_SEPARATOR)
+    .map(String::trim)
+    .filter(String::isNotEmpty)
+    .distinctBy(String::lowercase)
+
+private const val MULTI_CATEGORY_SEPARATOR = "\u001E"
+
+private fun encodeMultiCategories(values: List<String>): String = values.asSequence()
+    .map(String::trim)
+    .filter(::isMultiExpenseCategory)
+    .distinct()
+    .joinToString(MULTI_CATEGORY_SEPARATOR)
+
+private fun decodeMultiCategories(raw: String?): List<String> = raw.orEmpty()
+    .split(MULTI_CATEGORY_SEPARATOR)
+    .map(String::trim)
+    .filter(::isMultiExpenseCategory)
+    .distinct()

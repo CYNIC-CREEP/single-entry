@@ -23,6 +23,22 @@ class PlaceRecognizerTest {
     }
 
     @Test
+    fun userAliasesRecognizeSavedPlaceAndPreserveItsKind() {
+        val saved = listOf(
+            Place(
+                id = 12,
+                name = "肯德基颍州店",
+                kind = PlaceKind.RESTAURANT,
+                aliases = listOf("KFC", "开封菜")
+            )
+        )
+        val match = PlaceRecognizer.recognize("开封菜午餐 35", saved)
+        assertEquals(12L, match?.id)
+        assertEquals("肯德基颍州店", match?.name)
+        assertEquals(PlaceKind.RESTAURANT, match?.kind)
+    }
+
+    @Test
     fun leavesUnrelatedTitlesUnmarked() {
         assertNull(PlaceRecognizer.recognize("打印资料 4.5", emptyList()))
     }

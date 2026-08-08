@@ -3,6 +3,7 @@ package icu.freefeng.singleentry
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -33,7 +34,15 @@ import icu.freefeng.singleentry.data.PdfReportGenerator
 import icu.freefeng.singleentry.data.PreferencesStore
 import icu.freefeng.singleentry.data.RecycleBinEntry
 import icu.freefeng.singleentry.data.SharedBillManager
+import icu.freefeng.singleentry.data.SharedBillRecord
+import icu.freefeng.singleentry.data.TextBillManager
 import icu.freefeng.singleentry.data.categoryOf
+import icu.freefeng.singleentry.data.classifyMultiExpense
+import icu.freefeng.singleentry.data.classifyMultiExpenseForPlace
+import icu.freefeng.singleentry.data.classifyMultiExpenseLeaves
+import icu.freefeng.singleentry.data.isMultiExpenseCategory
+import icu.freefeng.singleentry.data.singleCategoryToMultiExpense
+import icu.freefeng.singleentry.data.multiExpenseGroupCategory
 import icu.freefeng.singleentry.data.canonicalPlaceKey
 import icu.freefeng.singleentry.update.UpdateChecker
 import icu.freefeng.singleentry.update.UpdateInfo
@@ -47,6 +56,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.yield
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 sealed interface UpdateState {
     data object Idle : UpdateState
@@ -98,29 +110,177 @@ sealed interface MoreFeatureState {
 }
 
 private const val ENTRY_CATEGORY_MIGRATION_VERSION = 1
+private const val MULTI_EXPENSE_AUDIT_VERSION = 1
+
+internal fun buildExpenseTagSyncUpdates(
+    sourceEntries: List<LedgerEntry>,
+    multiLevelEnabled: Boolean,
+    multiTagSelectionEnabled: Boolean,
+    isManual: (Long) -> Boolean,
+    singleRule: (String) -> String?,
+    multiRule: (String) -> List<String>
+): List<LedgerEntry> = sourceEntries.asSequence()
+    .filter { it.type == EntryType.EXPENSE && !isManual(it.id) }
+    .mapNotNull { entry ->
+        if (multiLevelEnabled) {
+            val learned = multiRule(entry.title)
+                .filter(::isMultiExpenseCategory)
+                .ifEmpty { listOfNotNull(singleRule(entry.title)?.takeIf(::isMultiExpenseCategory)) }
+                .distinct()
+                .let { if (multiTagSelectionEnabled) it else it.take(1) }
+            val primary = learned.firstOrNull() ?: return@mapNotNull null
+            val current = entry.activeMultiExpenseCategories()
+            entry.takeIf {
+                entry.category != primary || entry.multiLevelCategory != primary || current != learned
+            }?.copy(
+                category = primary,
+                multiLevelCategory = primary,
+                multiLevelCategories = learned
+            )
+        } else {
+            val learned = singleRule(entry.title)
+                ?.takeUnless(::isMultiExpenseCategory)
+                ?.takeIf(String::isNotBlank)
+                ?: return@mapNotNull null
+            entry.takeIf {
+                entry.category != learned || entry.singleLevelCategory != learned
+            }?.copy(category = learned, singleLevelCategory = learned)
+        }
+    }
+    .toList()
+
+private fun LedgerEntry.activeMultiExpenseCategories(): List<String> {
+    val stored = multiLevelCategories.filter(::isMultiExpenseCategory).distinct()
+    if (stored.isNotEmpty()) return stored
+    return listOfNotNull(
+        multiLevelCategory?.takeIf(::isMultiExpenseCategory)
+            ?: category.takeIf(::isMultiExpenseCategory)
+    )
+}
+
+private fun LedgerEntry.activeCategoryLabels(multiLevelEnabled: Boolean): String {
+    val values = if (multiLevelEnabled) activeMultiExpenseCategories() else listOf(category)
+    return values.distinct().joinToString("、") { categoryOf(it).label }
+}
 
 class LedgerViewModel(application: Application) : AndroidViewModel(application) {
     private val database = LedgerDatabase(application)
     private val preferencesStore = PreferencesStore(application)
     private val entryRuleMemory = EntryRuleMemory(application)
-    init {
-        database.migratePlaceKind(
-            names = PlaceCatalog.entries.filter { it.kind == PlaceKind.TEA_DRINK }.map { it.name },
-            from = PlaceKind.RESTAURANT,
-            to = PlaceKind.TEA_DRINK
-        )
-        database.migrateLegacyEntryCategories()
-        if (preferencesStore.needsEntryCategoryMigration(ENTRY_CATEGORY_MIGRATION_VERSION)) {
-            database.reclassifyRecognizedExpenseCategories()
-            preferencesStore.markEntryCategoryMigration(ENTRY_CATEGORY_MIGRATION_VERSION)
-        }
+
+    /** Repairs only the two confirmed historical conflicts reported from a real device. */
+    private fun repairKnownMultiExpenseMisclassifications() {
+        database.allEntries().asSequence()
+            .filter { it.type == EntryType.EXPENSE }
+            .mapNotNull { entry ->
+                val text = "${entry.title} ${entry.note}"
+                val corrected = when {
+                    text.contains("烤冷面", ignoreCase = true) &&
+                        entry.category != "multi:meals:烤冷面" ->
+                        "multi:meals:烤冷面"
+                    text.contains("讲义", ignoreCase = true) &&
+                        entry.category != "multi:study:教辅" ->
+                        "multi:study:教辅"
+                    else -> null
+                }
+                corrected?.takeIf { it != entry.category }?.let {
+                    entry.copy(category = it, multiLevelCategory = it, multiLevelCategories = listOf(it))
+                }
+            }
+            .forEach(database::saveEntry)
     }
 
-    var entries by mutableStateOf(database.allEntries())
+    private fun migrateRemovedMultiExpenseCategories() {
+        fun replacement(category: String): String = when (category) {
+            "multi:meals:烤串" -> "multi:meals:烧烤"
+            "multi:groceries:手抓饼" -> "multi:meals:手抓饼"
+            "multi:entertainment:网游" -> "multi:entertainment:端游"
+            "multi:entertainment:刮刮乐" -> "multi:entertainment:彩票"
+            "multi:entertainment:游戏皮肤" -> "multi:entertainment:其他娱乐"
+            "multi:entertainment:月卡", "multi:entertainment:季卡" ->
+                "multi:subscriptions:游戏月卡"
+            "multi:study:自动铅" -> "multi:study:铅笔"
+            "multi:study:A4打印纸" -> "multi:study:打印复印"
+            "multi:home_daily:棉柔巾" -> "multi:home_daily:湿巾"
+            "multi:pets:寄养" -> "multi:pets:宠物"
+            "multi:groceries:保鲜膜", "multi:groceries:保鲜袋" ->
+                "multi:groceries:保鲜"
+            "multi:groceries:芝麻香油" -> "multi:groceries:香油"
+            "multi:subscriptions:工具订阅" -> "multi:subscriptions:软件买断"
+            "multi:subscriptions:笔记会员" -> "multi:subscriptions:软件订阅"
+            else -> category
+        }
+        database.allEntries().asSequence()
+            .filter { it.type == EntryType.EXPENSE }
+            .mapNotNull { entry ->
+                val primary = replacement(entry.category)
+                val remembered = entry.multiLevelCategory?.let(::replacement)
+                val categories = entry.multiLevelCategories.map(::replacement).distinct()
+                entry.copy(
+                    category = primary,
+                    multiLevelCategory = remembered,
+                    multiLevelCategories = categories
+                ).takeIf { it != entry }
+            }
+            .forEach(database::saveEntry)
+    }
+
+    /**
+     * One-time, high-confidence audit requested for March through July 2026.
+     * It uses explicit product terms and known place kinds only; ambiguous free text
+     * is deliberately left untouched so manual labels are never guessed over.
+     */
+    private fun auditHistoricalMultiExpenseCategories() {
+        val start = LocalDate.of(2026, 3, 1)
+        val end = LocalDate.of(2026, 7, 31)
+        val zone = ZoneId.systemDefault()
+        val prefs = preferencesStore.load()
+        val knownPlaces = database.allPlaces()
+        var scanned = 0
+        var changed = 0
+        database.allEntries().asSequence()
+            .filter { it.type == EntryType.EXPENSE }
+            .filter { entry ->
+                val date = Instant.ofEpochMilli(entry.timestamp).atZone(zone).toLocalDate()
+                !date.isBefore(start) && !date.isAfter(end)
+            }
+            .forEach { entry ->
+                scanned++
+                val placeKind = knownPlaces.firstOrNull { place ->
+                    place.id == entry.placeId ||
+                        (!entry.placeName.isNullOrBlank() &&
+                            (place.name.equals(entry.placeName, ignoreCase = true) ||
+                                place.aliases.any { it.equals(entry.placeName, ignoreCase = true) }))
+                }?.kind ?: PlaceRecognizer.recognize(entry.title, knownPlaces)?.kind
+                val text = "${entry.title} ${entry.note}"
+                val leaves = classifyMultiExpenseLeaves(text)
+                val primary = leaves.firstOrNull() ?: classifyMultiExpenseForPlace(text, placeKind)
+                    ?: return@forEach
+                val categories = if (prefs.multiTagSelectionEnabled && leaves.isNotEmpty()) {
+                    leaves
+                } else {
+                    listOf(primary)
+                }
+                val corrected = entry.copy(
+                    category = primary,
+                    multiLevelCategory = primary,
+                    multiLevelCategories = categories
+                )
+                if (corrected != entry) {
+                    database.saveEntry(corrected)
+                    changed++
+                }
+            }
+        Log.i("LedgerAudit", "multi-tag audit 2026-03..07 scanned=$scanned changed=$changed")
+    }
+
+    // Show Compose immediately. SQLite loading and one-time migrations run on
+    // IO so a large ledger can never hold the activity on a white first frame.
+    var entries by mutableStateOf<List<LedgerEntry>>(emptyList())
         private set
-    var places by mutableStateOf(database.allPlaces())
+    var places by mutableStateOf<List<Place>>(emptyList())
         private set
-    var recycleBinEntries by mutableStateOf(database.allRecycleBinEntries())
+    var recycleBinEntries by mutableStateOf<List<RecycleBinEntry>>(emptyList())
         private set
     var preferences by mutableStateOf(preferencesStore.load())
         private set
@@ -131,6 +291,8 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
     var billImportState by mutableStateOf<BillImportState>(BillImportState.Idle)
         private set
     var sharedBillState by mutableStateOf<SharedBillState>(SharedBillState.Idle)
+        private set
+    var sharedBillRecords by mutableStateOf(SharedBillManager.loadRecords(application))
         private set
     var clipboardSuggestions by mutableStateOf<List<ClipboardExpenseSuggestion>>(emptyList())
         private set
@@ -143,25 +305,87 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
     private var moreFeatureJob: Job? = null
 
     init {
-        val localPlaces = database.allPlaces()
-        PlaceCatalog.mergeCustom(localPlaces.map { CatalogPlace(it.name, it.kind, "用户添加") })
-        // Preserve corrections made before provenance tracking was introduced.
-        // A category that differs from the deterministic classifier is most
-        // likely an intentional manual choice and must not be bulk-overwritten.
-        // Newly introduced deterministic categories are the exception: their
-        // historical fallback (for example 彩票 -> 娱乐 or 梯子 -> Token) was
-        // generated by an older classifier, not chosen by the user.  Leave
-        // those entries eligible for “一键识别标签”; explicitly tracked manual
-        // category ids are still protected by EntryRuleMemory.
-        val newlyRecognizableCategories = setOf("haircut", "lottery", "vpn", "shower", "laundry")
-        entryRuleMemory.markManualCategories(entries.asSequence()
-            .filter { it.type == EntryType.EXPENSE && it.category !in setOf("other", "food") }
-            .filter {
-                val detected = EntryClassifier.classifyExpense("${it.title} ${it.note}")
-                detected != it.category && detected !in newlyRecognizableCategories
+        viewModelScope.launch(Dispatchers.IO) {
+            // Render persisted entries as the very first database operation. The
+            // migrations below can be expensive on a long-running ledger; making
+            // the UI wait caused a misleading empty-today state on every cold start.
+            val initialEntries = database.allEntries()
+            withContext(Dispatchers.Main) {
+                entries = initialEntries
             }
-            .map { it.id }
-            .toList())
+            database.migratePlaceKind(
+                names = PlaceCatalog.entries.filter { it.kind == PlaceKind.TEA_DRINK }.map { it.name },
+                from = PlaceKind.RESTAURANT,
+                to = PlaceKind.TEA_DRINK
+            )
+            database.migrateLegacyEntryCategories()
+            repairKnownMultiExpenseMisclassifications()
+            migrateRemovedMultiExpenseCategories()
+            if (preferencesStore.needsEntryCategoryMigration(ENTRY_CATEGORY_MIGRATION_VERSION)) {
+                database.reclassifyRecognizedExpenseCategories()
+                preferencesStore.markEntryCategoryMigration(ENTRY_CATEGORY_MIGRATION_VERSION)
+            }
+            if (preferences.multiLevelExpenseEnabled &&
+                preferencesStore.needsMultiExpenseAudit(MULTI_EXPENSE_AUDIT_VERSION)
+            ) {
+                auditHistoricalMultiExpenseCategories()
+                preferencesStore.markMultiExpenseAudit(MULTI_EXPENSE_AUDIT_VERSION)
+            }
+
+            val loadedEntries = database.allEntries()
+            val loadedPlaces = database.allPlaces()
+            val loadedRecycleBin = database.allRecycleBinEntries()
+            // Preserve corrections made before provenance tracking was introduced.
+            val newlyRecognizableCategories = setOf("haircut", "lottery", "vpn", "shower", "laundry")
+            // Migrate genuine multi-level edits that older builds stored in the shared
+            // manual set. A remembered multi rule is the provenance evidence; entries
+            // without one were the false positives created by the old classifier audit.
+            loadedEntries.asSequence()
+                .filter {
+                    it.type == EntryType.EXPENSE &&
+                        isMultiExpenseCategory(it.category) &&
+                        entryRuleMemory.isManualCategory(it.id)
+                }
+                .filter {
+                    entryRuleMemory.multiExpenseCategories(it.title).isNotEmpty() ||
+                        entryRuleMemory.expenseCategory(it.title)?.let(::isMultiExpenseCategory) == true
+                }
+                .forEach { entryRuleMemory.markManualMultiCategory(it.id) }
+            // Older builds compared multi-level ids with the single-level classifier and
+            // permanently marked virtually every multi-level entry as manual. Remove only
+            // those false positives that have no remembered single-level correction.
+            entryRuleMemory.unmarkManualCategories(loadedEntries.asSequence()
+                .filter { it.type == EntryType.EXPENSE && isMultiExpenseCategory(it.category) }
+                .filter {
+                    val detectedSingle = EntryClassifier.classifyExpense("${it.title} ${it.note}")
+                    val rememberedSingle = entryRuleMemory.expenseCategory(it.title)
+                        ?.takeUnless(::isMultiExpenseCategory)
+                    val storedSingle = it.singleLevelCategory?.takeUnless(::isMultiExpenseCategory)
+                    (rememberedSingle.isNullOrBlank() || rememberedSingle == detectedSingle) &&
+                        (storedSingle.isNullOrBlank() || storedSingle == detectedSingle)
+                }
+                .map { it.id }
+                .toList())
+            entryRuleMemory.markManualCategories(loadedEntries.asSequence()
+                .filter {
+                    it.type == EntryType.EXPENSE &&
+                        it.category !in setOf("other", "food") &&
+                        !isMultiExpenseCategory(it.category)
+                }
+                .filter {
+                    val detected = EntryClassifier.classifyExpense("${it.title} ${it.note}")
+                    detected != it.category && detected !in newlyRecognizableCategories
+                }
+                .map { it.id }
+                .toList())
+
+            withContext(Dispatchers.Main) {
+                entries = loadedEntries
+                places = loadedPlaces
+                recycleBinEntries = loadedRecycleBin
+                PlaceCatalog.mergeCustom(loadedPlaces.map { CatalogPlace(it.name, it.kind, "用户添加") })
+            }
+        }
         viewModelScope.launch {
             val cloudPlaces = withContext(Dispatchers.IO) { PlaceCloudCatalogManager.fetch() }
             cloudPlaces.onSuccess(PlaceCatalog::mergeCustom)
@@ -172,9 +396,23 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         val previous = entries.firstOrNull { it.id == entry.id && entry.id != 0L }
         if (previous != null && previous.type == entry.type) {
             when (entry.type) {
-                EntryType.EXPENSE -> if (entry.category.isNotBlank() && entry.category != previous.category) {
-                    entryRuleMemory.rememberExpense(entry.title, entry.category)
-                    entryRuleMemory.markManualCategory(entry.id)
+                EntryType.EXPENSE -> {
+                    val nextMulti = entry.activeMultiExpenseCategories()
+                    val previousMulti = previous.activeMultiExpenseCategories()
+                    val nextSingle = entry.category.takeUnless(::isMultiExpenseCategory)
+                        ?: entry.singleLevelCategory?.takeUnless(::isMultiExpenseCategory)
+                    val previousSingle = previous.category.takeUnless(::isMultiExpenseCategory)
+                        ?: previous.singleLevelCategory?.takeUnless(::isMultiExpenseCategory)
+                    val multiChanged = nextMulti.isNotEmpty() && nextMulti != previousMulti
+                    val singleChanged = !nextSingle.isNullOrBlank() && nextSingle != previousSingle
+                    if (multiChanged) {
+                        entryRuleMemory.rememberMultiExpense(entry.title, nextMulti)
+                        entryRuleMemory.markManualMultiCategory(entry.id)
+                    }
+                    if (singleChanged) {
+                        entryRuleMemory.rememberExpense(entry.title, nextSingle)
+                        entryRuleMemory.markManualCategory(entry.id)
+                    }
                 }
                 EntryType.INCOME -> entry.incomeSource?.takeIf {
                     it.isNotBlank() && it != previous.incomeSource
@@ -195,9 +433,41 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                     val recognizedPlace = if (uniqueEntry.placeName.isNullOrBlank()) {
                         PlaceRecognizer.recognize(uniqueEntry.title, places)
                     } else null
+                    val selectedKind = recognizedPlace?.kind ?: places.firstOrNull { place ->
+                        place.id == uniqueEntry.placeId ||
+                            (!uniqueEntry.placeName.isNullOrBlank() && place.name == uniqueEntry.placeName)
+                    }?.kind
+                    val rememberedMulti = if (preferences.multiLevelExpenseEnabled) {
+                        entryRuleMemory.multiExpenseCategories(uniqueEntry.title)
+                            .filter(::isMultiExpenseCategory)
+                            .ifEmpty {
+                                listOfNotNull(
+                                    entryRuleMemory.expenseCategory(uniqueEntry.title)
+                                        ?.takeIf(::isMultiExpenseCategory)
+                                )
+                            }
+                    } else emptyList()
+                    val remembered = if (preferences.multiLevelExpenseEnabled) {
+                        rememberedMulti.firstOrNull()
+                    } else {
+                        entryRuleMemory.expenseCategory(uniqueEntry.title)
+                            ?.takeUnless(::isMultiExpenseCategory)
+                    }
+                    val recognizedMulti = if (preferences.multiLevelExpenseEnabled && rememberedMulti.isEmpty()) {
+                        automaticMultiCategories(uniqueEntry, selectedKind)
+                    } else emptyList()
+                    val category = remembered
+                        ?: recognizedMulti.firstOrNull()
+                        ?: defaultCategoryForPlace(selectedKind, uniqueEntry)
+                        ?: automaticCategory(uniqueEntry)
                     uniqueEntry.copy(
-                        category = entryRuleMemory.expenseCategory(uniqueEntry.title)
-                            ?: EntryClassifier.classifyExpense("${uniqueEntry.title} ${uniqueEntry.note}"),
+                        category = category,
+                        multiLevelCategories = when {
+                            !preferences.multiLevelExpenseEnabled -> uniqueEntry.multiLevelCategories
+                            rememberedMulti.isNotEmpty() -> if (preferences.multiTagSelectionEnabled) rememberedMulti else rememberedMulti.take(1)
+                            recognizedMulti.isNotEmpty() -> recognizedMulti
+                            else -> listOf(category)
+                        },
                         placeId = recognizedPlace?.id ?: uniqueEntry.placeId,
                         placeName = recognizedPlace?.name ?: uniqueEntry.placeName
                     )
@@ -210,8 +480,26 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 EntryType.NOTE -> uniqueEntry.copy(amountCents = 0, category = "note", incomeSource = null, placeId = null, placeName = null)
             }
+        } else if (
+            uniqueEntry.type == EntryType.EXPENSE &&
+            previous != null &&
+            (uniqueEntry.placeId != previous.placeId || uniqueEntry.placeName != previous.placeName) &&
+            !isManualCategoryForActiveMode(uniqueEntry.id)
+        ) {
+            val selectedKind = places.firstOrNull { place ->
+                place.id == uniqueEntry.placeId ||
+                    (!uniqueEntry.placeName.isNullOrBlank() && place.name == uniqueEntry.placeName)
+            }?.kind
+            if (preferences.multiLevelExpenseEnabled) {
+                automaticMultiCategories(uniqueEntry, selectedKind).takeIf { it.isNotEmpty() }?.let { categories ->
+                    uniqueEntry.copy(category = categories.first(), multiLevelCategories = categories)
+                } ?: uniqueEntry
+            } else {
+                defaultCategoryForPlace(selectedKind, uniqueEntry)?.let { uniqueEntry.copy(category = it) } ?: uniqueEntry
+            }
         } else uniqueEntry
-        val savedId = database.saveEntry(classified)
+        val modeAware = rememberCategoryForActiveMode(classified)
+        val savedId = database.saveEntry(modeAware)
         if (uniqueEntry.id == 0L && !uniqueEntry.placeName.isNullOrBlank()) {
             entryRuleMemory.markManualPlace(savedId)
         }
@@ -289,7 +577,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun savePlace(place: Place) {
-        val cleanPlace = place.copy(name = place.name.trim())
+        val cleanPlace = sanitizePlace(place)
         val duplicate = places.firstOrNull { existing ->
             existing.id != cleanPlace.id &&
                 canonicalPlaceKey(existing.name, existing.kind) ==
@@ -303,7 +591,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun addPlaceFromEntry(place: Place): Place {
-        val cleanPlace = place.copy(name = place.name.trim())
+        val cleanPlace = sanitizePlace(place)
         places.firstOrNull { existing ->
             existing.name.equals(cleanPlace.name, ignoreCase = true) ||
                 (existing.kind == cleanPlace.kind &&
@@ -406,11 +694,33 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         val updates = mutableListOf<LedgerEntry>()
         val preview = mutableListOf<MoreFeaturePreviewItem>()
         sourceEntries.filter { it.type == EntryType.EXPENSE }.forEach { entry ->
-            if (!entryRuleMemory.isManualCategory(entry.id)) {
-                val category = entryRuleMemory.expenseCategory(entry.title)
-                    ?: EntryClassifier.classifyExpense("${entry.title} ${entry.note}")
-                if (category != "other" && category != entry.category) {
-                    updates += entry.copy(category = category)
+            if (!isManualCategoryForActiveMode(entry.id)) {
+                val recognizedCategories = if (preferences.multiLevelExpenseEnabled) {
+                    entryRuleMemory.multiExpenseCategories(entry.title)
+                        .filter(::isMultiExpenseCategory)
+                        .ifEmpty {
+                            listOfNotNull(
+                                entryRuleMemory.expenseCategory(entry.title)?.takeIf(::isMultiExpenseCategory)
+                                    ?: classifyMultiExpense("${entry.title} ${entry.note}")
+                            )
+                        }
+                } else {
+                    listOfNotNull(entryRuleMemory.expenseCategory(entry.title)
+                        ?.takeUnless(::isMultiExpenseCategory)
+                        ?: EntryClassifier.classifyExpense("${entry.title} ${entry.note}"))
+                }
+                val category = recognizedCategories.firstOrNull() ?: entry.category
+                val updated = if (preferences.multiLevelExpenseEnabled) {
+                    entry.copy(
+                        category = category,
+                        multiLevelCategory = category,
+                        multiLevelCategories = if (preferences.multiTagSelectionEnabled) recognizedCategories else recognizedCategories.take(1)
+                    )
+                } else {
+                    entry.copy(category = category, singleLevelCategory = category)
+                }
+                if (category != "other" && updated != entry) {
+                    updates += updated
                     preview += MoreFeaturePreviewItem(
                         entry.id.toString(),
                         entry.title,
@@ -465,20 +775,23 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun buildTagSyncPreview(sourceEntries: List<LedgerEntry>): List<MoreFeaturePreviewItem> {
-        val updates = sourceEntries.asSequence()
-            .filter { it.type == EntryType.EXPENSE && !entryRuleMemory.isManualCategory(it.id) }
-            .mapNotNull { entry ->
-                val learned = entryRuleMemory.expenseCategory(entry.title) ?: return@mapNotNull null
-                entry.takeIf { learned != entry.category }?.copy(category = learned)
-            }
-            .toList()
+        val updates = buildExpenseTagSyncUpdates(
+            sourceEntries = sourceEntries,
+            multiLevelEnabled = preferences.multiLevelExpenseEnabled,
+            multiTagSelectionEnabled = preferences.multiTagSelectionEnabled,
+            isManual = ::isManualCategoryForActiveMode,
+            singleRule = entryRuleMemory::expenseCategory,
+            multiRule = entryRuleMemory::multiExpenseCategories
+        )
         pendingMoreFeatureEntries = updates
         return updates.map {
             val previous = sourceEntries.first { current -> current.id == it.id }
+            val before = previous.activeCategoryLabels(preferences.multiLevelExpenseEnabled)
+            val after = it.activeCategoryLabels(preferences.multiLevelExpenseEnabled)
             MoreFeaturePreviewItem(
                 it.id.toString(),
                 it.title,
-                "${categoryOf(previous.category).label} → ${categoryOf(it.category).label}"
+                "$before → $after"
             )
         }
     }
@@ -548,14 +861,106 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun automaticCategory(entry: LedgerEntry): String =
+        if (preferences.multiLevelExpenseEnabled) {
+            classifyMultiExpense("${entry.title} ${entry.note}")
+                ?: singleCategoryToMultiExpense(EntryClassifier.classifyExpense("${entry.title} ${entry.note}"))
+        } else {
+            EntryClassifier.classifyExpense("${entry.title} ${entry.note}")
+        }
+
+    private fun isManualCategoryForActiveMode(entryId: Long): Boolean =
+        if (preferences.multiLevelExpenseEnabled) {
+            entryRuleMemory.isManualMultiCategory(entryId)
+        } else {
+            entryRuleMemory.isManualCategory(entryId)
+        }
+
+    private fun automaticMultiCategories(entry: LedgerEntry, kind: PlaceKind? = null): List<String> {
+        val text = "${entry.title} ${entry.note}"
+        val leaves = classifyMultiExpenseLeaves(text)
+        if (preferences.multiTagSelectionEnabled && leaves.isNotEmpty()) return leaves
+        return listOfNotNull(
+            leaves.firstOrNull()
+                ?: classifyMultiExpenseForPlace(text, kind)
+                ?: classifyMultiExpense(text)
+                ?: singleCategoryToMultiExpense(EntryClassifier.classifyExpense(text))
+        )
+    }
+
+    private fun rememberCategoryForActiveMode(entry: LedgerEntry): LedgerEntry {
+        if (entry.type != EntryType.EXPENSE) return entry
+        val text = "${entry.title} ${entry.note}"
+        return if (preferences.multiLevelExpenseEnabled) {
+            val single = entry.singleLevelCategory
+                ?: entry.category.takeUnless(::isMultiExpenseCategory)
+                ?: EntryClassifier.classifyExpense(text)
+            val multi = entry.category.takeIf(::isMultiExpenseCategory)
+                ?: entry.multiLevelCategory?.takeIf(::isMultiExpenseCategory)
+                ?: classifyMultiExpense(text)
+                ?: singleCategoryToMultiExpense(single)
+            val stored = entry.multiLevelCategories.filter(::isMultiExpenseCategory)
+            val categories = when {
+                stored.isNotEmpty() && multi in stored -> stored
+                entry.category.takeIf(::isMultiExpenseCategory) != null -> listOf(multi)
+                preferences.multiTagSelectionEnabled -> classifyMultiExpenseLeaves(text).ifEmpty { listOf(multi) }
+                else -> listOf(multi)
+            }
+            val primary = multi.takeIf(categories::contains) ?: categories.first()
+            entry.copy(
+                category = primary,
+                singleLevelCategory = single,
+                multiLevelCategory = primary,
+                multiLevelCategories = categories
+            )
+        } else {
+            val single = entry.category.takeUnless(::isMultiExpenseCategory)
+                ?: entry.singleLevelCategory
+                ?: EntryClassifier.classifyExpense(text)
+            val multi = entry.multiLevelCategory ?: entry.category.takeIf(::isMultiExpenseCategory)
+            entry.copy(category = single, singleLevelCategory = single, multiLevelCategory = multi)
+        }
+    }
+
+    private fun defaultCategoryForPlace(kind: PlaceKind?, entry: LedgerEntry): String? {
+        if (kind == null || kind == PlaceKind.OTHER) return null
+        if (preferences.multiLevelExpenseEnabled) {
+            return classifyMultiExpenseForPlace("${entry.title} ${entry.note}", kind)
+        }
+        return when (kind) {
+            PlaceKind.RESTAURANT -> "meal"
+            PlaceKind.TEA_DRINK -> "drink"
+            PlaceKind.SUPERMARKET -> "shopping"
+            PlaceKind.BAKERY -> "cake"
+            PlaceKind.OTHER -> null
+        }
+    }
+
+    private fun sanitizePlace(place: Place): Place {
+        val cleanName = place.name.trim()
+        return place.copy(
+            name = cleanName,
+            aliases = place.aliases.asSequence()
+                .map(String::trim)
+                .filter { it.isNotEmpty() && !it.equals(cleanName, ignoreCase = true) }
+                .distinctBy { it.lowercase() }
+                .toList()
+        )
+    }
+
     fun deletePlace(place: Place) {
         database.deletePlace(place.id)
         places = database.allPlaces()
     }
 
     fun updatePreferences(value: AppPreferences) {
+        val categoryModeChanged = preferences.multiLevelExpenseEnabled != value.multiLevelExpenseEnabled
         preferences = value
         preferencesStore.save(value)
+        if (categoryModeChanged) {
+            database.switchExpenseCategoryMode(value.multiLevelExpenseEnabled)
+            entries = database.allEntries()
+        }
         if (!value.autoClipboardRecognition) clipboardSuggestions = emptyList()
     }
 
@@ -643,7 +1048,14 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         billImportState = BillImportState.Working
         viewModelScope.launch {
             runCatching {
-                withContext(Dispatchers.IO) { preview.entries.forEach(database::saveEntry) }
+                withContext(Dispatchers.IO) {
+                    preview.entries.forEach { entry ->
+                        val ready = if (preferences.multiLevelExpenseEnabled && entry.type == EntryType.EXPENSE) {
+                            classifyMultiExpense("${entry.title} ${entry.note}")?.let { entry.copy(category = it) } ?: entry
+                        } else entry
+                        database.saveEntry(ready)
+                    }
+                }
             }.fold(
                 onSuccess = {
                     entries = database.allEntries()
@@ -667,7 +1079,9 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                 set(java.util.Calendar.SECOND, index % 59)
             }.timeInMillis.let { entry.copy(timestamp = it) }
         }
-        billImportState = BillImportState.Preview(preview.copy(entries = shifted, requiresDate = false))
+        billImportState = BillImportState.Preview(
+            preview.copy(entries = shifted, requiresDate = false, inferredPreviousYearDates = emptyList())
+        )
     }
 
     fun dismissBillImport() {
@@ -704,6 +1118,19 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun exportText(context: Context, month: String) {
+        if (dataTransferState is DataTransferState.Working) return
+        dataTransferState = DataTransferState.Working("正在整理 TXT…")
+        val snapshot = entries
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { TextBillManager.writeMonth(context, snapshot, month) } }
+                .fold(
+                    onSuccess = { dataTransferState = DataTransferState.Success("TXT 账单已保存到\n${it.displayPath}", it) },
+                    onFailure = { dataTransferState = DataTransferState.Error(it.message ?: "TXT 导出失败") }
+                )
+        }
+    }
+
     fun exportExcel(context: Context, month: String) {
         if (dataTransferState is DataTransferState.Working) return
         dataTransferState = DataTransferState.Working("正在整理 Excel…")
@@ -727,24 +1154,84 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun shareBill(name: String, password: String, startDay: Long, endDay: Long) {
+    fun shareBill(name: String, password: String, startDay: Long, endDay: Long, shareDays: Int) {
         if (sharedBillState is SharedBillState.Working) return
-        val start = java.util.Calendar.getInstance().apply {
-            timeInMillis = minOf(startDay, endDay)
-            set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
-        }.timeInMillis
-        val end = java.util.Calendar.getInstance().apply {
-            timeInMillis = maxOf(startDay, endDay)
-            set(java.util.Calendar.HOUR_OF_DAY, 23); set(java.util.Calendar.MINUTE, 59); set(java.util.Calendar.SECOND, 59); set(java.util.Calendar.MILLISECOND, 999)
-        }.timeInMillis
+        val (start, end) = normalizedShareRange(startDay, endDay)
         val selected = entries.filter { it.timestamp in start..end }
+        val expiresAt = System.currentTimeMillis() + shareDays.coerceIn(1, 365) * SharedBillManager.DAY_MILLIS
         sharedBillState = SharedBillState.Working("正在加密并上传…")
         viewModelScope.launch {
-            SharedBillManager.upload(name, password, selected).fold(
-                onSuccess = { sharedBillState = SharedBillState.Success("共享账单已加密上传\n请把账单名称和密码分别告诉对方") },
+            SharedBillManager.upload(name, password, selected, start, end, expiresAt).fold(
+                onSuccess = { record ->
+                    SharedBillManager.saveRecord(getApplication(), record)
+                    sharedBillRecords = SharedBillManager.loadRecords(getApplication())
+                    sharedBillState = SharedBillState.Success("共享账单已加密上传\n请把账单名称和密码分别告诉对方")
+                },
                 onFailure = { sharedBillState = SharedBillState.Error(it.message ?: "共享失败") }
             )
         }
+    }
+
+    fun updateSharedBill(record: SharedBillRecord, password: String, startDay: Long, endDay: Long) {
+        if (sharedBillState is SharedBillState.Working) return
+        val (start, end) = normalizedShareRange(startDay, endDay)
+        val selected = entries.filter { it.timestamp in start..end }
+        val expiresAt = record.expiresAt.coerceAtLeast(System.currentTimeMillis() + SharedBillManager.DAY_MILLIS)
+        sharedBillState = SharedBillState.Working("正在更新共享范围…")
+        viewModelScope.launch {
+            SharedBillManager.upload(record.name, password, selected, start, end, expiresAt, overwrite = true).fold(
+                onSuccess = { updated ->
+                    SharedBillManager.saveRecord(getApplication(), updated.copy(createdAt = record.createdAt))
+                    sharedBillRecords = SharedBillManager.loadRecords(getApplication())
+                    sharedBillState = SharedBillState.Success("共享账单范围已更新")
+                },
+                onFailure = { sharedBillState = SharedBillState.Error(it.message ?: "共享范围更新失败") }
+            )
+        }
+    }
+
+    fun extendSharedBill(record: SharedBillRecord, password: String, extraDays: Int) {
+        if (sharedBillState is SharedBillState.Working) return
+        val base = record.expiresAt.coerceAtLeast(System.currentTimeMillis())
+        val expiresAt = base + extraDays.coerceIn(1, 365) * SharedBillManager.DAY_MILLIS
+        sharedBillState = SharedBillState.Working("正在延长共享时间…")
+        viewModelScope.launch {
+            SharedBillManager.extend(record.name, password, expiresAt).fold(
+                onSuccess = { updated ->
+                    SharedBillManager.saveRecord(getApplication(), updated.copy(createdAt = record.createdAt))
+                    sharedBillRecords = SharedBillManager.loadRecords(getApplication())
+                    sharedBillState = SharedBillState.Success("共享时间已延长 $extraDays 天")
+                },
+                onFailure = { sharedBillState = SharedBillState.Error(it.message ?: "共享时间延长失败") }
+            )
+        }
+    }
+
+    fun deleteSharedBill(record: SharedBillRecord, password: String) {
+        if (sharedBillState is SharedBillState.Working) return
+        sharedBillState = SharedBillState.Working("正在删除共享账单…")
+        viewModelScope.launch {
+            SharedBillManager.delete(record.name, password).fold(
+                onSuccess = {
+                    SharedBillManager.removeRecord(getApplication(), record.id)
+                    sharedBillRecords = SharedBillManager.loadRecords(getApplication())
+                    sharedBillState = SharedBillState.Success("共享账单已删除")
+                },
+                onFailure = { sharedBillState = SharedBillState.Error(it.message ?: "共享账单删除失败") }
+            )
+        }
+    }
+
+    private fun normalizedShareRange(firstDay: Long, secondDay: Long): Pair<Long, Long> {
+        val start = java.util.Calendar.getInstance().apply {
+            timeInMillis = minOf(firstDay, secondDay)
+            set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val end = java.util.Calendar.getInstance().apply {
+            timeInMillis = maxOf(firstDay, secondDay)
+            set(java.util.Calendar.HOUR_OF_DAY, 23); set(java.util.Calendar.MINUTE, 59); set(java.util.Calendar.SECOND, 59); set(java.util.Calendar.MILLISECOND, 999)
+        }.timeInMillis
+        return start to end
     }
 
     fun receiveSharedBill(name: String, password: String) {

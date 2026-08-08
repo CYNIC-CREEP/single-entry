@@ -5,7 +5,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -55,25 +54,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import icu.freefeng.singleentry.data.EntryType
 import icu.freefeng.singleentry.data.LedgerEntry
-import icu.freefeng.singleentry.data.defaultCategories
-import icu.freefeng.singleentry.data.defaultIncomeSources
-import icu.freefeng.singleentry.data.markerEmojiOf
+import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.markerLabelOf
+import icu.freefeng.singleentry.data.orderedExpenseCategories
+import icu.freefeng.singleentry.data.orderedIncomeSources
+import icu.freefeng.singleentry.data.orderedMultiExpenseGroups
+import icu.freefeng.singleentry.data.orderedMultiExpenseItems
 import kotlinx.coroutines.withTimeoutOrNull
 import icu.freefeng.singleentry.ui.GlassDialogWindowEffect
 import icu.freefeng.singleentry.ui.formatSignedMoney
@@ -112,7 +106,7 @@ fun LedgerEntryRow(
                         modifier = handleModifier.size(43.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("📝", style = MaterialTheme.typography.titleLarge)
+                        CuteMarkerIcon("note", Modifier.size(26.dp))
                     }
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text("今日备注", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onTertiaryContainer)
@@ -157,15 +151,7 @@ fun LedgerEntryRow(
                             .clickable(enabled = !selectionMode && onMarkerClick != null) { onMarkerClick?.invoke() },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (entry.type == EntryType.EXPENSE) {
-                            CategoryMarkerIcon(
-                                value = entry.category,
-                                fallbackEmoji = markerEmojiOf(entry),
-                                modifier = Modifier.size(22.dp)
-                            )
-                        } else {
-                            Text(markerEmojiOf(entry))
-                        }
+                        CuteMarkerIcon(cuteMarkerKey(entry), Modifier.size(24.dp))
                     }
                 }
                 Column(
@@ -336,12 +322,16 @@ suspend fun SnackbarHostState.showRecycleBinUndo(message: String): Boolean =
 @Composable
 fun IncomeSourcePickerDialog(
     entry: LedgerEntry,
+    preferences: AppPreferences,
     onDismiss: () -> Unit,
     onSelected: (String) -> Unit
 ) {
     CompactMarkerDialog(
         title = "标记收入来源",
-        options = defaultIncomeSources.map { MarkerOption(it.value, it.label, it.emoji) },
+        options = orderedIncomeSources(preferences)
+            .filter { it.value !in preferences.hiddenIncomeSources || it.value == entry.incomeSource }
+            .map { MarkerOption(it.value, it.label) },
+        incomeOptions = true,
         selected = entry.incomeSource,
         onDismiss = onDismiss,
         onSelected = onSelected
@@ -351,147 +341,179 @@ fun IncomeSourcePickerDialog(
 @Composable
 fun CategoryPickerDialog(
     entry: LedgerEntry,
+    preferences: AppPreferences,
     onDismiss: () -> Unit,
-    onSelected: (String) -> Unit
+    onSelected: (String, List<String>?) -> Unit
 ) {
+    if (preferences.multiLevelExpenseEnabled) {
+        MultiLevelExpensePickerDialog(entry, preferences, onDismiss, onSelected)
+        return
+    }
     CompactMarkerDialog(
         title = "标记“${entry.title}”",
-        options = defaultCategories.filter { it.value != "income" }
-            .map { MarkerOption(it.value, it.label, it.emoji) },
+        options = orderedExpenseCategories(preferences)
+            .filter { it.value !in preferences.hiddenExpenseCategories || it.value == entry.category }
+            .map { MarkerOption(it.value, it.label) },
         selected = entry.category,
         onDismiss = onDismiss,
-        onSelected = onSelected
+        onSelected = { onSelected(it, null) }
     )
 }
 
-private data class MarkerOption(val value: String, val label: String, val emoji: String)
-
 @Composable
-private fun CategoryMarkerIcon(
-    value: String,
-    fallbackEmoji: String,
-    modifier: Modifier = Modifier.size(19.dp)
+private fun MultiLevelExpensePickerDialog(
+    entry: LedgerEntry,
+    preferences: AppPreferences,
+    onDismiss: () -> Unit,
+    onSelected: (String, List<String>) -> Unit
 ) {
-    when (value) {
-        "grain" -> Canvas(modifier) {
-            val sackLeft = size.width * 0.14f
-            val sackTop = size.height * 0.3f
-            drawRoundRect(
-                color = Color(0xFFD5B27A),
-                topLeft = Offset(sackLeft, sackTop),
-                size = Size(size.width * 0.72f, size.height * 0.64f),
-                cornerRadius = CornerRadius(size.width * 0.14f)
-            )
-            drawLine(
-                color = Color(0xFF9C7543),
-                start = Offset(size.width * 0.22f, size.height * 0.38f),
-                end = Offset(size.width * 0.78f, size.height * 0.38f),
-                strokeWidth = 1.2.dp.toPx()
-            )
-            repeat(5) { index ->
-                val row = index / 3
-                val column = index % 3
-                drawOval(
-                    color = Color(0xFFFFFEF4),
-                    topLeft = Offset(
-                        size.width * (0.28f + column * 0.17f + row * 0.06f),
-                        size.height * (0.48f + row * 0.18f)
-                    ),
-                    size = Size(size.width * 0.12f, size.height * 0.2f)
+    val selectedItem = icu.freefeng.singleentry.data.multiExpenseItemOf(entry.category)
+    val selectedGroupId = icu.freefeng.singleentry.data.multiExpenseGroupIdOfCategory(entry.category)
+    var groupId by remember(entry.id, entry.category) { mutableStateOf(selectedItem?.groupId ?: selectedGroupId) }
+    var pendingGroupId by remember(entry.id, entry.category) { mutableStateOf<String?>(null) }
+    var selectedLeafIds by remember(entry.id, entry.category, entry.multiLevelCategories) {
+        mutableStateOf(
+            entry.multiLevelCategories
+                .map { icu.freefeng.singleentry.data.canonicalMultiExpenseCategory(it) }
+                .filter { icu.freefeng.singleentry.data.multiExpenseItemOf(it) != null }
+                .ifEmpty { selectedItem?.let { listOf(it.id) }.orEmpty() }
+        )
+    }
+    val groups = orderedMultiExpenseGroups(preferences).filter {
+        it.id !in preferences.hiddenMultiExpenseGroups || it.id == selectedItem?.groupId
+    }
+    Dialog(onDismissRequest = onDismiss) {
+        GlassDialogWindowEffect(nativeDepthBlur = true)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            colors = CardDefaults.cardColors(containerColor = glassDialogContainerColor())
+        ) {
+            Column(Modifier.padding(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 8.dp)) {
+                Text(
+                    groupId?.let { icu.freefeng.singleentry.data.multiExpenseGroupOf(it)?.label } ?: "请选择标签",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold
                 )
-            }
-        }
-        "household" -> Canvas(modifier) {
-            val frameWidth = 2.1.dp.toPx()
-            val radius = size.minDimension / 2f
-            drawCircle(Color(0xFFADB5BD), radius = radius)
-            drawCircle(Color(0xFFEAF4F7), radius = radius - frameWidth)
-            drawArc(
-                color = Color.White.copy(alpha = 0.92f),
-                startAngle = 205f,
-                sweepAngle = 62f,
-                useCenter = false,
-                style = Stroke(width = 1.5.dp.toPx())
-            )
-        }
-        "appliance" -> Canvas(modifier) {
-            val left = size.width * 0.2f
-            val top = size.height * 0.03f
-            val applianceSize = Size(size.width * 0.6f, size.height * 0.94f)
-            val corner = CornerRadius(size.width * 0.1f)
-            drawRoundRect(
-                color = Color(0xFFF3F5F6),
-                topLeft = Offset(left, top),
-                size = applianceSize,
-                cornerRadius = corner
-            )
-            drawRoundRect(
-                color = Color(0xFF9EA7AD),
-                topLeft = Offset(left, top),
-                size = applianceSize,
-                cornerRadius = corner,
-                style = Stroke(width = 1.4.dp.toPx())
-            )
-            drawLine(
-                color = Color(0xFF9EA7AD),
-                start = Offset(left, size.height * 0.42f),
-                end = Offset(left + applianceSize.width, size.height * 0.42f),
-                strokeWidth = 1.2.dp.toPx()
-            )
-            val handleX = left + applianceSize.width * 0.72f
-            drawLine(
-                color = Color(0xFF6F777C),
-                start = Offset(handleX, size.height * 0.17f),
-                end = Offset(handleX, size.height * 0.34f),
-                strokeWidth = 1.4.dp.toPx()
-            )
-            drawLine(
-                color = Color(0xFF6F777C),
-                start = Offset(handleX, size.height * 0.51f),
-                end = Offset(handleX, size.height * 0.68f),
-                strokeWidth = 1.4.dp.toPx()
-            )
-            drawCircle(
-                color = Color(0xFF78A9C2),
-                radius = 1.25.dp.toPx(),
-                center = Offset(left + applianceSize.width * 0.28f, size.height * 0.22f)
-            )
-        }
-        "junk_food" -> Canvas(modifier) {
-            rotate(-18f) {
-                val stripWidth = size.width * 0.18f
-                repeat(3) { index ->
-                    drawRoundRect(
-                        color = if (index == 1) Color(0xFFDC4B33) else Color(0xFFF06A3D),
-                        topLeft = Offset(size.width * (0.19f + index * 0.22f), size.height * 0.1f),
-                        size = Size(stripWidth, size.height * 0.8f),
-                        cornerRadius = CornerRadius(stripWidth / 2f)
-                    )
-                    drawCircle(
-                        color = Color(0xFFFFC15A),
-                        radius = 0.8.dp.toPx(),
-                        center = Offset(size.width * (0.28f + index * 0.22f), size.height * 0.35f)
-                    )
+                Text(
+                    if (groupId == null) "先选择大类，再选择具体的标签" else "选择后账单会显示这个标签",
+                    modifier = Modifier.padding(top = 3.dp, bottom = 12.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 430.dp)
+                        .elasticVerticalOverscroll(maxTravel = 30.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    val options = if (groupId == null) {
+                        groups.map { Triple(it.id, it.label, "group:${it.id}") }
+                    } else {
+                        val group = groups.firstOrNull { it.id == groupId }
+                            ?: icu.freefeng.singleentry.data.multiExpenseGroupOf(groupId!!)
+                        group?.let { target ->
+                            orderedMultiExpenseItems(target, preferences)
+                                .filter { it.id !in preferences.hiddenMultiExpenseItems || it.id == entry.category }
+                                .map { Triple(it.id, it.label, it.id) }
+                        }.orEmpty()
+                    }
+                    options.chunked(3).forEach { row ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            row.forEach { option ->
+                                val selected = if (groupId == null) {
+                                    option.first == selectedGroupId || selectedLeafIds.any {
+                                        icu.freefeng.singleentry.data.multiExpenseItemOf(it)?.groupId == option.first
+                                    }
+                                } else {
+                                    option.first in selectedLeafIds ||
+                                        (!preferences.multiTagSelectionEnabled && option.first == entry.category)
+                                }
+                                Surface(
+                                    modifier = Modifier.weight(1f).clickable {
+                                        if (groupId == null) {
+                                            groupId = option.first
+                                            pendingGroupId = option.first
+                                        } else {
+                                            if (preferences.multiTagSelectionEnabled) {
+                                                selectedLeafIds = if (option.first in selectedLeafIds) {
+                                                    selectedLeafIds - option.first
+                                                } else {
+                                                    selectedLeafIds + option.first
+                                                }
+                                                pendingGroupId = null
+                                            } else {
+                                                onSelected(option.first, listOf(option.first))
+                                                onDismiss()
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+                                    shadowElevation = if (selected) 3.dp else 0.dp
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        MultiLevelMarkerIcon(option.third, Modifier.size(28.dp))
+                                        Box(Modifier.width(4.dp))
+                                        Text(option.second, maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                            repeat(3 - row.size) { Box(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.align(Alignment.End).padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (groupId != null) {
+                        TextButton(onClick = { groupId = null; pendingGroupId = null }) { Text("返回上一级") }
+                    } else {
+                        TextButton(onClick = onDismiss) { Text("取消") }
+                    }
+                    TextButton(
+                        enabled = pendingGroupId != null ||
+                            (preferences.multiTagSelectionEnabled && selectedLeafIds.isNotEmpty()),
+                        onClick = {
+                            if (preferences.multiTagSelectionEnabled && selectedLeafIds.isNotEmpty()) {
+                                val ordered = orderedMultiExpenseGroups(preferences).flatMap { group ->
+                                    orderedMultiExpenseItems(group, preferences).map { it.id }
+                                }.filter(selectedLeafIds::contains)
+                                ordered.firstOrNull()?.let { primary ->
+                                    onSelected(primary, ordered)
+                                    onDismiss()
+                                }
+                            } else {
+                                pendingGroupId?.let { selected ->
+                                    val category = icu.freefeng.singleentry.data.multiExpenseGroupCategory(selected)
+                                    onSelected(category, listOf(category))
+                                    onDismiss()
+                                }
+                            }
+                        }
+                    ) { Text("完成") }
                 }
             }
         }
-        else -> Box(modifier, contentAlignment = Alignment.Center) {
-            Text(
-                fallbackEmoji,
-                modifier = Modifier.offset(y = (-1).dp),
-                fontSize = 17.sp,
-                lineHeight = 20.sp,
-                maxLines = 1
-            )
-        }
     }
 }
+
+private data class MarkerOption(val value: String, val label: String)
 
 @Composable
 private fun CompactMarkerDialog(
     title: String,
     options: List<MarkerOption>,
     selected: String?,
+    incomeOptions: Boolean = false,
     onDismiss: () -> Unit,
     onSelected: (String) -> Unit
 ) {
@@ -531,10 +553,10 @@ private fun CompactMarkerDialog(
                                         horizontalArrangement = Arrangement.Center,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        CategoryMarkerIcon(
-                                            value = option.value,
-                                            fallbackEmoji = option.emoji,
-                                            modifier = Modifier.size(22.dp)
+                                        CuteMarkerIcon(
+                                            markerKey = if (incomeOptions) incomeCuteMarkerKey(option.value)
+                                            else expenseCuteMarkerKey(option.value),
+                                            modifier = Modifier.size(24.dp)
                                         )
                                         Box(Modifier.width(3.dp))
                                         Text(

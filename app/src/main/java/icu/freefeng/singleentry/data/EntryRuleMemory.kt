@@ -15,8 +15,10 @@ class EntryRuleMemory(context: Context) {
     private val preferences = context.getSharedPreferences("entry_rule_memory", Context.MODE_PRIVATE)
     private val lock = Any()
     private val expenseRuleCache = readMap(EXPENSE_RULES).toMutableMap()
+    private val multiExpenseRuleCache = readMap(MULTI_EXPENSE_RULES).toMutableMap()
     private val incomeRuleCache = readMap(INCOME_RULES).toMutableMap()
     private val manualCategoryIds = preferences.getStringSet(MANUAL_CATEGORY_IDS, emptySet()).orEmpty().toMutableSet()
+    private val manualMultiCategoryIds = preferences.getStringSet(MANUAL_MULTI_CATEGORY_IDS, emptySet()).orEmpty().toMutableSet()
     private val manualPlaceIds = preferences.getStringSet(MANUAL_PLACE_IDS, emptySet()).orEmpty().toMutableSet()
 
     fun expenseCategory(title: String): String? = synchronized(lock) {
@@ -27,9 +29,28 @@ class EntryRuleMemory(context: Context) {
         incomeRuleCache[normalize(title)]?.takeIf(String::isNotBlank)
     }
 
+    fun multiExpenseCategories(title: String): List<String> = synchronized(lock) {
+        multiExpenseRuleCache[normalize(title)]
+            .orEmpty()
+            .split(MULTI_CATEGORY_SEPARATOR)
+            .filter(String::isNotBlank)
+            .distinct()
+    }
+
     fun rememberExpense(title: String, category: String) {
         if (title.isBlank() || category.isBlank()) return
         writeRule(EXPENSE_RULES, expenseRuleCache, title, category)
+    }
+
+    fun rememberMultiExpense(title: String, categories: List<String>) {
+        val normalized = categories.filter(String::isNotBlank).distinct()
+        if (title.isBlank() || normalized.isEmpty()) return
+        writeRule(
+            MULTI_EXPENSE_RULES,
+            multiExpenseRuleCache,
+            title,
+            normalized.joinToString(MULTI_CATEGORY_SEPARATOR)
+        )
     }
 
     fun rememberIncome(title: String, source: String) {
@@ -50,8 +71,27 @@ class EntryRuleMemory(context: Context) {
         }
     }
 
+    fun unmarkManualCategories(entryIds: Collection<Long>) {
+        synchronized(lock) {
+            val changed = manualCategoryIds.removeAll(entryIds.asSequence().filter { it > 0 }.map(Long::toString).toSet())
+            if (changed) preferences.edit().putStringSet(MANUAL_CATEGORY_IDS, manualCategoryIds.toSet()).apply()
+        }
+    }
+
     fun isManualCategory(entryId: Long): Boolean = entryId > 0 && synchronized(lock) {
         entryId.toString() in manualCategoryIds
+    }
+
+    fun markManualMultiCategory(entryId: Long) {
+        if (entryId <= 0) return
+        synchronized(lock) {
+            manualMultiCategoryIds += entryId.toString()
+            preferences.edit().putStringSet(MANUAL_MULTI_CATEGORY_IDS, manualMultiCategoryIds.toSet()).apply()
+        }
+    }
+
+    fun isManualMultiCategory(entryId: Long): Boolean = entryId > 0 && synchronized(lock) {
+        entryId.toString() in manualMultiCategoryIds
     }
 
     fun markManualPlace(entryId: Long) {
@@ -93,8 +133,11 @@ class EntryRuleMemory(context: Context) {
 
     private companion object {
         const val EXPENSE_RULES = "expense_rules"
+        const val MULTI_EXPENSE_RULES = "multi_expense_rules"
         const val INCOME_RULES = "income_rules"
         const val MANUAL_CATEGORY_IDS = "manual_category_ids"
+        const val MANUAL_MULTI_CATEGORY_IDS = "manual_multi_category_ids"
         const val MANUAL_PLACE_IDS = "manual_place_ids"
+        const val MULTI_CATEGORY_SEPARATOR = "\u001F"
     }
 }

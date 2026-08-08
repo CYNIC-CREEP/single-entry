@@ -1,5 +1,11 @@
 package icu.freefeng.singleentry.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Label
 import androidx.compose.material.icons.rounded.PinDrop
 import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material3.Card
@@ -29,6 +36,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -36,10 +47,16 @@ import icu.freefeng.singleentry.MoreFeatureAction
 import icu.freefeng.singleentry.MoreFeatureState
 import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
+import icu.freefeng.singleentry.data.AppPreferences
+import icu.freefeng.singleentry.data.LedgerEntry
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MoreFeaturesScreen(
+    entries: List<LedgerEntry>,
+    preferences: AppPreferences,
+    onPreferencesChanged: (AppPreferences) -> Unit,
+    onNavigateLedgerDay: (Long) -> Unit,
     state: MoreFeatureState,
     onBack: () -> Unit,
     onPreview: (MoreFeatureAction) -> Unit,
@@ -47,46 +64,76 @@ fun MoreFeaturesScreen(
     onCancel: () -> Unit,
     onDismissState: () -> Unit
 ) {
-    Scaffold(
+    var showTagManagement by rememberSaveable { mutableStateOf(false) }
+    AnimatedContent(
+        targetState = showTagManagement,
         modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = { Text("更多功能", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.background
-                )
+        transitionSpec = {
+            if (!targetState) {
+                (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith
+                    (slideOutHorizontally { it / 5 } + fadeOut())
+            } else {
+                (slideInHorizontally { it / 4 } + fadeIn()) togetherWith
+                    (slideOutHorizontally { -it / 5 } + fadeOut())
+            }
+        },
+        label = "more_features_tag_management_transition"
+    ) { showingTagManagement ->
+        if (showingTagManagement) {
+            TagManagementFlow(
+                entries = entries,
+                preferences = preferences,
+                onPreferencesChanged = onPreferencesChanged,
+                onNavigateLedgerDay = onNavigateLedgerDay,
+                onClose = { showTagManagement = false }
             )
-        }
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding).elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 120.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item { SectionTitle("标签与地点") }
-            item {
-                SettingsCard {
-                    SettingsRow(Icons.Rounded.AutoFixHigh, "一键识别标签", "") {
-                        onPreview(MoreFeatureAction.RECOGNIZE_TAGS)
-                    }
-                    SettingsDivider()
-                    SettingsRow(Icons.Rounded.PinDrop, "一键识别店铺", "") {
-                        onPreview(MoreFeatureAction.RECOGNIZE_PLACES)
-                    }
-                    SettingsDivider()
-                    SettingsRow(Icons.Rounded.SyncAlt, "同步标签", "") {
-                        onPreview(MoreFeatureAction.SYNC_TAGS)
-                    }
-                    SettingsDivider()
-                    SettingsRow(Icons.Rounded.CloudUpload, "同步常去地点到云端", "") {
-                        onPreview(MoreFeatureAction.SYNC_PLACES)
+        } else {
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                containerColor = MaterialTheme.colorScheme.background,
+                topBar = {
+                    TopAppBar(
+                        title = { Text("更多功能", fontWeight = FontWeight.Bold) },
+                        navigationIcon = {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.background,
+                            scrolledContainerColor = MaterialTheme.colorScheme.background
+                        )
+                    )
+                }
+            ) { padding ->
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().padding(padding).elasticVerticalOverscroll(),
+                    contentPadding = PaddingValues(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 120.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item { SectionTitle("标签与地点") }
+                    item {
+                        SettingsCard {
+                            SettingsRow(Icons.Rounded.Label, "标签管理", "") {
+                                showTagManagement = true
+                            }
+                            SettingsDivider()
+                            SettingsRow(Icons.Rounded.AutoFixHigh, "一键识别标签", "") {
+                                onPreview(MoreFeatureAction.RECOGNIZE_TAGS)
+                            }
+                            SettingsDivider()
+                            SettingsRow(Icons.Rounded.PinDrop, "一键识别店铺", "") {
+                                onPreview(MoreFeatureAction.RECOGNIZE_PLACES)
+                            }
+                            SettingsDivider()
+                            SettingsRow(Icons.Rounded.SyncAlt, "同步标签", "") {
+                                onPreview(MoreFeatureAction.SYNC_TAGS)
+                            }
+                            SettingsDivider()
+                            SettingsRow(Icons.Rounded.CloudUpload, "同步常去地点到云端", "") {
+                                onPreview(MoreFeatureAction.SYNC_PLACES)
+                            }
+                        }
                     }
                 }
             }

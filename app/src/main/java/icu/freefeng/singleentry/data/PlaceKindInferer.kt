@@ -24,12 +24,17 @@ fun inferPlaceKind(name: String): PlaceKind {
         ?.let { return it.kind }
 
     return when {
+        bakeryHints.any(key::contains) -> PlaceKind.BAKERY
         teaDrinkHints.any(key::contains) -> PlaceKind.TEA_DRINK
         supermarketHints.any(key::contains) -> PlaceKind.SUPERMARKET
         restaurantHints.any(key::contains) -> PlaceKind.RESTAURANT
         else -> PlaceKind.OTHER
     }
 }
+
+private val bakeryHints = listOf(
+    "烘焙", "蛋糕店", "面包店", "糕点", "甜品烘焙", "bakery", "patisserie"
+)
 
 private fun compactPlaceHint(value: String): String = Normalizer
     .normalize(value.trim(), Normalizer.Form.NFKC)

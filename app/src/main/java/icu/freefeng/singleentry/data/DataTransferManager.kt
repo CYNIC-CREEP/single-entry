@@ -70,7 +70,8 @@ object DataTransferManager {
                 id = json.getLong("id"),
                 name = json.getString("name"),
                 kind = PlaceKind.from(json.getString("kind")),
-                createdAt = json.getLong("createdAt")
+                createdAt = json.getLong("createdAt"),
+                aliases = json.optJSONArray("aliases").toStringList()
             )
         }
         val entries = root.getJSONArray("entries").toObjectList { json ->
@@ -84,7 +85,10 @@ object DataTransferManager {
                 placeId = if (json.isNull("placeId")) null else json.getLong("placeId"),
                 placeName = if (json.isNull("placeName")) null else json.getString("placeName"),
                 note = json.optString("note", ""),
-                timestamp = json.getLong("timestamp")
+                timestamp = json.getLong("timestamp"),
+                singleLevelCategory = json.optString("singleLevelCategory").takeIf { it.isNotBlank() },
+                multiLevelCategory = json.optString("multiLevelCategory").takeIf { it.isNotBlank() },
+                multiLevelCategories = json.optJSONArray("multiLevelCategories").toStringList()
             )
         }
         val settings = root.optJSONObject("preferences") ?: JSONObject()
@@ -117,11 +121,25 @@ object DataTransferManager {
                 expandPlaceByDefault = settings.optBoolean("expandPlaceByDefault", false),
                 showIncomeInSummary = settings.optBoolean("showIncomeInSummary", true),
                 showRecentFrequent = settings.optBoolean("showRecentFrequent", true),
+                recent30DaysAnalysisEnabled = settings.optBoolean("recent30DaysAnalysisEnabled", false),
                 autoClipboardRecognition = settings.optBoolean("autoClipboardRecognition", true),
                 showSpecificTime = settings.optBoolean("showSpecificTime", false),
                 customEntryTimeEnabled = settings.optBoolean("customEntryTimeEnabled", false),
+                jumpToDailyLedger = settings.optBoolean("jumpToDailyLedger", false),
                 mergeSimilarExpenseKeywords = settings.optBoolean("mergeSimilarExpenseKeywords", false),
                 hideEntryMarkers = settings.optBoolean("hideEntryMarkers", false),
+                expenseCategoryOrder = settings.optJSONArray("expenseCategoryOrder").toStringList(),
+                incomeSourceOrder = settings.optJSONArray("incomeSourceOrder").toStringList(),
+                hiddenExpenseCategories = settings.optJSONArray("hiddenExpenseCategories").toStringList().toSet(),
+                hiddenIncomeSources = settings.optJSONArray("hiddenIncomeSources").toStringList().toSet(),
+                markerStyle = settings.optInt("markerStyle", 1).coerceIn(0, 1),
+                multiLevelExpenseEnabled = settings.optBoolean("multiLevelExpenseEnabled", false),
+                multiTagSelectionEnabled = settings.optBoolean("multiTagSelectionEnabled", false),
+                multiExpenseGroupOrder = settings.optJSONArray("multiExpenseGroupOrder").toStringList(),
+                hiddenMultiExpenseGroups = settings.optJSONArray("hiddenMultiExpenseGroups").toStringList().toSet(),
+                multiExpenseItemOrder = settings.optJSONObject("multiExpenseItemOrder").toStringListMap(),
+                hiddenMultiExpenseItems = settings.optJSONArray("hiddenMultiExpenseItems").toStringList()
+                    .map(::canonicalMultiExpenseCategory).toSet(),
                 autoCheckUpdates = settings.optBoolean("autoCheckUpdates", true),
                 profileName = settings.optString("profileName", "小橘账主").ifBlank { "小橘账主" },
                 profileAvatar = settings.optInt("profileAvatar", 0),
@@ -144,6 +162,7 @@ object DataTransferManager {
                 put("name", place.name)
                 put("kind", place.kind.value)
                 put("createdAt", place.createdAt)
+                put("aliases", JSONArray(place.aliases))
             }) }
         })
         put("entries", JSONArray().apply {
@@ -158,6 +177,9 @@ object DataTransferManager {
                 put("placeName", entry.placeName ?: JSONObject.NULL)
                 put("note", entry.note)
                 put("timestamp", entry.timestamp)
+                put("singleLevelCategory", entry.singleLevelCategory ?: JSONObject.NULL)
+                put("multiLevelCategory", entry.multiLevelCategory ?: JSONObject.NULL)
+                put("multiLevelCategories", JSONArray(entry.multiLevelCategories))
             }) }
         })
         put("preferences", JSONObject().apply {
@@ -177,11 +199,24 @@ object DataTransferManager {
             put("expandPlaceByDefault", preferences.expandPlaceByDefault)
             put("showIncomeInSummary", preferences.showIncomeInSummary)
             put("showRecentFrequent", preferences.showRecentFrequent)
+            put("recent30DaysAnalysisEnabled", preferences.recent30DaysAnalysisEnabled)
             put("autoClipboardRecognition", preferences.autoClipboardRecognition)
             put("showSpecificTime", preferences.showSpecificTime)
             put("customEntryTimeEnabled", preferences.customEntryTimeEnabled)
+            put("jumpToDailyLedger", preferences.jumpToDailyLedger)
             put("mergeSimilarExpenseKeywords", preferences.mergeSimilarExpenseKeywords)
             put("hideEntryMarkers", preferences.hideEntryMarkers)
+            put("expenseCategoryOrder", JSONArray(preferences.expenseCategoryOrder))
+            put("incomeSourceOrder", JSONArray(preferences.incomeSourceOrder))
+            put("hiddenExpenseCategories", JSONArray(preferences.hiddenExpenseCategories.toList()))
+            put("hiddenIncomeSources", JSONArray(preferences.hiddenIncomeSources.toList()))
+            put("markerStyle", preferences.markerStyle.coerceIn(0, 1))
+            put("multiLevelExpenseEnabled", preferences.multiLevelExpenseEnabled)
+            put("multiTagSelectionEnabled", preferences.multiTagSelectionEnabled)
+            put("multiExpenseGroupOrder", JSONArray(preferences.multiExpenseGroupOrder))
+            put("hiddenMultiExpenseGroups", JSONArray(preferences.hiddenMultiExpenseGroups.toList()))
+            put("multiExpenseItemOrder", preferences.multiExpenseItemOrder.toStringListJsonObject())
+            put("hiddenMultiExpenseItems", JSONArray(preferences.hiddenMultiExpenseItems.toList()))
             put("autoCheckUpdates", preferences.autoCheckUpdates)
             put("profileName", preferences.profileName)
             put("profileAvatar", preferences.profileAvatar)
@@ -209,5 +244,28 @@ object DataTransferManager {
             this@toJsonObject.forEach { (key, value) ->
                 if (value.isFinite()) put(key, value.coerceAtLeast(0.0))
             }
+        }
+
+    private fun JSONArray?.toStringList(): List<String> {
+        if (this == null) return emptyList()
+        return buildList {
+            for (index in 0 until length()) {
+                optString(index).trim().takeIf(String::isNotEmpty)?.let(::add)
+            }
+        }.distinct()
+    }
+
+    private fun JSONObject?.toStringListMap(): Map<String, List<String>> {
+        if (this == null) return emptyMap()
+        return buildMap {
+            keys().forEach { key ->
+                optJSONArray(key).toStringList().takeIf(List<String>::isNotEmpty)?.let { put(key, it) }
+            }
+        }
+    }
+
+    private fun Map<String, List<String>>.toStringListJsonObject(): JSONObject =
+        JSONObject().apply {
+            this@toStringListJsonObject.forEach { (key, value) -> put(key, JSONArray(value)) }
         }
 }

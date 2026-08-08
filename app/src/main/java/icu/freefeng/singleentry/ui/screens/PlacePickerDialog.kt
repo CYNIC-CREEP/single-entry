@@ -117,6 +117,7 @@ fun PlacePickerDialog(
                     LocationFilter("餐厅", kind == PlaceKind.RESTAURANT) { kind = PlaceKind.RESTAURANT }
                     LocationFilter("茶饮", kind == PlaceKind.TEA_DRINK) { kind = PlaceKind.TEA_DRINK }
                     LocationFilter("超市", kind == PlaceKind.SUPERMARKET) { kind = PlaceKind.SUPERMARKET }
+                    LocationFilter("烘焙", kind == PlaceKind.BAKERY) { kind = PlaceKind.BAKERY }
                 }
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp, end = 8.dp).clickable { onSelected(null) },
@@ -242,7 +243,8 @@ object PlaceAlphabet {
     // secondary Chinese characters. Keep verified additions here instead of
     // silently putting them under Z/#. "禧九诚食", for example, belongs to X.
     private val supplementalInitials = mapOf(
-        '禧' to 'X'
+        '禧' to 'X',
+        '馥' to 'F'
     )
 
     fun initial(name: String): Char {

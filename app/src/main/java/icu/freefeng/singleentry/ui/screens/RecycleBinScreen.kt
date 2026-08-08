@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -50,7 +51,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import icu.freefeng.singleentry.data.EntryType
 import icu.freefeng.singleentry.data.RecycleBinEntry
-import icu.freefeng.singleentry.data.markerEmojiOf
 import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.ui.compactDayLabel
@@ -174,10 +174,7 @@ private fun RecycleBinRow(item: RecycleBinEntry, onRestore: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    markerEmojiOf(entry),
-                    style = MaterialTheme.typography.bodyLarge
-                )
+                CuteMarkerIcon(cuteMarkerKey(entry), Modifier.size(24.dp))
                 Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                     Text(entry.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Text(

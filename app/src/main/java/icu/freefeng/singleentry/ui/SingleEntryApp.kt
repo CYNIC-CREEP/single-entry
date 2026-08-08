@@ -70,6 +70,7 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
     var ledgerManagerClipboardDay by remember { mutableStateOf<Long?>(null) }
+    var requestedLedgerDay by remember { mutableStateOf<Long?>(null) }
     BackHandler(enabled = pagerState.currentPage != 0) { scope.launch { pagerState.animateScrollToPage(0) } }
 
     LaunchedEffect(Unit) {
@@ -142,17 +143,17 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
                     onAddPlace = viewModel::addPlaceFromEntry,
                     onDeleteEntries = viewModel::deleteEntries,
                     onRestoreEntries = viewModel::restoreEntries,
-                    onClipboardTargetDayChanged = { ledgerManagerClipboardDay = it }
+                    onClipboardTargetDayChanged = { ledgerManagerClipboardDay = it },
+                    requestedDay = requestedLedgerDay,
+                    onRequestedDayHandled = { requestedLedgerDay = null }
                 )
             } else if (page == 1) {
                 AnalysisScreen(
                     entries = viewModel.entries,
-                    places = viewModel.places,
                     preferences = viewModel.preferences,
-                    onSave = viewModel::saveEntry,
-                    onAddPlace = viewModel::addPlaceFromEntry,
-                    onNavigateMainPage = { targetPage ->
-                        scope.launch { pagerState.animateScrollToPage(targetPage.coerceIn(0, 2)) }
+                    onNavigateLedgerDay = { timestamp ->
+                        requestedLedgerDay = timestamp
+                        scope.launch { pagerState.scrollToPage(0) }
                     }
                 )
             } else {
@@ -164,12 +165,17 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
                     dataTransferState = viewModel.dataTransferState,
                     billImportState = viewModel.billImportState,
                     sharedBillState = viewModel.sharedBillState,
+                    sharedBillRecords = viewModel.sharedBillRecords,
                     recycleBinEntries = viewModel.recycleBinEntries,
                     onSaveEntry = viewModel::saveEntry,
                     onAddPlaceFromEntry = viewModel::addPlaceFromEntry,
                     onSavePlace = viewModel::savePlace,
                     onDeletePlace = viewModel::deletePlace,
                     onPreferencesChanged = viewModel::updatePreferences,
+                    onNavigateLedgerDay = { timestamp ->
+                        requestedLedgerDay = timestamp
+                        scope.launch { pagerState.scrollToPage(0) }
+                    },
                     onCheckUpdates = { viewModel.checkForUpdates(showLatest = true) },
                     onBackup = { viewModel.backupData(context) },
                     onImportBackup = { viewModel.importData(context, it) },
@@ -181,7 +187,11 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
                     onExportPdf = { viewModel.exportPdf(context, it) },
                     onExportExcel = { viewModel.exportExcel(context, it) },
                     onExportMarkdown = { viewModel.exportMarkdown(context, it) },
+                    onExportText = { viewModel.exportText(context, it) },
                     onShareBill = viewModel::shareBill,
+                    onUpdateSharedBill = viewModel::updateSharedBill,
+                    onExtendSharedBill = viewModel::extendSharedBill,
+                    onDeleteSharedBill = viewModel::deleteSharedBill,
                     onReceiveSharedBill = viewModel::receiveSharedBill,
                     onDismissSharedMessage = viewModel::dismissSharedBillMessage,
                     onRestoreRecycleBinEntry = viewModel::restoreRecycleBinEntry,

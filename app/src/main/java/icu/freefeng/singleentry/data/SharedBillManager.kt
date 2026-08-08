@@ -1,5 +1,6 @@
 package icu.freefeng.singleentry.data
 
+import android.content.Context
 import android.os.Build
 import icu.freefeng.singleentry.BuildConfig
 import kotlinx.coroutines.Dispatchers
@@ -26,43 +27,157 @@ object SharedBillManager {
     private const val SHARE_DIR = "/lanzou/Myapp/single entry/cloud/shares"
     private const val LOG_DIR = "/lanzou/Myapp/single entry/cloud/logs"
     private const val ITERATIONS = 210_000
+    private const val RECORD_PREFS = "shared_bill_records"
+    private const val RECORDS_KEY = "records"
+    internal const val DAY_MILLIS = 24L * 60L * 60L * 1000L
+    const val DEFAULT_SHARE_DAYS = 7
     private val random = SecureRandom()
 
-    suspend fun upload(name: String, password: String, entries: List<LedgerEntry>): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun upload(
+        name: String,
+        password: String,
+        entries: List<LedgerEntry>,
+        rangeStart: Long,
+        rangeEnd: Long,
+        expiresAt: Long,
+        overwrite: Boolean = false
+    ): Result<SharedBillRecord> = withContext(Dispatchers.IO) {
         val normalizedName = validate(name, password)
         val id = shareIdForCredentials(normalizedName, password)
         runCatching {
             if (entries.isEmpty()) error("选择的日期范围内没有账目")
+            if (expiresAt <= System.currentTimeMillis()) error("共享失效时间必须晚于现在")
+            // Authenticate the existing encrypted share before overwriting it.
+            // Without this check a mistyped password hashes to another file
+            // name and would silently create an unrelated share.
+            val existing = if (overwrite) readPayload(normalizedName, password, checkExpiry = false) else null
+            val createdAt = existing?.optLong("createdAt")?.takeIf { it > 0 }
+                ?: System.currentTimeMillis()
             val plaintext = JSONObject().apply {
-                put("formatVersion", 1)
+                put("formatVersion", 2)
                 put("name", normalizedName)
-                put("createdAt", System.currentTimeMillis())
+                put("createdAt", createdAt)
+                put("expiresAt", expiresAt)
+                put("rangeStart", rangeStart)
+                put("rangeEnd", rangeEnd)
                 put("entries", JSONArray().apply { entries.forEach { put(entryJson(it)) } })
             }.toString().toByteArray(Charsets.UTF_8)
             val envelope = encryptForStorage(plaintext, password)
-            uploadBytes("$SHARE_DIR/$id.seb", envelope, overwrite = false)
+            uploadBytes("$SHARE_DIR/$id.seb", envelope, overwrite = overwrite)
+            SharedBillRecord(id, normalizedName, rangeStart, rangeEnd, createdAt, expiresAt, entries.size)
         }.also { result ->
             logAttempt("upload", id, result.isSuccess, result.exceptionOrNull())
         }
+    }
+
+    suspend fun extend(name: String, password: String, expiresAt: Long): Result<SharedBillRecord> = withContext(Dispatchers.IO) {
+        val normalizedName = runCatching { validate(name, password) }.getOrElse { return@withContext Result.failure(it) }
+        val id = shareIdForCredentials(normalizedName, password)
+        runCatching {
+            if (expiresAt <= System.currentTimeMillis()) error("新的失效时间必须晚于现在")
+            val root = readPayload(normalizedName, password, checkExpiry = false)
+            root.put("formatVersion", 2)
+            root.put("expiresAt", expiresAt)
+            val entries = root.getJSONArray("entries")
+            val envelope = encryptForStorage(root.toString().toByteArray(Charsets.UTF_8), password)
+            uploadBytes("$SHARE_DIR/$id.seb", envelope, overwrite = true)
+            recordFromPayload(id, root, entries.length())
+        }.also { result -> logAttempt("extend", id, result.isSuccess, result.exceptionOrNull()) }
+    }
+
+    suspend fun delete(name: String, password: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val normalizedName = runCatching { validate(name, password) }.getOrElse { return@withContext Result.failure(it) }
+        val id = shareIdForCredentials(normalizedName, password)
+        runCatching {
+            readPayload(normalizedName, password, checkExpiry = false)
+            removeFile("$id.seb")
+        }.also { result -> logAttempt("delete", id, result.isSuccess, result.exceptionOrNull()) }
     }
 
     suspend fun receive(name: String, password: String): Result<List<LedgerEntry>> = withContext(Dispatchers.IO) {
         val normalizedName = runCatching { validate(name, password) }.getOrElse { return@withContext Result.failure(it) }
         val id = shareIdForCredentials(normalizedName, password)
         runCatching {
-            val rawUrl = resolveRawUrl("$SHARE_DIR/$id.seb")
-            val envelope = download(rawUrl)
-            val root = JSONObject(String(decryptFromStorage(envelope, password), Charsets.UTF_8))
-            if (root.optInt("formatVersion") != 1 || root.optString("name") != normalizedName) {
-                error("账单名称或密码不正确")
-            }
+            val root = readPayload(normalizedName, password, checkExpiry = true)
             val array = root.getJSONArray("entries")
             buildList {
                 for (index in 0 until array.length()) add(entryFromJson(array.getJSONObject(index)))
             }.also { if (it.isEmpty()) error("共享账单中没有记录") }
-        }.recoverCatching { error("账单名称或密码不正确，或共享账单已经失效") }
+        }.recoverCatching { error(it.message ?: "账单名称或密码不正确，或共享账单已经失效") }
             .also { result -> logAttempt("receive", id, result.isSuccess, result.exceptionOrNull()) }
     }
+
+    fun loadRecords(context: Context): List<SharedBillRecord> = runCatching {
+        val raw = context.getSharedPreferences(RECORD_PREFS, Context.MODE_PRIVATE).getString(RECORDS_KEY, null)
+            ?: return emptyList()
+        val array = JSONArray(raw)
+        buildList {
+            for (index in 0 until array.length()) {
+                val json = array.getJSONObject(index)
+                add(
+                    SharedBillRecord(
+                        id = json.getString("id"),
+                        name = json.getString("name"),
+                        rangeStart = json.optLong("rangeStart"),
+                        rangeEnd = json.optLong("rangeEnd"),
+                        createdAt = json.optLong("createdAt"),
+                        expiresAt = json.optLong("expiresAt"),
+                        entryCount = json.optInt("entryCount")
+                    )
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    fun saveRecord(context: Context, record: SharedBillRecord) {
+        saveRecords(context, loadRecords(context).filterNot { it.id == record.id } + record)
+    }
+
+    fun removeRecord(context: Context, id: String) {
+        saveRecords(context, loadRecords(context).filterNot { it.id == id })
+    }
+
+    private fun saveRecords(context: Context, records: List<SharedBillRecord>) {
+        val json = JSONArray().apply {
+            records.sortedByDescending(SharedBillRecord::createdAt).forEach { record ->
+                put(JSONObject().apply {
+                    put("id", record.id)
+                    put("name", record.name)
+                    put("rangeStart", record.rangeStart)
+                    put("rangeEnd", record.rangeEnd)
+                    put("createdAt", record.createdAt)
+                    put("expiresAt", record.expiresAt)
+                    put("entryCount", record.entryCount)
+                })
+            }
+        }
+        context.getSharedPreferences(RECORD_PREFS, Context.MODE_PRIVATE)
+            .edit().putString(RECORDS_KEY, json.toString()).apply()
+    }
+
+    private fun readPayload(normalizedName: String, password: String, checkExpiry: Boolean): JSONObject {
+        val id = shareIdForCredentials(normalizedName, password)
+        val rawUrl = resolveRawUrl("$SHARE_DIR/$id.seb")
+        val envelope = download(rawUrl)
+        val root = JSONObject(String(decryptFromStorage(envelope, password), Charsets.UTF_8))
+        val version = root.optInt("formatVersion")
+        if (version !in 1..2 || root.optString("name") != normalizedName) error("账单名称或密码不正确")
+        if (checkExpiry && version >= 2) {
+            val expiry = root.optLong("expiresAt")
+            if (expiry > 0 && expiry <= System.currentTimeMillis()) error("共享账单已经失效")
+        }
+        return root
+    }
+
+    private fun recordFromPayload(id: String, root: JSONObject, entryCount: Int) = SharedBillRecord(
+        id = id,
+        name = root.getString("name"),
+        rangeStart = root.optLong("rangeStart"),
+        rangeEnd = root.optLong("rangeEnd"),
+        createdAt = root.optLong("createdAt", System.currentTimeMillis()),
+        expiresAt = root.optLong("expiresAt"),
+        entryCount = entryCount
+    )
 
     private fun validate(name: String, password: String): String {
         val cleanName = name.trim().replace(Regex("\\s+"), " ")
@@ -174,6 +289,27 @@ object SharedBillManager {
                 val message = response?.optString("message").orEmpty()
                 if (message.contains("exists", true)) error("同名共享账单已经存在，请换一个名称或密码")
                 error("云端暂时无法保存共享账单")
+            }
+        } finally { connection.disconnect() }
+    }
+
+    private fun removeFile(fileName: String) {
+        val connection = (URL("$BASE_URL/api/fs/remove").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 30_000
+            requestMethod = "POST"
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("User-Agent", "single-entry-android/${BuildConfig.VERSION_NAME}")
+        }
+        try {
+            val body = JSONObject().put("dir", SHARE_DIR).put("names", JSONArray().put(fileName)).toString()
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val responseBody = (if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val response = runCatching { JSONObject(responseBody) }.getOrNull()
+            if (connection.responseCode !in 200..299 || response?.optInt("code", 500) != 200) {
+                error("云端暂时无法删除共享账单")
             }
         } finally { connection.disconnect() }
     }

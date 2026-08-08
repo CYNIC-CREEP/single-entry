@@ -54,6 +54,48 @@ class AnalysisPeriodSummaryTest {
         )
     }
 
+    @Test
+    fun recentThirtyDaySummaryUsesRollingInclusiveWindow() {
+        val referenceTime = timestamp(2026, Calendar.AUGUST, 2)
+        val currentMonthStart = timestamp(2026, Calendar.AUGUST, 1)
+        val entries = listOf(
+            expense(300, timestamp(2026, Calendar.JULY, 4)),
+            income(900, timestamp(2026, Calendar.AUGUST, 2)),
+            expense(7_700, timestamp(2026, Calendar.JULY, 3))
+        )
+
+        val summary = buildPeriodSummary(entries, currentMonthStart, RECENT_30_DAYS_OFFSET, referenceTime)
+
+        assertEquals("最近结余", summary.label)
+        assertEquals(300L, summary.expense)
+        assertEquals(900L, summary.income)
+        assertEquals(600L, summary.balance)
+    }
+
+    @Test
+    fun recentThirtyDayCardSitsBetweenCurrentMonthAndAnnual() {
+        assertEquals(
+            RECENT_30_DAYS_OFFSET,
+            summaryOffsetAfterSwipe(0, swipeRight = false, recent30DaysEnabled = true)
+        )
+        assertEquals(
+            ANNUAL_SUMMARY_OFFSET,
+            summaryOffsetAfterSwipe(RECENT_30_DAYS_OFFSET, swipeRight = false, recent30DaysEnabled = true)
+        )
+        assertEquals(
+            RECENT_30_DAYS_OFFSET,
+            summaryOffsetAfterSwipe(ANNUAL_SUMMARY_OFFSET, swipeRight = true, recent30DaysEnabled = true)
+        )
+        assertEquals(
+            1,
+            summaryOffsetAfterSwipe(RECENT_30_DAYS_OFFSET, swipeRight = true, recent30DaysEnabled = true)
+        )
+        assertEquals(
+            RECENT_30_DAYS_OFFSET,
+            summaryOffsetAfterSwipe(1, swipeRight = false, recent30DaysEnabled = true)
+        )
+    }
+
     private fun expense(amount: Long, timestamp: Long) = LedgerEntry(
         title = "支出",
         amountCents = amount,

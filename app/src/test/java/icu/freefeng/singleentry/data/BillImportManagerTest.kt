@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 
 class BillImportManagerTest {
@@ -81,5 +82,33 @@ class BillImportManagerTest {
         assertEquals(232_00L, preview.entries.filter { it.type == EntryType.INCOME }.sumOf { it.amountCents })
         assertEquals(30_90L, preview.entries.filter { it.type == EntryType.EXPENSE }.sumOf { it.amountCents })
         assertTrue(preview.entries.none { "合计" in it.title })
+    }
+
+    @Test
+    fun yearlessFutureDateIsResolvedToPreviousYearAndFlaggedForConfirmation() {
+        val preview = BillImportManager.parseText(
+            "12月1日\n食堂晚餐 10.9",
+            today = LocalDate.of(2026, 8, 1)
+        )
+
+        val importedDate = Instant.ofEpochMilli(preview.entries.single().timestamp)
+            .atZone(ZoneId.systemDefault())
+            .toLocalDate()
+        assertEquals(LocalDate.of(2025, 12, 1), importedDate)
+        assertEquals(listOf(LocalDate.of(2025, 12, 1)), preview.inferredPreviousYearDates)
+    }
+
+    @Test
+    fun explicitFutureYearRemainsExplicitAndDoesNotNeedPreviousYearConfirmation() {
+        val preview = BillImportManager.parseText(
+            "2027年12月1日\n考试报名 100",
+            today = LocalDate.of(2026, 8, 1)
+        )
+
+        val importedDate = Instant.ofEpochMilli(preview.entries.single().timestamp)
+            .atZone(ZoneId.systemDefault())
+            .toLocalDate()
+        assertEquals(LocalDate.of(2027, 12, 1), importedDate)
+        assertTrue(preview.inferredPreviousYearDates.isEmpty())
     }
 }

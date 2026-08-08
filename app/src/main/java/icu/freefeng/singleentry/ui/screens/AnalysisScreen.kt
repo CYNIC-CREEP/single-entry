@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -74,7 +75,6 @@ import androidx.compose.ui.unit.dp
 import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.EntryType
 import icu.freefeng.singleentry.data.LedgerEntry
-import icu.freefeng.singleentry.data.Place
 import icu.freefeng.singleentry.data.budgetForMonth
 import icu.freefeng.singleentry.data.categoryOf
 import icu.freefeng.singleentry.data.expenseBudgetForYear
@@ -94,16 +94,16 @@ import kotlin.math.sqrt
 @Composable
 fun AnalysisScreen(
     entries: List<LedgerEntry>,
-    places: List<Place>,
     preferences: AppPreferences,
-    onSave: (LedgerEntry) -> Unit,
-    onAddPlace: (Place) -> Place,
-    onNavigateMainPage: (Int) -> Unit,
+    onNavigateLedgerDay: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val currentMonthStart = remember { startOfMonth(System.currentTimeMillis()) }
-    var monthOffset by remember { mutableIntStateOf(0) }
+    var monthOffset by remember(preferences.recent30DaysAnalysisEnabled) {
+        mutableIntStateOf(if (preferences.recent30DaysAnalysisEnabled) RECENT_30_DAYS_OFFSET else 0)
+    }
     val isAnnual = monthOffset == ANNUAL_SUMMARY_OFFSET
+    val isRecent30Days = monthOffset == RECENT_30_DAYS_OFFSET
     val selectedMonth = remember(monthOffset, currentMonthStart) {
         if (monthOffset >= 0) moveMonth(currentMonthStart, -monthOffset) else currentMonthStart
     }
@@ -113,10 +113,18 @@ fun AnalysisScreen(
         timeInMillis = selectedMonth
         get(Calendar.YEAR)
     }
-    val periodLabel = if (isAnnual) "本年度" else "本月"
-    val periodEntries = remember(entries, key, isAnnual, selectedYear) {
+    val referenceTime = remember { System.currentTimeMillis() }
+    val recent30Start = remember(referenceTime) { startOfLocalDay(referenceTime) - 29L * DAY_MILLIS }
+    val periodLabel = when {
+        isAnnual -> "本年度"
+        isRecent30Days -> "最近30天"
+        else -> "本月"
+    }
+    val periodEntries = remember(entries, key, isAnnual, isRecent30Days, selectedYear, recent30Start, referenceTime) {
         if (isAnnual) {
             entries.filter { calendarYear(it.timestamp) == selectedYear }
+        } else if (isRecent30Days) {
+            entries.filter { it.timestamp in recent30Start..referenceTime }
         } else {
             entries.filter { monthKey(it.timestamp) == key }
         }
@@ -130,19 +138,24 @@ fun AnalysisScreen(
     val currentMonth = calendar.get(Calendar.YEAR) == now.get(Calendar.YEAR) && calendar.get(Calendar.MONTH) == now.get(Calendar.MONTH)
     val observedUnits = when {
         isAnnual -> now.get(Calendar.MONTH) + 1
+        isRecent30Days -> 30
         currentMonth -> now.get(Calendar.DAY_OF_MONTH)
         else -> calendar.getActualMaximum(Calendar.DAY_OF_MONTH)
     }
-    val rhythmExpenses = remember(expenses, observedUnits, isAnnual) {
+    val rhythmExpenses = remember(expenses, observedUnits, isAnnual, isRecent30Days, recent30Start) {
         val totals = expenses.groupBy {
             Calendar.getInstance().apply { timeInMillis = it.timestamp }.let { entryCalendar ->
-                if (isAnnual) entryCalendar.get(Calendar.MONTH) + 1 else entryCalendar.get(Calendar.DAY_OF_MONTH)
+                when {
+                    isAnnual -> entryCalendar.get(Calendar.MONTH) + 1
+                    isRecent30Days -> ((startOfLocalDay(it.timestamp) - recent30Start) / DAY_MILLIS).toInt() + 1
+                    else -> entryCalendar.get(Calendar.DAY_OF_MONTH)
+                }
             }
         }
             .mapValues { (_, list) -> list.sumOf { it.amountCents } }
         (1..observedUnits).map { totals[it] ?: 0L }
     }
-    val rhythmCategories = remember(expenses, observedUnits, isAnnual) {
+    val rhythmCategories = remember(expenses, observedUnits, isAnnual, isRecent30Days, recent30Start) {
         expenses
             .groupBy { it.category }
             .entries
@@ -151,7 +164,11 @@ fun AnalysisScreen(
             .map { (category, categoryEntries) ->
                 val totals = categoryEntries.groupBy {
                     Calendar.getInstance().apply { timeInMillis = it.timestamp }.let { entryCalendar ->
-                        if (isAnnual) entryCalendar.get(Calendar.MONTH) + 1 else entryCalendar.get(Calendar.DAY_OF_MONTH)
+                        when {
+                            isAnnual -> entryCalendar.get(Calendar.MONTH) + 1
+                            isRecent30Days -> ((startOfLocalDay(it.timestamp) - recent30Start) / DAY_MILLIS).toInt() + 1
+                            else -> entryCalendar.get(Calendar.DAY_OF_MONTH)
+                        }
                     }
                 }.mapValues { (_, list) -> list.sumOf { it.amountCents } }
                 CategoryRhythmSeries(category, (1..observedUnits).map { totals[it] ?: 0L })
@@ -176,6 +193,11 @@ fun AnalysisScreen(
             it.type == EntryType.EXPENSE &&
                 isInYearThroughMonthDay(it.timestamp, selectedYear - 1, now.get(Calendar.MONTH), now.get(Calendar.DAY_OF_MONTH))
         }.sumOf { it.amountCents }
+    } else if (isRecent30Days) {
+        val previousStart = recent30Start - 30L * DAY_MILLIS
+        entries.filter {
+            it.type == EntryType.EXPENSE && it.timestamp >= previousStart && it.timestamp < recent30Start
+        }.sumOf { it.amountCents }
     } else {
         entries.filter { it.type == EntryType.EXPENSE && monthKey(it.timestamp) == previousKey }.sumOf { it.amountCents }
     }
@@ -193,10 +215,8 @@ fun AnalysisScreen(
     var selectedKeywordIncome by rememberSaveable { mutableStateOf(false) }
     var selectedDestinationPage by rememberSaveable { mutableIntStateOf(-1) }
     var selectedDestinationValue by rememberSaveable { mutableStateOf<String?>(null) }
-    var editingKeywordEntry by remember { mutableStateOf<LedgerEntry?>(null) }
 
     BackHandler(enabled = selectedKeyword != null || selectedDestinationValue != null) {
-        editingKeywordEntry = null
         selectedKeyword = null
         selectedDestinationPage = -1
         selectedDestinationValue = null
@@ -215,65 +235,41 @@ fun AnalysisScreen(
             keyword = detailLabel,
             entries = matchingEntries,
             onBack = {
-                editingKeywordEntry = null
                 selectedDestinationPage = -1
                 selectedDestinationValue = null
             },
-            onEntryClick = { editingKeywordEntry = it }
+            onEntryClick = if (preferences.jumpToDailyLedger) {
+                { entry: LedgerEntry ->
+                    selectedDestinationPage = -1
+                    selectedDestinationValue = null
+                    onNavigateLedgerDay(entry.timestamp)
+                }
+            } else null
         )
-        editingKeywordEntry?.let { entry ->
-            EntryEditorSheet(
-                editing = entry,
-                places = places,
-                recentEntries = entries,
-                customEntryTimeEnabled = preferences.showSpecificTime && preferences.customEntryTimeEnabled,
-                showRecentFrequent = preferences.showRecentFrequent,
-                onAddPlace = onAddPlace,
-                onDismiss = { editingKeywordEntry = null },
-                onSave = { updated ->
-                    onSave(updated)
-                    editingKeywordEntry = null
-                },
-                onDelete = null
-            )
-        }
         return
     }
 
     selectedKeyword?.let { keyword ->
         val matchingEntries = periodEntries.filter { entry ->
-            if (selectedKeywordIncome) {
-                entry.type == EntryType.INCOME && entry.title.trim() == keyword
-            } else {
-                entry.type == EntryType.EXPENSE &&
-                    (if (preferences.mergeSimilarExpenseKeywords) normalizedExpenseKeyword(entry.title) else entry.title.trim()) == keyword
-            }
+            val expectedType = if (selectedKeywordIncome) EntryType.INCOME else EntryType.EXPENSE
+            entry.type == expectedType && keyword in keywordCandidates(
+                entry = entry,
+                mergeSimilarExpenses = !selectedKeywordIncome && preferences.mergeSimilarExpenseKeywords
+            )
         }
         KeywordStatisticsScreen(
             keyword = keyword,
             entries = matchingEntries,
             onBack = {
-                editingKeywordEntry = null
                 selectedKeyword = null
             },
-            onEntryClick = { editingKeywordEntry = it }
+            onEntryClick = if (preferences.jumpToDailyLedger) {
+                { entry: LedgerEntry ->
+                    selectedKeyword = null
+                    onNavigateLedgerDay(entry.timestamp)
+                }
+            } else null
         )
-        editingKeywordEntry?.let { entry ->
-            EntryEditorSheet(
-                editing = entry,
-                places = places,
-                recentEntries = entries,
-                customEntryTimeEnabled = preferences.showSpecificTime && preferences.customEntryTimeEnabled,
-                showRecentFrequent = preferences.showRecentFrequent,
-                onAddPlace = onAddPlace,
-                onDismiss = { editingKeywordEntry = null },
-                onSave = { updated ->
-                    onSave(updated)
-                    editingKeywordEntry = null
-                },
-                onDelete = null
-            )
-        }
         return
     }
 
@@ -290,7 +286,11 @@ fun AnalysisScreen(
         ) {
             Text("账本分析", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
             Text(
-                text = if (isAnnual) "从记录里看见 ${selectedYear}年 的生活节奏" else "从记录里看见 ${monthTitle(key)} 的生活节奏",
+                text = when {
+                    isAnnual -> "从记录里看见 ${selectedYear}年 的生活节奏"
+                    isRecent30Days -> "从最近30天里看见生活节奏"
+                    else -> "从记录里看见 ${monthTitle(key)} 的生活节奏"
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -305,7 +305,9 @@ fun AnalysisScreen(
                 entries = entries,
                 currentMonthStart = currentMonthStart,
                 monthOffset = monthOffset,
-                onMonthOffsetChanged = { monthOffset = it.coerceIn(ANNUAL_SUMMARY_OFFSET, 119) }
+                recent30DaysEnabled = preferences.recent30DaysAnalysisEnabled,
+                referenceTime = referenceTime,
+                onMonthOffsetChanged = { monthOffset = it }
             )
         }
         if (expenseFrequent.isNotEmpty() || incomeFrequent.isNotEmpty()) {
@@ -447,6 +449,7 @@ private fun CascadeReveal(
     animationKey: Any?,
     order: Int,
     delayMillis: Long = (order * 58L).coerceAtMost(360L),
+    fromLeft: Boolean = false,
     content: @Composable () -> Unit
 ) {
     var visible by remember(animationKey, order, delayMillis) { mutableStateOf(false) }
@@ -456,9 +459,13 @@ private fun CascadeReveal(
     }
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(170)) +
-            expandVertically(tween(205), expandFrom = Alignment.Top) +
-            slideInVertically(tween(205)) { it / 8 }
+        enter = if (fromLeft) {
+            fadeIn(tween(180)) + slideInHorizontally(tween(225)) { -it / 4 }
+        } else {
+            fadeIn(tween(170)) +
+                expandVertically(tween(205), expandFrom = Alignment.Top) +
+                slideInVertically(tween(205)) { it / 8 }
+        }
     ) {
         content()
     }
@@ -671,11 +678,7 @@ private fun InteractiveCardPager(
     }
 }
 
-private fun synchronizedRankDelay(index: Int): Long = when (index) {
-    0 -> 0L
-    1 -> 85L
-    else -> 170L
-}
+private fun synchronizedRankDelay(index: Int): Long = (index * 65L).coerceAtMost(300L)
 
 private data class KeywordRankAnimationState(
     val periodOffset: Int,
@@ -847,6 +850,7 @@ private fun KeywordFrequencyPageContent(
                         animationKey = "keyword:$periodOffset:$page:$incomingAnimationKey",
                         order = index,
                         delayMillis = synchronizedRankDelay(index),
+                        fromLeft = true,
                         content = row
                     )
                 } else {
@@ -871,13 +875,22 @@ private fun KeywordRankRow(
         contentAlignment = Alignment.Center,
         transitionSpec = {
             val delayMillis = synchronizedRankDelay(index).toInt()
-            val movingToPast = targetState.periodOffset > initialState.periodOffset
-            (slideInHorizontally(tween(280, delayMillis = delayMillis)) { width ->
-                if (movingToPast) -width else width
-            } + fadeIn(tween(180, delayMillis = delayMillis))) togetherWith
-                (slideOutHorizontally(tween(220, delayMillis = delayMillis)) { width ->
-                    if (movingToPast) width else -width
-                } + fadeOut(tween(140, delayMillis = delayMillis)))
+            if (targetState.periodOffset == initialState.periodOffset) {
+                // A late database refresh must not look like a user-initiated page swipe.
+                fadeIn(tween(180, delayMillis = delayMillis)) togetherWith
+                    fadeOut(tween(120, delayMillis = delayMillis))
+            } else {
+                val movingToPast = summaryAnimationPosition(targetState.periodOffset) >
+                    summaryAnimationPosition(initialState.periodOffset)
+                (slideInHorizontally(tween(240, delayMillis = delayMillis)) { width ->
+                    if (movingToPast) -width / 4 else width / 4
+                } +
+                    fadeIn(tween(190, delayMillis = delayMillis))) togetherWith
+                    (slideOutHorizontally(tween(170, delayMillis = delayMillis)) { width ->
+                        if (movingToPast) width / 10 else -width / 10
+                    } +
+                        fadeOut(tween(120, delayMillis = delayMillis)))
+            }
         },
         label = "keyword_rank_${index + 1}"
     ) { animatedState ->
@@ -1020,7 +1033,7 @@ private fun SpendingDestinationPageContent(
     val rows = when (page) {
         0 -> categoryTotals.map { (category, cents) ->
             SpendingDestinationRow(
-                label = "${categoryOf(category).emoji} ${categoryOf(category).label}",
+                label = categoryOf(category).label,
                 cents = cents,
                 value = category
             )
@@ -1105,13 +1118,19 @@ private fun SpendingDestinationRankRow(
         contentAlignment = Alignment.Center,
         transitionSpec = {
             val delayMillis = synchronizedRankDelay(index).toInt()
-            val movingToPast = targetState.periodOffset > initialState.periodOffset
-            (slideInHorizontally(tween(280, delayMillis = delayMillis)) { width ->
-                if (movingToPast) -width else width
-            } + fadeIn(tween(180, delayMillis = delayMillis))) togetherWith
-                (slideOutHorizontally(tween(220, delayMillis = delayMillis)) { width ->
-                    if (movingToPast) width else -width
-                } + fadeOut(tween(140, delayMillis = delayMillis)))
+            if (targetState.periodOffset == initialState.periodOffset) {
+                fadeIn(tween(180, delayMillis = delayMillis)) togetherWith
+                    fadeOut(tween(120, delayMillis = delayMillis))
+            } else {
+                val movingForward = summaryAnimationPosition(targetState.periodOffset) >
+                    summaryAnimationPosition(initialState.periodOffset)
+                (slideInVertically(tween(240, delayMillis = delayMillis)) { height ->
+                    if (movingForward) height / 8 else -height / 8
+                } + fadeIn(tween(190, delayMillis = delayMillis))) togetherWith
+                    (slideOutVertically(tween(170, delayMillis = delayMillis)) { height ->
+                        if (movingForward) -height / 10 else height / 10
+                    } + fadeOut(tween(120, delayMillis = delayMillis)))
+            }
         },
         label = "spending_rank_${index + 1}"
     ) { animatedState ->
@@ -1140,7 +1159,7 @@ internal fun KeywordStatisticsScreen(
     keyword: String,
     entries: List<LedgerEntry>,
     onBack: () -> Unit,
-    onEntryClick: (LedgerEntry) -> Unit
+    onEntryClick: ((LedgerEntry) -> Unit)?
 ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -1175,20 +1194,12 @@ internal fun KeywordStatisticsScreen(
                     modifier = Modifier.padding(bottom = 4.dp)
                 )
             }
-            if (entries.isEmpty()) {
-                item {
-                    Text(
-                        text = "这个统计周期内还没有对应记录",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 28.dp)
-                    )
-                }
-            } else {
+            if (entries.isNotEmpty()) {
                 items(entries.sortedByDescending { it.timestamp }, key = { it.id }) { entry ->
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onEntryClick(entry) },
+                            .clickable(enabled = onEntryClick != null) { onEntryClick?.invoke(entry) },
                         shape = RoundedCornerShape(19.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
@@ -1233,14 +1244,24 @@ private fun shortDateLabel(timestamp: Long): String = Calendar.getInstance().run
     "${get(Calendar.MONTH) + 1}月${get(Calendar.DAY_OF_MONTH)}日"
 }
 
-private fun keywordFrequency(
+internal fun keywordCandidates(
+    entry: LedgerEntry,
+    mergeSimilarExpenses: Boolean
+): Set<String> = buildSet {
+    listOfNotNull(entry.title, entry.placeName)
+        .map(String::trim)
+        .filter(String::isNotEmpty)
+        .forEach { value ->
+            add(if (mergeSimilarExpenses) normalizedExpenseKeyword(value) else value)
+        }
+}
+
+internal fun keywordFrequency(
     entries: List<LedgerEntry>,
     mergeSimilarExpenses: Boolean
 ): List<Pair<String, Int>> = entries
     .asSequence()
-    .map { it.title.trim() }
-    .filter { it.isNotEmpty() }
-    .map { title -> if (mergeSimilarExpenses) normalizedExpenseKeyword(title) else title }
+    .flatMap { keywordCandidates(it, mergeSimilarExpenses).asSequence() }
     .groupingBy { it }
     .eachCount()
     .toList()
@@ -1273,12 +1294,30 @@ private val TAXI_KEYWORDS = listOf("打车", "滴滴", "出租车", "网约车")
 private enum class MonthSummaryKind { BALANCE, EXPENSE, INCOME }
 
 internal const val ANNUAL_SUMMARY_OFFSET = -1
+internal const val RECENT_30_DAYS_OFFSET = -2
+private const val DAY_MILLIS = 24L * 60L * 60L * 1000L
 
-internal fun summaryOffsetAfterSwipe(currentOffset: Int, swipeRight: Boolean): Int = when {
-    swipeRight && currentOffset == ANNUAL_SUMMARY_OFFSET -> 0
+private fun startOfLocalDay(timestamp: Long): Long = Calendar.getInstance().run {
+    timeInMillis = timestamp
+    set(Calendar.HOUR_OF_DAY, 0)
+    set(Calendar.MINUTE, 0)
+    set(Calendar.SECOND, 0)
+    set(Calendar.MILLISECOND, 0)
+    timeInMillis
+}
+
+internal fun summaryOffsetAfterSwipe(
+    currentOffset: Int,
+    swipeRight: Boolean,
+    recent30DaysEnabled: Boolean = false
+): Int = when {
+    swipeRight && currentOffset == ANNUAL_SUMMARY_OFFSET -> if (recent30DaysEnabled) RECENT_30_DAYS_OFFSET else 0
+    swipeRight && currentOffset == RECENT_30_DAYS_OFFSET -> 1
     swipeRight -> (currentOffset + 1).coerceAtMost(119)
-    currentOffset > 0 -> currentOffset - 1
-    currentOffset == 0 -> ANNUAL_SUMMARY_OFFSET
+    currentOffset > 1 -> currentOffset - 1
+    currentOffset == 1 -> if (recent30DaysEnabled) RECENT_30_DAYS_OFFSET else 0
+    currentOffset == 0 -> if (recent30DaysEnabled) RECENT_30_DAYS_OFFSET else ANNUAL_SUMMARY_OFFSET
+    currentOffset == RECENT_30_DAYS_OFFSET -> ANNUAL_SUMMARY_OFFSET
     else -> ANNUAL_SUMMARY_OFFSET
 }
 
@@ -1287,6 +1326,8 @@ private fun MonthSummaryCards(
     entries: List<LedgerEntry>,
     currentMonthStart: Long,
     monthOffset: Int,
+    recent30DaysEnabled: Boolean,
+    referenceTime: Long,
     onMonthOffsetChanged: (Int) -> Unit
 ) {
     var monthAnimationLocked by remember { mutableStateOf(false) }
@@ -1309,11 +1350,11 @@ private fun MonthSummaryCards(
                             when {
                                 horizontalDistance > 48.dp.toPx() -> {
                                     monthAnimationLocked = true
-                                    onMonthOffsetChanged(summaryOffsetAfterSwipe(monthOffset, swipeRight = true))
+                                    onMonthOffsetChanged(summaryOffsetAfterSwipe(monthOffset, swipeRight = true, recent30DaysEnabled = recent30DaysEnabled))
                                 }
                                 horizontalDistance < -48.dp.toPx() && monthOffset != ANNUAL_SUMMARY_OFFSET -> {
                                     monthAnimationLocked = true
-                                    onMonthOffsetChanged(summaryOffsetAfterSwipe(monthOffset, swipeRight = false))
+                                    onMonthOffsetChanged(summaryOffsetAfterSwipe(monthOffset, swipeRight = false, recent30DaysEnabled = recent30DaysEnabled))
                                 }
                             }
                         }
@@ -1324,9 +1365,9 @@ private fun MonthSummaryCards(
             },
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        AnimatedMonthSummaryLine(entries, currentMonthStart, monthOffset, MonthSummaryKind.BALANCE, delayMillis = 0)
-        AnimatedMonthSummaryLine(entries, currentMonthStart, monthOffset, MonthSummaryKind.EXPENSE, delayMillis = 85)
-        AnimatedMonthSummaryLine(entries, currentMonthStart, monthOffset, MonthSummaryKind.INCOME, delayMillis = 170)
+        AnimatedMonthSummaryLine(entries, currentMonthStart, monthOffset, referenceTime, MonthSummaryKind.BALANCE, delayMillis = 0)
+        AnimatedMonthSummaryLine(entries, currentMonthStart, monthOffset, referenceTime, MonthSummaryKind.EXPENSE, delayMillis = 85)
+        AnimatedMonthSummaryLine(entries, currentMonthStart, monthOffset, referenceTime, MonthSummaryKind.INCOME, delayMillis = 170)
     }
 }
 
@@ -1335,13 +1376,14 @@ private fun AnimatedMonthSummaryLine(
     entries: List<LedgerEntry>,
     currentMonthStart: Long,
     monthOffset: Int,
+    referenceTime: Long,
     kind: MonthSummaryKind,
     delayMillis: Int
 ) {
     AnimatedContent(
         targetState = monthOffset,
         transitionSpec = {
-            val movingToPast = targetState > initialState
+            val movingToPast = summaryAnimationPosition(targetState) > summaryAnimationPosition(initialState)
             (slideInHorizontally(tween(280, delayMillis = delayMillis)) { width -> if (movingToPast) -width else width } +
                 fadeIn(tween(180, delayMillis = delayMillis))) togetherWith
                 (slideOutHorizontally(tween(220, delayMillis = delayMillis)) { width -> if (movingToPast) width else -width } +
@@ -1349,8 +1391,8 @@ private fun AnimatedMonthSummaryLine(
         },
         label = "month_summary_${kind.name.lowercase()}"
     ) { targetOffset ->
-        val summary = remember(entries, currentMonthStart, targetOffset) {
-            buildPeriodSummary(entries, currentMonthStart, targetOffset)
+        val summary = remember(entries, currentMonthStart, targetOffset, referenceTime) {
+            buildPeriodSummary(entries, currentMonthStart, targetOffset, referenceTime)
         }
         val (label, value) = when (kind) {
             MonthSummaryKind.BALANCE -> summary.label to formatSignedMoney(summary.balance)
@@ -1359,6 +1401,12 @@ private fun AnimatedMonthSummaryLine(
         }
         MonthSummaryLineCard(label = label, value = value, kind = kind)
     }
+}
+
+private fun summaryAnimationPosition(offset: Int): Int = when (offset) {
+    ANNUAL_SUMMARY_OFFSET -> 0
+    RECENT_30_DAYS_OFFSET, 0 -> 1
+    else -> offset + 1
 }
 
 @Composable
@@ -1386,20 +1434,29 @@ private fun MonthSummaryLineCard(label: String, value: String, kind: MonthSummar
     }
 }
 
-internal fun buildPeriodSummary(entries: List<LedgerEntry>, currentMonthStart: Long, offset: Int): PeriodSummary {
-    val timestamp = if (offset == ANNUAL_SUMMARY_OFFSET) currentMonthStart else moveMonth(currentMonthStart, -offset)
+internal fun buildPeriodSummary(
+    entries: List<LedgerEntry>,
+    currentMonthStart: Long,
+    offset: Int,
+    referenceTime: Long = System.currentTimeMillis()
+): PeriodSummary {
+    val timestamp = if (offset < 0) currentMonthStart else moveMonth(currentMonthStart, -offset)
     val key = monthKey(timestamp)
     val year = calendarYear(timestamp)
-    val periodEntries = if (offset == ANNUAL_SUMMARY_OFFSET) {
-        entries.filter { calendarYear(it.timestamp) == year }
-    } else {
-        entries.filter { monthKey(it.timestamp) == key }
+    val periodEntries = when (offset) {
+        ANNUAL_SUMMARY_OFFSET -> entries.filter { calendarYear(it.timestamp) == year }
+        RECENT_30_DAYS_OFFSET -> {
+            val start = startOfLocalDay(referenceTime) - 29L * DAY_MILLIS
+            entries.filter { it.timestamp in start..referenceTime }
+        }
+        else -> entries.filter { monthKey(it.timestamp) == key }
     }
     val expense = periodEntries.filter { it.type == EntryType.EXPENSE }.sumOf { it.amountCents }
     val income = periodEntries.filter { it.type == EntryType.INCOME }.sumOf { it.amountCents }
     return PeriodSummary(
         label = when (offset) {
             ANNUAL_SUMMARY_OFFSET -> "本年度结余"
+            RECENT_30_DAYS_OFFSET -> "最近结余"
             0 -> "本月结余"
             else -> "${monthBookLabel(key)}结余"
         },
@@ -1427,7 +1484,7 @@ private fun ExpenseRhythmPager(
         currentPage = currentPage,
         pageCount = 2,
         onPageChanged = { currentPage = it },
-        modifier = Modifier.fillMaxWidth().height(252.dp)
+        modifier = Modifier.fillMaxWidth().height(276.dp)
     ) { page, _ ->
         Card(
             modifier = Modifier.fillMaxSize(),
@@ -1488,11 +1545,17 @@ private fun ExpenseRhythmPageContent(
                 val category = categoryOf(series.category)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(
-                            "${category.emoji} ${category.label}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CuteMarkerIcon(expenseCuteMarkerKey(series.category), Modifier.size(19.dp))
+                            Text(
+                                category.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                         Text(
                             "¥${formatMoney(series.values.sum())}",
                             style = MaterialTheme.typography.labelSmall,

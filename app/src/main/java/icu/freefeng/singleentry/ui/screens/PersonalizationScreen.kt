@@ -1,8 +1,15 @@
 package icu.freefeng.singleentry.ui.screens
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -24,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MergeType
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.EditCalendar
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Schedule
@@ -57,6 +65,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -99,14 +108,39 @@ fun PersonalizationScreen(
     var pendingTransitionStyle by rememberSaveable {
         mutableIntStateOf(preferences.analysisTransitionStyle.coerceIn(0, 1))
     }
-    Scaffold(
+    var ledgerPreferencePage by rememberSaveable { mutableStateOf<LedgerPreferencePage?>(null) }
+    BackHandler(enabled = ledgerPreferencePage != null) { ledgerPreferencePage = null }
+    AnimatedContent(
+        targetState = ledgerPreferencePage,
         modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = { Text("个性化", fontWeight = FontWeight.Bold) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
-                colors = TopAppBarDefaults.topAppBarColors(
+        transitionSpec = {
+            if (targetState == null) {
+                (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith
+                    (slideOutHorizontally { it / 5 } + fadeOut())
+            } else {
+                (slideInHorizontally { it / 4 } + fadeIn()) togetherWith
+                    (slideOutHorizontally { -it / 5 } + fadeOut())
+            }
+        },
+        label = "personalization_preference_page_transition"
+    ) { currentPreferencePage ->
+        if (currentPreferencePage != null) {
+            LedgerPreferenceSectionScreen(
+                page = currentPreferencePage,
+                preferences = preferences,
+                onBack = { ledgerPreferencePage = null },
+                onChanged = onChanged,
+                onRequestHideMarkers = { onChanged(preferences.copy(hideEntryMarkers = true)) }
+            )
+        } else {
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                containerColor = MaterialTheme.colorScheme.background,
+                topBar = {
+                    TopAppBar(
+                        title = { Text("个性化", fontWeight = FontWeight.Bold) },
+                        navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
+                        colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                     scrolledContainerColor = MaterialTheme.colorScheme.background
                 )
@@ -201,12 +235,7 @@ fun PersonalizationScreen(
                     SettingsRow(
                         icon = Icons.Rounded.TextFields,
                         title = "字体样式",
-                        subtitle = when (preferences.fontStyle) {
-                            1 -> "书卷 · 温柔的衬线字体"
-                            2 -> "小赖手写 · 轻松可爱的手写字体"
-                            3 -> "悠哉手写 · 自然舒展的手写字体"
-                            else -> "默认 · 清晰舒适的系统字体"
-                        },
+                        subtitle = "",
                         onClick = {
                             downloadedFontStyles = DownloadableFontManager.fonts
                                 .filter { DownloadableFontManager.isDownloaded(context, it.styleIndex) }
@@ -226,11 +255,7 @@ fun PersonalizationScreen(
                     SettingsRow(
                         icon = Icons.Rounded.SwapHoriz,
                         title = "切换动画",
-                        subtitle = if (preferences.analysisTransitionStyle == 1) {
-                            "淡入过渡 · 内容轻柔依次出现"
-                        } else {
-                            "滑动淡出 · 卡片跟随手指切换"
-                        },
+                        subtitle = "",
                         onClick = {
                             pendingTransitionStyle = preferences.analysisTransitionStyle.coerceIn(0, 1)
                             transitionDialogOpen = true
@@ -241,87 +266,34 @@ fun PersonalizationScreen(
             item { SectionTitle("记账偏好") }
             item {
                 SettingsCard {
-                    ToggleSetting(
+                    SettingsRow(
                         icon = Icons.Rounded.TouchApp,
-                        title = "记账触感",
-                        subtitle = "保存成功时轻轻震动",
-                        checked = preferences.hapticsEnabled,
-                        onChecked = { onChanged(preferences.copy(hapticsEnabled = it)) }
+                        title = "录入与识别",
+                        subtitle = "",
+                        onClick = { ledgerPreferencePage = LedgerPreferencePage.INPUT }
                     )
                     SettingsDivider()
-                    ToggleSetting(
+                    SettingsRow(
                         icon = Icons.Rounded.Visibility,
-                        title = "统计卡显示收入",
-                        subtitle = "今日和本周卡片显示收入小计",
-                        checked = preferences.showIncomeInSummary,
-                        onChecked = { onChanged(preferences.copy(showIncomeInSummary = it)) }
+                        title = "账单显示",
+                        subtitle = "",
+                        onClick = { ledgerPreferencePage = LedgerPreferencePage.DISPLAY }
                     )
                     SettingsDivider()
-                    ToggleSetting(
-                        icon = Icons.Rounded.History,
-                        title = "最近常记",
-                        subtitle = "在收进小账本时显示最近记录的常用账目",
-                        checked = preferences.showRecentFrequent,
-                        onChecked = { onChanged(preferences.copy(showRecentFrequent = it)) }
-                    )
-                    SettingsDivider()
-                    ToggleSetting(
-                        icon = Icons.Rounded.VisibilityOff,
-                        title = "关闭标记",
-                        subtitle = "隐藏账单图标和标记文字，使用紧凑列表",
-                        checked = preferences.hideEntryMarkers,
-                        onChecked = {
-                            if (it) showHideMarkersConfirm = true
-                            else onChanged(preferences.copy(hideEntryMarkers = false))
-                        }
-                    )
-                    SettingsDivider()
-                    ToggleSetting(
-                        icon = Icons.Rounded.ContentPaste,
-                        title = "自动识别提示栏",
-                        subtitle = "打开应用时识别剪贴板里的短账单",
-                        checked = preferences.autoClipboardRecognition,
-                        onChecked = { onChanged(preferences.copy(autoClipboardRecognition = it)) }
-                    )
-                    SettingsDivider()
-                    ToggleSetting(
-                        icon = Icons.Rounded.Schedule,
-                        title = "显示具体时间",
-                        subtitle = "在今日与每日账目中显示记录时间",
-                        checked = preferences.showSpecificTime,
-                        onChecked = {
-                            onChanged(
-                                preferences.copy(
-                                    showSpecificTime = it,
-                                    customEntryTimeEnabled = if (it) preferences.customEntryTimeEnabled else false
-                                )
-                            )
-                        }
-                    )
-                    if (preferences.showSpecificTime) {
-                        SettingsDivider()
-                        ToggleSetting(
-                            icon = Icons.Rounded.EditCalendar,
-                            title = "自定义时间",
-                            subtitle = "记账时可修改支出或收入的发生时间",
-                            checked = preferences.customEntryTimeEnabled,
-                            onChecked = { onChanged(preferences.copy(customEntryTimeEnabled = it)) }
-                        )
-                    }
-                    SettingsDivider()
-                    ToggleSetting(
-                        icon = Icons.AutoMirrored.Rounded.MergeType,
-                        title = "合并支出相似关键词",
-                        subtitle = "排行中合并 API、炒饭、面食等相似项目",
-                        checked = preferences.mergeSimilarExpenseKeywords,
-                        onChecked = { onChanged(preferences.copy(mergeSimilarExpenseKeywords = it)) }
+                    SettingsRow(
+                        icon = Icons.Rounded.CalendarMonth,
+                        title = "分析与标签",
+                        subtitle = "",
+                        onClick = { ledgerPreferencePage = LedgerPreferencePage.ANALYSIS }
                     )
                 }
             }
         }
+        }
+    }
     }
 
-    if (fontDialogOpen) {
+    if (ledgerPreferencePage == null && fontDialogOpen) {
         GlassAlertDialog(
             onDismissRequest = { fontDialogOpen = false },
             title = {
@@ -420,7 +392,7 @@ fun PersonalizationScreen(
             }
         )
     }
-    if (transitionDialogOpen) {
+    if (ledgerPreferencePage == null && transitionDialogOpen) {
         GlassAlertDialog(
             onDismissRequest = { transitionDialogOpen = false },
             title = {
@@ -465,7 +437,7 @@ fun PersonalizationScreen(
             }
         )
     }
-    if (showHideMarkersConfirm) {
+    if (ledgerPreferencePage == null && showHideMarkersConfirm) {
         GlassAlertDialog(
             onDismissRequest = { showHideMarkersConfirm = false },
             title = { Text("开启关闭标记？", fontWeight = FontWeight.Bold) },
@@ -484,6 +456,94 @@ fun PersonalizationScreen(
                 TextButton(onClick = { showHideMarkersConfirm = false }) { Text("取消") }
             }
         )
+    }
+}
+
+private enum class LedgerPreferencePage(val title: String) {
+    INPUT("录入与识别"), DISPLAY("账单显示"), ANALYSIS("分析与标签")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LedgerPreferenceSectionScreen(
+    page: LedgerPreferencePage,
+    preferences: AppPreferences,
+    onBack: () -> Unit,
+    onChanged: (AppPreferences) -> Unit,
+    onRequestHideMarkers: () -> Unit
+) {
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = { Text(page.title, fontWeight = FontWeight.Bold) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding).elasticVerticalOverscroll(),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                SettingsCard {
+                    when (page) {
+                        LedgerPreferencePage.INPUT -> {
+                            ToggleSetting(Icons.Rounded.TouchApp, "记账触感", "保存成功时轻轻震动", preferences.hapticsEnabled) {
+                                onChanged(preferences.copy(hapticsEnabled = it))
+                            }
+                            SettingsDivider()
+                            ToggleSetting(Icons.Rounded.History, "最近常记", "收进小账本时显示最近常用账目", preferences.showRecentFrequent) {
+                                onChanged(preferences.copy(showRecentFrequent = it))
+                            }
+                            SettingsDivider()
+                            ToggleSetting(Icons.Rounded.ContentPaste, "自动识别提示栏", "打开应用时识别剪贴板里的短账单", preferences.autoClipboardRecognition) {
+                                onChanged(preferences.copy(autoClipboardRecognition = it))
+                            }
+                            SettingsDivider()
+                            ToggleSetting(Icons.Rounded.Schedule, "显示具体时间", "在今日与每日账目中显示记录时间", preferences.showSpecificTime) {
+                                onChanged(preferences.copy(showSpecificTime = it, customEntryTimeEnabled = if (it) preferences.customEntryTimeEnabled else false))
+                            }
+                            if (preferences.showSpecificTime) {
+                                SettingsDivider()
+                                ToggleSetting(Icons.Rounded.EditCalendar, "自定义时间", "记账时可修改账单发生时间", preferences.customEntryTimeEnabled) {
+                                    onChanged(preferences.copy(customEntryTimeEnabled = it))
+                                }
+                            }
+                        }
+                        LedgerPreferencePage.DISPLAY -> {
+                            ToggleSetting(Icons.Rounded.Visibility, "统计卡显示收入", "今日和本周卡片显示收入小计", preferences.showIncomeInSummary) {
+                                onChanged(preferences.copy(showIncomeInSummary = it))
+                            }
+                            SettingsDivider()
+                            ToggleSetting(Icons.Rounded.VisibilityOff, "关闭标记", "隐藏账单图标和标记文字，使用紧凑列表", preferences.hideEntryMarkers) {
+                                if (it) onRequestHideMarkers() else onChanged(preferences.copy(hideEntryMarkers = false))
+                            }
+                        }
+                        LedgerPreferencePage.ANALYSIS -> {
+                            ToggleSetting(Icons.Rounded.CalendarMonth, "最近分析", "把本月分析替换为最近30天的账单分析", preferences.recent30DaysAnalysisEnabled) {
+                                onChanged(preferences.copy(recent30DaysAnalysisEnabled = it))
+                            }
+                            SettingsDivider()
+                            ToggleSetting(Icons.AutoMirrored.Rounded.MergeType, "多标签", "可选择多个二级标签后统一保存", preferences.multiTagSelectionEnabled) {
+                                onChanged(preferences.copy(multiTagSelectionEnabled = it))
+                            }
+                            SettingsDivider()
+                            ToggleSetting(Icons.Rounded.CalendarMonth, "跳转每日账目", "允许从分析记录直达对应日期", preferences.jumpToDailyLedger) {
+                                onChanged(preferences.copy(jumpToDailyLedger = it))
+                            }
+                            SettingsDivider()
+                            ToggleSetting(Icons.AutoMirrored.Rounded.MergeType, "合并支出相似关键词", "合并 API、炒饭、面食等相似项目", preferences.mergeSimilarExpenseKeywords) {
+                                onChanged(preferences.copy(mergeSimilarExpenseKeywords = it))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -615,12 +675,17 @@ private fun FontStyleOption(
     onAction: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
+    val optionShape = RoundedCornerShape(17.dp)
     Surface(
-        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick),
-        shape = RoundedCornerShape(17.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(optionShape)
+            .clickable(enabled = enabled, onClick = onClick),
+        shape = optionShape,
         color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
         else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
-        shadowElevation = if (selected) 1.dp else 0.dp
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp
     ) {
         Column(Modifier.padding(horizontal = 13.dp, vertical = 9.dp)) {
             Row(

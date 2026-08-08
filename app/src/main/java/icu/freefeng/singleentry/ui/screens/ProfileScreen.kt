@@ -84,6 +84,7 @@ import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.LedgerEntry
 import icu.freefeng.singleentry.data.Place
 import icu.freefeng.singleentry.data.RecycleBinEntry
+import icu.freefeng.singleentry.data.SharedBillRecord
 import icu.freefeng.singleentry.ui.LocalLayoutScale
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import kotlinx.coroutines.Dispatchers
@@ -116,12 +117,14 @@ fun ProfileScreen(
     dataTransferState: DataTransferState,
     billImportState: BillImportState,
     sharedBillState: SharedBillState,
+    sharedBillRecords: List<SharedBillRecord>,
     recycleBinEntries: List<RecycleBinEntry>,
     onSaveEntry: (LedgerEntry) -> Unit,
     onAddPlaceFromEntry: (Place) -> Place,
     onSavePlace: (Place) -> Unit,
     onDeletePlace: (Place) -> Unit,
     onPreferencesChanged: (AppPreferences) -> Unit,
+    onNavigateLedgerDay: (Long) -> Unit,
     onCheckUpdates: () -> Unit,
     onBackup: () -> Unit,
     onImportBackup: (Uri) -> Unit,
@@ -133,7 +136,11 @@ fun ProfileScreen(
     onExportPdf: (String) -> Unit,
     onExportExcel: (String) -> Unit,
     onExportMarkdown: (String) -> Unit,
-    onShareBill: (String, String, Long, Long) -> Unit,
+    onExportText: (String) -> Unit,
+    onShareBill: (String, String, Long, Long, Int) -> Unit,
+    onUpdateSharedBill: (SharedBillRecord, String, Long, Long) -> Unit,
+    onExtendSharedBill: (SharedBillRecord, String, Int) -> Unit,
+    onDeleteSharedBill: (SharedBillRecord, String) -> Unit,
     onReceiveSharedBill: (String, String) -> Unit,
     onDismissSharedMessage: () -> Unit,
     onRestoreRecycleBinEntry: (Long) -> Unit,
@@ -192,6 +199,10 @@ fun ProfileScreen(
             ProfilePage.BUDGET -> BudgetManagementScreen(entries, preferences, backHome, onPreferencesChanged)
             ProfilePage.PERSONALIZATION -> PersonalizationScreen(preferences, backHome, onPreferencesChanged)
             ProfilePage.MORE -> MoreFeaturesScreen(
+                entries = entries,
+                preferences = preferences,
+                onPreferencesChanged = onPreferencesChanged,
+                onNavigateLedgerDay = onNavigateLedgerDay,
                 state = moreFeatureState,
                 onBack = backHome,
                 onPreview = onPreviewMoreFeature,
@@ -204,6 +215,7 @@ fun ProfileScreen(
                 dataTransferState = dataTransferState,
                 billImportState = billImportState,
                 sharedBillState = sharedBillState,
+                sharedBillRecords = sharedBillRecords,
                 onBack = backHome,
                 onBackup = onBackup,
                 onImportBackup = onImportBackup,
@@ -215,7 +227,11 @@ fun ProfileScreen(
                 onExportPdf = onExportPdf,
                 onExportExcel = onExportExcel,
                 onExportMarkdown = onExportMarkdown,
+                onExportText = onExportText,
                 onShareBill = onShareBill,
+                onUpdateSharedBill = onUpdateSharedBill,
+                onExtendSharedBill = onExtendSharedBill,
+                onDeleteSharedBill = onDeleteSharedBill,
                 onReceiveSharedBill = onReceiveSharedBill,
                 onDismissSharedMessage = onDismissSharedMessage,
                 recycleBinCount = recycleBinEntries.size,

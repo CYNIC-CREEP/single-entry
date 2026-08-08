@@ -19,6 +19,8 @@ class PlaceCatalogTest {
         assertTrue(PlaceCatalog.search("大润发", PlaceKind.SUPERMARKET).any { it.kind == PlaceKind.SUPERMARKET })
         assertTrue(PlaceCatalog.search("阜阳", PlaceKind.RESTAURANT).size >= 130)
         assertTrue(PlaceCatalog.search("卡旺卡", PlaceKind.TEA_DRINK).any { it.name == "卡旺卡" })
+        assertTrue(PlaceCatalog.search("泸溪河", PlaceKind.BAKERY).any { it.name == "泸溪河" })
+        assertTrue(PlaceCatalog.search("巴黎贝甜", PlaceKind.BAKERY).any { it.name == "巴黎贝甜" })
         assertTrue(PlaceCatalog.search("瑞幸咖啡", PlaceKind.RESTAURANT).isEmpty())
     }
 

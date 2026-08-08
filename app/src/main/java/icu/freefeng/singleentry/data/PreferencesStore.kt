@@ -2,6 +2,7 @@ package icu.freefeng.singleentry.data
 
 import android.content.Context
 import androidx.core.content.edit
+import org.json.JSONArray
 import org.json.JSONObject
 import java.time.YearMonth
 
@@ -28,11 +29,31 @@ data class AppPreferences(
     val expandPlaceByDefault: Boolean = false,
     val showIncomeInSummary: Boolean = true,
     val showRecentFrequent: Boolean = true,
+    /** Adds a rolling 30-day analysis period and opens analysis on it by default. */
+    val recent30DaysAnalysisEnabled: Boolean = false,
     val autoClipboardRecognition: Boolean = true,
     val showSpecificTime: Boolean = false,
     val customEntryTimeEnabled: Boolean = false,
+    /** Enables record cards in analysis detail screens to open their ledger day. */
+    val jumpToDailyLedger: Boolean = false,
     val mergeSimilarExpenseKeywords: Boolean = false,
     val hideEntryMarkers: Boolean = false,
+    /** User-defined marker order; an empty list means the built-in order. */
+    val expenseCategoryOrder: List<String> = emptyList(),
+    val incomeSourceOrder: List<String> = emptyList(),
+    /** Hidden markers stay valid on existing entries but disappear from pickers. */
+    val hiddenExpenseCategories: Set<String> = emptySet(),
+    val hiddenIncomeSources: Set<String> = emptySet(),
+    /** 0 = classic/normal markers, 1 = original cute marker drawings. */
+    val markerStyle: Int = 1,
+    /** Multi-level mode is deliberately independent from the single-level marker setup. */
+    val multiLevelExpenseEnabled: Boolean = false,
+    /** Allows selecting and recognizing more than one secondary expense label. */
+    val multiTagSelectionEnabled: Boolean = false,
+    val multiExpenseGroupOrder: List<String> = emptyList(),
+    val hiddenMultiExpenseGroups: Set<String> = emptySet(),
+    val multiExpenseItemOrder: Map<String, List<String>> = emptyMap(),
+    val hiddenMultiExpenseItems: Set<String> = emptySet(),
     val autoCheckUpdates: Boolean = true,
     val profileName: String = "小橘账主",
     val profileAvatar: Int = 0,
@@ -87,11 +108,25 @@ class PreferencesStore(context: Context) {
             expandPlaceByDefault = preferences.getBoolean(KEY_EXPAND_PLACE, false),
             showIncomeInSummary = preferences.getBoolean(KEY_SHOW_INCOME, true),
             showRecentFrequent = preferences.getBoolean(KEY_SHOW_RECENT_FREQUENT, true),
+            recent30DaysAnalysisEnabled = preferences.getBoolean(KEY_RECENT_30_DAYS_ANALYSIS, false),
             autoClipboardRecognition = preferences.getBoolean(KEY_CLIPBOARD_RECOGNITION, true),
             showSpecificTime = preferences.getBoolean(KEY_SHOW_SPECIFIC_TIME, false),
             customEntryTimeEnabled = preferences.getBoolean(KEY_CUSTOM_ENTRY_TIME, false),
+            jumpToDailyLedger = preferences.getBoolean(KEY_JUMP_TO_DAILY_LEDGER, false),
             mergeSimilarExpenseKeywords = preferences.getBoolean(KEY_MERGE_SIMILAR_EXPENSE_KEYWORDS, false),
             hideEntryMarkers = preferences.getBoolean(KEY_HIDE_ENTRY_MARKERS, false),
+            expenseCategoryOrder = decodeStringList(preferences.getString(KEY_EXPENSE_CATEGORY_ORDER, null)),
+            incomeSourceOrder = decodeStringList(preferences.getString(KEY_INCOME_SOURCE_ORDER, null)),
+            hiddenExpenseCategories = preferences.getStringSet(KEY_HIDDEN_EXPENSE_CATEGORIES, emptySet()).orEmpty().toSet(),
+            hiddenIncomeSources = preferences.getStringSet(KEY_HIDDEN_INCOME_SOURCES, emptySet()).orEmpty().toSet(),
+            markerStyle = preferences.getInt(KEY_MARKER_STYLE, 1).coerceIn(0, 1),
+            multiLevelExpenseEnabled = preferences.getBoolean(KEY_MULTI_LEVEL_EXPENSE_ENABLED, false),
+            multiTagSelectionEnabled = preferences.getBoolean(KEY_MULTI_TAG_SELECTION_ENABLED, false),
+            multiExpenseGroupOrder = decodeStringList(preferences.getString(KEY_MULTI_EXPENSE_GROUP_ORDER, null)),
+            hiddenMultiExpenseGroups = preferences.getStringSet(KEY_HIDDEN_MULTI_EXPENSE_GROUPS, emptySet()).orEmpty().toSet(),
+            multiExpenseItemOrder = decodeStringListMap(preferences.getString(KEY_MULTI_EXPENSE_ITEM_ORDER, null)),
+            hiddenMultiExpenseItems = preferences.getStringSet(KEY_HIDDEN_MULTI_EXPENSE_ITEMS, emptySet())
+                .orEmpty().map(::canonicalMultiExpenseCategory).toSet(),
             autoCheckUpdates = preferences.getBoolean(KEY_UPDATES, true),
             profileName = generatedName,
             profileAvatar = generatedAvatar,
@@ -117,11 +152,24 @@ class PreferencesStore(context: Context) {
             putBoolean(KEY_EXPAND_PLACE, value.expandPlaceByDefault)
             putBoolean(KEY_SHOW_INCOME, value.showIncomeInSummary)
             putBoolean(KEY_SHOW_RECENT_FREQUENT, value.showRecentFrequent)
+            putBoolean(KEY_RECENT_30_DAYS_ANALYSIS, value.recent30DaysAnalysisEnabled)
             putBoolean(KEY_CLIPBOARD_RECOGNITION, value.autoClipboardRecognition)
             putBoolean(KEY_SHOW_SPECIFIC_TIME, value.showSpecificTime)
             putBoolean(KEY_CUSTOM_ENTRY_TIME, value.customEntryTimeEnabled)
+            putBoolean(KEY_JUMP_TO_DAILY_LEDGER, value.jumpToDailyLedger)
             putBoolean(KEY_MERGE_SIMILAR_EXPENSE_KEYWORDS, value.mergeSimilarExpenseKeywords)
             putBoolean(KEY_HIDE_ENTRY_MARKERS, value.hideEntryMarkers)
+            putString(KEY_EXPENSE_CATEGORY_ORDER, encodeStringList(value.expenseCategoryOrder))
+            putString(KEY_INCOME_SOURCE_ORDER, encodeStringList(value.incomeSourceOrder))
+            putStringSet(KEY_HIDDEN_EXPENSE_CATEGORIES, value.hiddenExpenseCategories)
+            putStringSet(KEY_HIDDEN_INCOME_SOURCES, value.hiddenIncomeSources)
+            putInt(KEY_MARKER_STYLE, value.markerStyle.coerceIn(0, 1))
+            putBoolean(KEY_MULTI_LEVEL_EXPENSE_ENABLED, value.multiLevelExpenseEnabled)
+            putBoolean(KEY_MULTI_TAG_SELECTION_ENABLED, value.multiTagSelectionEnabled)
+            putString(KEY_MULTI_EXPENSE_GROUP_ORDER, encodeStringList(value.multiExpenseGroupOrder))
+            putStringSet(KEY_HIDDEN_MULTI_EXPENSE_GROUPS, value.hiddenMultiExpenseGroups)
+            putString(KEY_MULTI_EXPENSE_ITEM_ORDER, encodeStringListMap(value.multiExpenseItemOrder))
+            putStringSet(KEY_HIDDEN_MULTI_EXPENSE_ITEMS, value.hiddenMultiExpenseItems)
             putBoolean(KEY_UPDATES, value.autoCheckUpdates)
             putString(KEY_PROFILE_NAME, value.profileName.trim())
             putInt(KEY_PROFILE_AVATAR, value.profileAvatar)
@@ -142,6 +190,13 @@ class PreferencesStore(context: Context) {
         preferences.edit { putInt(KEY_ENTRY_CATEGORY_MIGRATION, version) }
     }
 
+    fun needsMultiExpenseAudit(version: Int): Boolean =
+        preferences.getInt(KEY_MULTI_EXPENSE_AUDIT, 0) < version
+
+    fun markMultiExpenseAudit(version: Int) {
+        preferences.edit { putInt(KEY_MULTI_EXPENSE_AUDIT, version) }
+    }
+
     companion object {
         private const val KEY_BUDGET = "monthly_budget"
         private const val KEY_INCOME_TARGET = "monthly_income_target"
@@ -160,12 +215,26 @@ class PreferencesStore(context: Context) {
         private const val KEY_EXPAND_PLACE = "expand_place"
         private const val KEY_SHOW_INCOME = "show_income"
         private const val KEY_SHOW_RECENT_FREQUENT = "show_recent_frequent"
+        private const val KEY_RECENT_30_DAYS_ANALYSIS = "recent_30_days_analysis"
         private const val KEY_CLIPBOARD_RECOGNITION = "auto_clipboard_recognition"
         private const val KEY_SHOW_SPECIFIC_TIME = "show_specific_time"
         private const val KEY_CUSTOM_ENTRY_TIME = "custom_entry_time"
+        private const val KEY_JUMP_TO_DAILY_LEDGER = "jump_to_daily_ledger"
         private const val KEY_MERGE_SIMILAR_EXPENSE_KEYWORDS = "merge_similar_expense_keywords"
         private const val KEY_HIDE_ENTRY_MARKERS = "hide_entry_markers"
+        private const val KEY_EXPENSE_CATEGORY_ORDER = "expense_category_order"
+        private const val KEY_INCOME_SOURCE_ORDER = "income_source_order"
+        private const val KEY_HIDDEN_EXPENSE_CATEGORIES = "hidden_expense_categories"
+        private const val KEY_HIDDEN_INCOME_SOURCES = "hidden_income_sources"
+        private const val KEY_MARKER_STYLE = "marker_style"
+        private const val KEY_MULTI_LEVEL_EXPENSE_ENABLED = "multi_level_expense_enabled"
+        private const val KEY_MULTI_TAG_SELECTION_ENABLED = "multi_tag_selection_enabled"
+        private const val KEY_MULTI_EXPENSE_GROUP_ORDER = "multi_expense_group_order"
+        private const val KEY_HIDDEN_MULTI_EXPENSE_GROUPS = "hidden_multi_expense_groups"
+        private const val KEY_MULTI_EXPENSE_ITEM_ORDER = "multi_expense_item_order"
+        private const val KEY_HIDDEN_MULTI_EXPENSE_ITEMS = "hidden_multi_expense_items"
         private const val KEY_ENTRY_CATEGORY_MIGRATION = "entry_category_migration"
+        private const val KEY_MULTI_EXPENSE_AUDIT = "multi_expense_audit"
         private const val KEY_UPDATES = "auto_check_updates"
         private const val KEY_PROFILE_NAME = "profile_name"
         private const val KEY_PROFILE_AVATAR = "profile_avatar"
@@ -175,6 +244,46 @@ class PreferencesStore(context: Context) {
         private val NEW_USER_AVATARS = 0..5
     }
 }
+
+private fun decodeStringList(raw: String?): List<String> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+        val array = JSONArray(raw)
+        buildList {
+            for (index in 0 until array.length()) {
+                array.optString(index).trim().takeIf { it.isNotEmpty() }?.let(::add)
+            }
+        }.distinct()
+    }.getOrDefault(emptyList())
+}
+
+private fun encodeStringList(values: List<String>): String =
+    JSONArray(values.map(String::trim).filter(String::isNotEmpty).distinct()).toString()
+
+private fun decodeStringListMap(raw: String?): Map<String, List<String>> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    return runCatching {
+        val json = JSONObject(raw)
+        buildMap {
+            json.keys().forEach { key ->
+                val array = json.optJSONArray(key) ?: return@forEach
+                val values = buildList {
+                    for (index in 0 until array.length()) {
+                        array.optString(index).trim().takeIf { it.isNotEmpty() }?.let(::add)
+                    }
+                }.distinct()
+                if (values.isNotEmpty()) put(key, values)
+            }
+        }
+    }.getOrDefault(emptyMap())
+}
+
+private fun encodeStringListMap(values: Map<String, List<String>>): String =
+    JSONObject().apply {
+        values.forEach { (key, order) ->
+            if (key.isNotBlank()) put(key, JSONArray(order.filter(String::isNotBlank).distinct()))
+        }
+    }.toString()
 
 data class MonthlyBudgetValues(
     val expenseBudget: Double,

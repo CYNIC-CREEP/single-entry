@@ -5,6 +5,16 @@ import androidx.compose.runtime.mutableStateListOf
 data class CatalogPlace(val name: String, val kind: PlaceKind, val keywords: String = "")
 
 object PlaceCatalog {
+    /** Well-known bakery, cake and Chinese pastry shops shown in Discover. */
+    private val bakeryNames = """
+        好利来,元祖食品,幸福西饼,美心西饼,鲍师傅,仟吉,巴黎贝甜,味多美,米旗,泸溪河,超港,
+        詹记桃酥,21Cake,诺心LECAKE,面包新语,多乐之日,爸爸糖手工吐司,KUMO KUMO,
+        85度C,克莉丝汀,桃李面包,稻香村,罗森尼娜,皇冠蛋糕,米兰西饼,可莎蜜儿,
+        红跑车,浮力森林,原麦山丘,沁园蛋糕,爱达乐,宫廷桃酥王,墨茉点心局,
+        虎头局渣打饼行,祥禾饽饽铺,广莲申,宜芝多,红宝石蛋糕,静安面包房,
+        Baker & Spice,The Cheesecake Factory,茉莉点心局,青桔烘焙,木鱼烘焙
+    """.trimIndent().replace("\n", "").split(',').map(String::trim).filter(String::isNotBlank)
+
     /** Frequently searched barbecue and hot-pot brands, including Fuyang picks. */
     private val featuredGrillAndHotpotNames = """
         流浪泡泡烤肉,蚂蚁洞烤肉,水浒烤肉,炭窑水浒烤肉,寻江禾烤肉,大口吃肉,大口吃肉烤肉,韩宫宴,半肥瘦烤肉,
@@ -44,13 +54,15 @@ object PlaceCatalog {
     """.trimIndent().replace("\n", "").split(',').map(String::trim).filter(String::isNotBlank)
 
     private val teaDrinkKeys = teaDrinkNames.map { it.lowercase() }.toSet()
+    private val bakeryKeys = bakeryNames.map { it.lowercase() }.toSet()
 
     private val builtInEntries: List<CatalogPlace> = (
         featuredGrillAndHotpotNames.map { CatalogPlace(it, PlaceKind.RESTAURANT, "烤肉 烧烤 火锅 串串") } +
-        restaurantNames.distinct().filterNot { it.lowercase() in teaDrinkKeys }
+        restaurantNames.distinct().filterNot { it.lowercase() in teaDrinkKeys || it.lowercase() in bakeryKeys }
             .map { CatalogPlace(it, PlaceKind.RESTAURANT) } +
             fuyangRestaurantNames.distinct().map { CatalogPlace(it, PlaceKind.RESTAURANT, "阜阳 颍州 颍泉 颍东 本地美食") } +
             teaDrinkNames.distinct().map { CatalogPlace(it, PlaceKind.TEA_DRINK, if (it.startsWith("阜阳")) "阜阳 茶饮 咖啡" else "奶茶 咖啡 饮品") } +
+            bakeryNames.distinct().map { CatalogPlace(it, PlaceKind.BAKERY, "烘焙 蛋糕 面包 糕点 甜品") } +
             supermarketNames.distinct().map { CatalogPlace(it, PlaceKind.SUPERMARKET) } +
             fuyangSupermarketNames.distinct().map { CatalogPlace(it, PlaceKind.SUPERMARKET, "阜阳 商超 便利店 菜市场") }
         ).distinctBy { canonicalPlaceKey(it.name, it.kind) }

@@ -12,9 +12,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalView
 import icu.freefeng.singleentry.ui.SingleEntryApp
 import icu.freefeng.singleentry.ui.SingleEntryTheme
+import icu.freefeng.singleentry.ui.screens.LocalMarkerStyle
 
 class MainActivity : ComponentActivity() {
     private val viewModel by viewModels<LedgerViewModel>()
@@ -52,7 +54,9 @@ class MainActivity : ComponentActivity() {
                 )
             }
             SingleEntryTheme(preferences = viewModel.preferences) {
-                SingleEntryApp(viewModel)
+                CompositionLocalProvider(LocalMarkerStyle provides viewModel.preferences.markerStyle) {
+                    SingleEntryApp(viewModel)
+                }
             }
         }
     }

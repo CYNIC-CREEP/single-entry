@@ -40,7 +40,12 @@ private val placeAliasGroups = listOf(
     PlaceAliasGroup(PlaceKind.SUPERMARKET, "盒马鲜生", setOf("盒马", "盒马鲜生")),
     PlaceAliasGroup(PlaceKind.SUPERMARKET, "山姆会员商店", setOf("山姆", "山姆会员商店", "Sam's Club", "Sams Club")),
     PlaceAliasGroup(PlaceKind.SUPERMARKET, "开市客Costco", setOf("开市客", "开市客Costco", "Costco")),
-    PlaceAliasGroup(PlaceKind.SUPERMARKET, "家乐福", setOf("家乐福", "Carrefour"))
+    PlaceAliasGroup(PlaceKind.SUPERMARKET, "家乐福", setOf("家乐福", "Carrefour")),
+    PlaceAliasGroup(PlaceKind.BAKERY, "巴黎贝甜", setOf("巴黎贝甜", "Paris Baguette")),
+    PlaceAliasGroup(PlaceKind.BAKERY, "泸溪河", setOf("泸溪河", "泸溪河桃酥")),
+    PlaceAliasGroup(PlaceKind.BAKERY, "詹记桃酥", setOf("詹记", "詹记桃酥")),
+    PlaceAliasGroup(PlaceKind.BAKERY, "超港", setOf("超港", "超港食品", "超港烘焙")),
+    PlaceAliasGroup(PlaceKind.BAKERY, "面包新语", setOf("面包新语", "BreadTalk"))
 )
 
 private fun compactPlaceName(value: String): String = Normalizer

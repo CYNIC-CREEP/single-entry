@@ -14,6 +14,7 @@ enum class PlaceKind(val value: String, val label: String, val emoji: String) {
     RESTAURANT("restaurant", "餐厅", "🍜"),
     TEA_DRINK("tea_drink", "茶饮", "🧋"),
     SUPERMARKET("supermarket", "超市", "🛒"),
+    BAKERY("bakery", "烘焙", "🥐"),
     OTHER("other", "其他", "📍");
 
     companion object {
@@ -31,14 +32,19 @@ data class LedgerEntry(
     val placeId: Long? = null,
     val placeName: String? = null,
     val note: String = "",
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val singleLevelCategory: String? = null,
+    val multiLevelCategory: String? = null,
+    /** Ordered secondary labels; [category] remains the primary label for compatibility. */
+    val multiLevelCategories: List<String> = emptyList()
 )
 
 data class Place(
     val id: Long = 0,
     val name: String,
     val kind: PlaceKind,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val aliases: List<String> = emptyList()
 )
 
 data class RecycleBinEntry(
@@ -62,9 +68,10 @@ val defaultCategories = listOf(
     CategoryInfo("seasoning", "调料", "🧂"),
     CategoryInfo("shopping", "购物", "🛍️"),
     CategoryInfo("souvenir", "纪念品", "🎁"),
-    CategoryInfo("accessories", "装饰品", "💎"),
+    CategoryInfo("accessories", "装饰", "💎"),
     CategoryInfo("household", "家用", "🪩"),
     CategoryInfo("clothing", "服装", "👕"),
+    CategoryInfo("mending", "缝补", "🧵"),
     CategoryInfo("hat", "帽子", "🎩"),
     CategoryInfo("shoes", "鞋子", "👟"),
     CategoryInfo("digital", "数码", "💻"),
@@ -84,7 +91,7 @@ val defaultCategories = listOf(
     CategoryInfo("junk_food", "垃圾食品", "🥓"),
     CategoryInfo("daily", "日用", "🧴"),
     CategoryInfo("skincare", "护肤品", "🫧"),
-    CategoryInfo("makeup", "化妆品", "💄"),
+    CategoryInfo("makeup", "化妆", "💄"),
     CategoryInfo("haircut", "理发", "💇"),
     CategoryInfo("lottery", "彩票", "🎟️"),
     CategoryInfo("vpn", "VPN", "🛡️"),
@@ -94,9 +101,14 @@ val defaultCategories = listOf(
     CategoryInfo("fun", "娱乐", "🎈"),
     CategoryInfo("travel", "旅游", "🧳"),
     CategoryInfo("medical", "医用", "💊"),
+    CategoryInfo("health_supplement", "保健品", "🫐"),
+    CategoryInfo("r18", "R18", "🌹"),
     CategoryInfo("study", "资料", "📑"),
+    CategoryInfo("exam_registration", "考试报名", "🪪"),
     CategoryInfo("housing", "房租", "🏠"),
-    CategoryInfo("utilities", "水电", "🚰"),
+    CategoryInfo("utilities", "水电燃气", "🚰"),
+    CategoryInfo("transaction_fee", "手续费", "🧾"),
+    CategoryInfo("agency_fee", "中介费", "🤝"),
     CategoryInfo("token", "Token", "🪙"),
     CategoryInfo("red_packet", "红包", "🧧"),
     CategoryInfo("income", "收入", "🌱"),
@@ -104,7 +116,11 @@ val defaultCategories = listOf(
 )
 
 fun categoryOf(value: String): CategoryInfo =
-    defaultCategories.firstOrNull { it.value == if (value == "food") "meal" else value }
+    multiExpenseItemOf(value)?.let { CategoryInfo(it.id, it.label, "") }
+        ?: multiExpenseGroupIdOfCategory(value)?.let { groupId ->
+            multiExpenseGroupOf(groupId)?.let { CategoryInfo(value, it.label, "") }
+        }
+        ?: defaultCategories.firstOrNull { it.value == if (value == "food") "meal" else value }
         ?: defaultCategories.last()
 
 val defaultIncomeSources = listOf(
@@ -140,6 +156,11 @@ fun markerEmojiOf(entry: LedgerEntry): String = when (entry.type) {
 
 fun markerLabelOf(entry: LedgerEntry): String? = when (entry.type) {
     EntryType.INCOME -> incomeSourceOf(entry.incomeSource)?.label ?: "收入"
-    EntryType.EXPENSE -> categoryOf(entry.category).label.takeUnless { entry.category == "other" }
+    EntryType.EXPENSE -> entry.multiLevelCategories
+        .filter(::isMultiExpenseCategory)
+        .ifEmpty { listOf(entry.category) }
+        .distinct()
+        .joinToString("、") { categoryOf(it).label }
+        .takeUnless { entry.category == "other" }
     EntryType.NOTE -> "备注"
 }

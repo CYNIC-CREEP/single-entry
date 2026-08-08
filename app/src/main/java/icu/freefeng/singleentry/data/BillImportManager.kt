@@ -18,7 +18,8 @@ data class BillImportPreview(
     val entries: List<LedgerEntry>,
     val sourceName: String,
     val ignoredLines: Int,
-    val requiresDate: Boolean = false
+    val requiresDate: Boolean = false,
+    val inferredPreviousYearDates: List<LocalDate> = emptyList()
 )
 
 object BillImportManager {
@@ -37,35 +38,56 @@ object BillImportManager {
             "tsv" -> decodeText(bytes).lineSequence().map { parseDelimited(it, '\t') }.toList()
             else -> decodeText(bytes).lineSequence().map(::listOf).toList()
         }
-        return parseRows(rows, name)
+        return parseRows(rows, name, LocalDate.now())
     }
 
-    fun parseText(text: String, sourceName: String = "粘贴板"): BillImportPreview =
-        parseRows(text.lineSequence().map(::listOf).toList(), sourceName)
+    fun parseText(
+        text: String,
+        sourceName: String = "粘贴板",
+        today: LocalDate = LocalDate.now()
+    ): BillImportPreview = parseRows(text.lineSequence().map(::listOf).toList(), sourceName, today)
 
-    private fun parseRows(rows: List<List<String>>, sourceName: String): BillImportPreview {
+    private fun parseRows(rows: List<List<String>>, sourceName: String, today: LocalDate): BillImportPreview {
         val cleaned = rows.filter { row -> row.any { it.isNotBlank() } }
-        val structured = parseStructuredTable(cleaned)
+        val structured = parseStructuredTable(cleaned, today)
         if (structured.entries.isNotEmpty()) {
             return BillImportPreview(
                 structured.entries,
                 sourceName,
                 (cleaned.size - structured.entries.size - 1).coerceAtLeast(0),
-                requiresDate = !structured.hasDate
+                requiresDate = !structured.hasDate,
+                inferredPreviousYearDates = structured.inferredPreviousYearDates
             )
         }
         val lines = cleaned.map { row -> row.filter { it.isNotBlank() }.joinToString(" ") }
-        val result = parseLooseLines(lines)
+        val result = parseLooseLines(lines, today)
         if (result.entries.isEmpty()) error("没有识别到可导入的账目，请确认每一行包含项目和金额")
-        return BillImportPreview(result.entries, sourceName, result.ignored, requiresDate = !result.hasDate)
+        return BillImportPreview(
+            result.entries,
+            sourceName,
+            result.ignored,
+            requiresDate = !result.hasDate,
+            inferredPreviousYearDates = result.inferredPreviousYearDates
+        )
     }
 
-    private data class ParseResult(val entries: List<LedgerEntry>, val ignored: Int, val hasDate: Boolean)
-    private data class StructuredResult(val entries: List<LedgerEntry>, val hasDate: Boolean)
+    private data class ParseResult(
+        val entries: List<LedgerEntry>,
+        val ignored: Int,
+        val hasDate: Boolean,
+        val inferredPreviousYearDates: List<LocalDate>
+    )
+    private data class StructuredResult(
+        val entries: List<LedgerEntry>,
+        val hasDate: Boolean,
+        val inferredPreviousYearDates: List<LocalDate> = emptyList()
+    )
+    private data class ResolvedDate(val date: LocalDate, val inferredPreviousYear: Boolean = false)
 
-    private fun parseLooseLines(lines: List<String>): ParseResult {
+    private fun parseLooseLines(lines: List<String>, today: LocalDate): ParseResult {
         val entries = mutableListOf<LedgerEntry>()
-        var activeDate = LocalDate.now()
+        val inferredPreviousYearDates = linkedSetOf<LocalDate>()
+        var activeDate = today
         var ignored = 0
         var hasDate = false
         lines.forEachIndexed { index, raw ->
@@ -74,11 +96,18 @@ object BillImportManager {
             val dateMatch = datePattern.find(line)
             val lineWithoutDate = dateMatch?.let { line.removeRange(it.range).trim(' ', '：', ':', '-', '—') } ?: line
             if (dateMatch != null && (lineWithoutDate.isBlank() || lineWithoutDate.matches(Regex("^[（(]?(?:周|星期).{1,3}[)）]?$")))) {
-                activeDate = dateFrom(dateMatch)
+                val resolved = dateFrom(dateMatch, today)
+                activeDate = resolved.date
+                if (resolved.inferredPreviousYear) inferredPreviousYearDates += resolved.date
                 hasDate = true
                 return@forEachIndexed
             }
-            if (dateMatch != null) { activeDate = dateFrom(dateMatch); hasDate = true }
+            if (dateMatch != null) {
+                val resolved = dateFrom(dateMatch, today)
+                activeDate = resolved.date
+                if (resolved.inferredPreviousYear) inferredPreviousYearDates += resolved.date
+                hasDate = true
+            }
             if (lineWithoutDate.matches(Regex("^(收入|支出|收款|入账)\\s*[:：]?$", RegexOption.IGNORE_CASE)) ||
                 lineWithoutDate.contains(Regex("当日(结余|合计)|本日(结余|合计)|日合计|总计|合计金额|期末余额"))
             ) return@forEachIndexed
@@ -115,7 +144,7 @@ object BillImportManager {
             val type = if (incomePrefix || amountText.trim().startsWith('+') || amountText.trim().startsWith('＋')) EntryType.INCOME else EntryType.EXPENSE
             entries += importedEntry(title, cents, type, activeDate, index)
         }
-        return ParseResult(entries, ignored, hasDate)
+        return ParseResult(entries, ignored, hasDate, inferredPreviousYearDates.sorted())
     }
 
     private fun importedEntry(title: String, cents: Long, type: EntryType, date: LocalDate, order: Int) = LedgerEntry(
@@ -127,7 +156,7 @@ object BillImportManager {
         timestamp = date.atTime(12, 0, (order % 59)).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     )
 
-    private fun parseStructuredTable(rows: List<List<String>>): StructuredResult {
+    private fun parseStructuredTable(rows: List<List<String>>, today: LocalDate): StructuredResult {
         val headerIndex = rows.indexOfFirst { row ->
             val joined = row.joinToString(" ").lowercase()
             ("金额" in joined || "amount" in joined || "支出" in joined || "收入" in joined) &&
@@ -143,11 +172,16 @@ object BillImportManager {
         val incomeColumn = findColumn("收入", "入账")
         val typeColumn = findColumn("类型", "类别", "收入/支出", "收支类型", "type")
         if (titleColumn < 0 || (amountColumn < 0 && expenseColumn < 0 && incomeColumn < 0)) return StructuredResult(emptyList(), false)
-        var activeDate = LocalDate.now()
+        var activeDate = today
         var hasDate = false
+        val inferredPreviousYearDates = linkedSetOf<LocalDate>()
         val entries = rows.drop(headerIndex + 1).mapIndexedNotNull { index, row ->
             fun cell(column: Int) = row.getOrNull(column).orEmpty().trim()
-            if (dateColumn >= 0) parseDate(cell(dateColumn))?.let { activeDate = it; hasDate = true }
+            if (dateColumn >= 0) parseDate(cell(dateColumn), today)?.let { resolved ->
+                activeDate = resolved.date
+                if (resolved.inferredPreviousYear) inferredPreviousYearDates += resolved.date
+                hasDate = true
+            }
             val title = cleanMarkup(cell(titleColumn)).trim()
             if (title.contains(Regex("当日(结余|合计)|日合计|总计|期末余额"))) return@mapIndexedNotNull null
             val incomeAmount = if (incomeColumn >= 0) cell(incomeColumn) else ""
@@ -165,7 +199,7 @@ object BillImportManager {
             } else EntryType.EXPENSE
             importedEntry(title, cents, type, activeDate, index)
         }
-        return StructuredResult(entries, hasDate)
+        return StructuredResult(entries, hasDate, inferredPreviousYearDates.sorted())
     }
 
     private fun cleanMarkup(value: String): String = value
@@ -175,20 +209,26 @@ object BillImportManager {
         .replace(Regex("^(?:[-–—•·*]|\\d+[.)、])\\s*"), "")
         .trim()
 
-    private fun dateFrom(match: MatchResult): LocalDate {
-        val year = match.groupValues[1].toIntOrNull() ?: LocalDate.now().year
+    private fun dateFrom(match: MatchResult, today: LocalDate): ResolvedDate {
+        val explicitYear = match.groupValues[1].toIntOrNull()
+        val year = explicitYear ?: today.year
         val month = match.groupValues[2].toInt()
         val day = match.groupValues[3].toInt()
-        return runCatching { LocalDate.of(year, month, day) }.getOrElse { LocalDate.now() }
+        val candidate = runCatching { LocalDate.of(year, month, day) }.getOrElse { return ResolvedDate(today) }
+        return if (explicitYear == null && candidate.isAfter(today)) {
+            ResolvedDate(candidate.minusYears(1), inferredPreviousYear = true)
+        } else {
+            ResolvedDate(candidate)
+        }
     }
 
-    private fun parseDate(text: String): LocalDate? {
+    private fun parseDate(text: String, today: LocalDate): ResolvedDate? {
         val normalized = text.trim()
-        datePattern.find(normalized)?.let { return dateFrom(it) }
+        datePattern.find(normalized)?.let { return dateFrom(it, today) }
         normalized.toDoubleOrNull()?.takeIf { it in 20_000.0..80_000.0 }?.let {
-            return LocalDate.of(1899, 12, 30).plusDays(it.toLong())
+            return ResolvedDate(LocalDate.of(1899, 12, 30).plusDays(it.toLong()))
         }
-        return runCatching { LocalDate.parse(normalized.take(10)) }.getOrNull()
+        return runCatching { ResolvedDate(LocalDate.parse(normalized.take(10))) }.getOrNull()
     }
 
     private fun evaluateAmount(text: String): Long? {

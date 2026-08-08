@@ -2,6 +2,8 @@ package icu.freefeng.singleentry.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -43,6 +45,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,22 +85,36 @@ fun TodayScreen(
     onDeleteEntries: (Set<Long>) -> Unit,
     onRestoreEntries: (List<LedgerEntry>) -> Unit,
     onClipboardTargetDayChanged: (Long?) -> Unit = {},
+    requestedDay: Long? = null,
+    onRequestedDayHandled: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showManager by remember { mutableStateOf(false) }
     var showMonthBooks by remember { mutableStateOf(false) }
     var showOtherLedger by remember { mutableStateOf(false) }
     var requestedArchiveMonth by remember { mutableStateOf<String?>(null) }
+    var requestedManagerDay by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(requestedDay) {
+        requestedDay?.let { day ->
+            requestedArchiveMonth = null
+            requestedManagerDay = day
+            showManager = true
+            onRequestedDayHandled()
+        }
+    }
     BackHandler(enabled = showManager) {
         requestedArchiveMonth = null
+        requestedManagerDay = null
         onClipboardTargetDayChanged(null)
         showManager = false
     }
     AnimatedContent(
-        targetState = showManager,
+        targetState = showManager || requestedDay != null,
         modifier = modifier.fillMaxSize(),
         transitionSpec = {
-            if (targetState) {
+            if (targetState && requestedDay != null) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else if (targetState) {
                 (slideInHorizontally { it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { -it / 6 } + fadeOut())
             } else {
                 (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { it / 6 } + fadeOut())
@@ -112,6 +129,7 @@ fun TodayScreen(
                 preferences = preferences,
                 onBack = {
                     requestedArchiveMonth = null
+                    requestedManagerDay = null
                     onClipboardTargetDayChanged(null)
                     showManager = false
                 },
@@ -120,6 +138,7 @@ fun TodayScreen(
                 onDeleteEntries = onDeleteEntries,
                 onRestoreEntries = onRestoreEntries,
                 initialArchiveMonth = requestedArchiveMonth,
+                initialDay = requestedManagerDay ?: requestedDay,
                 onClipboardTargetDayChanged = onClipboardTargetDayChanged
             )
         } else {
@@ -142,6 +161,7 @@ fun TodayScreen(
             onDismiss = { showMonthBooks = false },
             onSelected = { month ->
                 showMonthBooks = false
+                requestedManagerDay = null
                 requestedArchiveMonth = month
                 showManager = true
             },
@@ -316,11 +336,16 @@ private fun TodayHome(
     }
     markingEntry?.let { entry ->
         if (entry.type == EntryType.EXPENSE) {
-            CategoryPickerDialog(entry, { markingEntry = null }) { category ->
-                onSave(entry.copy(category = category)); markingEntry = null
+            CategoryPickerDialog(entry, preferences, { markingEntry = null }) { category, categories ->
+                onSave(entry.copy(
+                    category = category,
+                    multiLevelCategory = category.takeIf { preferences.multiLevelExpenseEnabled },
+                    multiLevelCategories = categories ?: entry.multiLevelCategories
+                ))
+                markingEntry = null
             }
         } else if (entry.type == EntryType.INCOME) {
-            IncomeSourcePickerDialog(entry, { markingEntry = null }) { source ->
+            IncomeSourcePickerDialog(entry, preferences, { markingEntry = null }) { source ->
                 onSave(entry.copy(incomeSource = source)); markingEntry = null
             }
         }

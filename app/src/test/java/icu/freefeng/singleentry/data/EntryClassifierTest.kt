@@ -59,6 +59,43 @@ class EntryClassifierTest {
         assertEquals("accessories", EntryClassifier.classifyExpense("买了一对耳环"))
         assertEquals("hat", EntryClassifier.classifyExpense("渔夫帽"))
         assertEquals("makeup", EntryClassifier.classifyExpense("补货口红和粉底"))
+        assertEquals("accessories", EntryClassifier.classifyExpense("买发卡和发箍"))
+        assertEquals("health_supplement", EntryClassifier.classifyExpense("复合维生素和鱼油"))
+        assertEquals("r18", EntryClassifier.classifyExpense("杜蕾斯安全套"))
+        assertEquals("transaction_fee", EntryClassifier.classifyExpense("银行卡手续费"))
+        assertEquals("agency_fee", EntryClassifier.classifyExpense("租房中介费"))
+        assertEquals("mending", EntryClassifier.classifyExpense("裁缝店缝补裤脚"))
+        assertEquals("exam_registration", EntryClassifier.classifyExpense("CET6考试报名费"))
+    }
+
+    @Test
+    fun recognizesRoundThreeFoodClothingAndHouseholdTerms() {
+        assertEquals("grain", EntryClassifier.classifyExpense("买一袋大米"))
+        assertEquals("grain", EntryClassifier.classifyExpense("即食燕麦片"))
+        assertEquals("snack", EntryClassifier.classifyExpense("奶酪芝士片"))
+        assertEquals("fruit", EntryClassifier.classifyExpense("只写买菜"))
+        assertEquals("fruit", EntryClassifier.classifyExpense("番茄茄子和青菜"))
+        assertEquals("clothing", EntryClassifier.classifyExpense("长款羽绒服"))
+        assertEquals("clothing", EntryClassifier.classifyExpense("罩衫和睡裙"))
+        assertEquals("kitchenware", EntryClassifier.classifyExpense("买锅盖和食品夹"))
+        assertEquals("tableware", EntryClassifier.classifyExpense("餐盘碟子和筷子"))
+        assertEquals("tissue", EntryClassifier.classifyExpense("盒装抽纸"))
+        assertEquals("meal", EntryClassifier.classifyExpense("便利店关东煮"))
+        assertEquals("meal", EntryClassifier.classifyExpense("辣椒炒肉"))
+        assertEquals("meal", EntryClassifier.classifyExpense("番茄炒蛋"))
+        assertEquals("meal", EntryClassifier.classifyExpense("牛肉面"))
+    }
+
+    @Test
+    fun everyVisibleMarkerHasAnAutomaticRecognitionRuleOrFallback() {
+        assertEquals(
+            defaultCategories.map { it.value }.toSet() - setOf("income", "other"),
+            EntryClassifier.supportedExpenseCategories()
+        )
+        assertEquals(
+            defaultIncomeSources.map { it.value }.toSet() - "other",
+            EntryClassifier.supportedIncomeSources()
+        )
     }
 
     @Test

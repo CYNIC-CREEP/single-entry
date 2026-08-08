@@ -5,6 +5,8 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,8 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -48,16 +54,21 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.EntryType
 import icu.freefeng.singleentry.data.LedgerEntry
@@ -70,6 +81,9 @@ import icu.freefeng.singleentry.data.canonicalPlaceKey
 import icu.freefeng.singleentry.data.findPlaceNameConflict
 import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
+import java.text.Collator
+import java.util.Locale
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,6 +97,24 @@ fun PlaceManagerScreen(
     onSave: (Place) -> Unit,
     onDelete: (Place) -> Unit
 ) {
+    // Keep an optimistic screen-local copy. The database callback remains the
+    // source of truth, while a catalog tap is visible in this frame instead of
+    // waiting for the parent navigation content to be recreated.
+    var displayedPlaces by remember { mutableStateOf(places) }
+    LaunchedEffect(places) { displayedPlaces = places }
+    fun persistPlaceImmediately(place: Place) {
+        val optimistic = if (place.id == 0L) place.copy(id = -System.nanoTime()) else place
+        displayedPlaces = displayedPlaces
+            .filterNot { existing ->
+                (place.id != 0L && existing.id == place.id) ||
+                    canonicalPlaceKey(existing.name, existing.kind) == canonicalPlaceKey(place.name, place.kind)
+            } + optimistic
+        onSave(place)
+    }
+    fun removePlaceImmediately(place: Place) {
+        displayedPlaces = displayedPlaces.filterNot { it.id == place.id }
+        onDelete(place)
+    }
     var editing by remember { mutableStateOf<Place?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     var newPlaceKind by remember { mutableStateOf(PlaceKind.RESTAURANT) }
@@ -90,8 +122,12 @@ fun PlaceManagerScreen(
     var showCatalog by remember { mutableStateOf(false) }
     var selectedPlace by remember { mutableStateOf<Place?>(null) }
     var editingPlaceEntry by remember { mutableStateOf<LedgerEntry?>(null) }
-    val visibleKinds = remember { listOf(PlaceKind.RESTAURANT, PlaceKind.TEA_DRINK, PlaceKind.SUPERMARKET) }
+    var alphabeticalOrder by rememberSaveable { mutableStateOf(true) }
+    val visibleKinds = remember {
+        listOf(PlaceKind.RESTAURANT, PlaceKind.TEA_DRINK, PlaceKind.SUPERMARKET, PlaceKind.BAKERY, PlaceKind.OTHER)
+    }
     val pagerState = rememberPagerState(pageCount = { visibleKinds.size })
+    val scope = rememberCoroutineScope()
 
     BackHandler(enabled = selectedPlace != null) {
         editingPlaceEntry = null
@@ -117,7 +153,7 @@ fun PlaceManagerScreen(
         editingPlaceEntry?.let { entry ->
             EntryEditorSheet(
                 editing = entry,
-                places = places,
+                places = displayedPlaces,
                 recentEntries = entries,
                 customEntryTimeEnabled = preferences.showSpecificTime && preferences.customEntryTimeEnabled,
                 showRecentFrequent = preferences.showRecentFrequent,
@@ -140,10 +176,11 @@ fun PlaceManagerScreen(
             topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text("常去地点", fontWeight = FontWeight.Bold)
-                        Text("餐厅、茶饮、超市都可以自己取名", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                    Text(
+                        if (alphabeticalOrder) "常去地点" else "常见地点",
+                        modifier = Modifier.clickable { alphabeticalOrder = !alphabeticalOrder }.padding(vertical = 6.dp),
+                        fontWeight = FontWeight.Bold
+                    )
                 },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
                 actions = {
@@ -159,6 +196,12 @@ fun PlaceManagerScreen(
             }
         ) { padding ->
             Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+                PlaceTypeOverview(
+                    kinds = visibleKinds,
+                    places = displayedPlaces,
+                    currentPage = pagerState.currentPage,
+                    onSelect = { index -> scope.launch { pagerState.animateScrollToPage(index) } }
+                )
                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     HorizontalPager(
                         state = pagerState,
@@ -167,21 +210,34 @@ fun PlaceManagerScreen(
                         beyondViewportPageCount = 1
                     ) { page ->
                         val kind = visibleKinds[page]
-                        val group = places.filter { it.kind == kind } +
-                            if (kind == PlaceKind.SUPERMARKET) places.filter { it.kind == PlaceKind.OTHER } else emptyList()
+                        val group = sortedPlacesForDisplay(
+                            displayedPlaces.filter { it.kind == kind },
+                            alphabetical = alphabeticalOrder
+                        )
+                        val listState = rememberLazyListState()
+                        val firstIndexForLetter = remember(group) {
+                            group.mapIndexed { index, place -> PlaceAlphabet.initial(place.name) to index }
+                                .groupBy({ it.first }, { it.second })
+                                .mapValues { (_, indexes) -> indexes.first() }
+                        }
+                        fun jumpToLetter(letter: Char) {
+                            val target = firstIndexForLetter[letter]
+                                ?: firstIndexForLetter.entries.firstOrNull { it.key > letter }?.value
+                                ?: firstIndexForLetter.values.lastOrNull()
+                                ?: return
+                            scope.launch { listState.scrollToItem(target) }
+                        }
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 18.dp)
                         ) {
-                            PlaceCountSummaryCard(
-                                kind = kind,
-                                count = places.count { it.kind == kind },
-                                modifier = Modifier.padding(top = 10.dp)
-                            )
-                            Box(modifier = Modifier.height(22.dp))
+                            Box(Modifier.fillMaxWidth().weight(1f)) {
                             LazyColumn(
-                                modifier = Modifier.fillMaxWidth().weight(1f).elasticVerticalOverscroll(),
+                                state = listState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 18.dp)
+                                    .elasticVerticalOverscroll(),
                                 contentPadding = PaddingValues(bottom = 120.dp),
                                 verticalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
@@ -196,7 +252,7 @@ fun PlaceManagerScreen(
                                                 Modifier.fillMaxWidth().padding(vertical = 32.dp, horizontal = 18.dp),
                                                 horizontalAlignment = Alignment.CenterHorizontally
                                             ) {
-                                                Text(kind.emoji, style = MaterialTheme.typography.displaySmall)
+                                                PlaceKindIcon(kind, Modifier.size(42.dp))
                                                 Text("还没有${kind.label}地点", fontWeight = FontWeight.Bold)
                                                 Text("左右滑动可切换地点类型", color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 Button(onClick = { editing = null; newPlaceKind = kind; showEditor = true }, modifier = Modifier.padding(top = 14.dp)) {
@@ -219,9 +275,19 @@ fun PlaceManagerScreen(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.size(36.dp)) {
-                                                    Box(contentAlignment = Alignment.Center) { Text(place.kind.emoji) }
+                                                    Box(contentAlignment = Alignment.Center) { PlaceKindIcon(place.kind, Modifier.size(25.dp)) }
                                                 }
-                                                Text(place.name, modifier = Modifier.weight(1f).padding(horizontal = 10.dp), fontWeight = FontWeight.SemiBold)
+                                                Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                                    Text(place.name, fontWeight = FontWeight.SemiBold)
+                                                    if (place.aliases.isNotEmpty()) {
+                                                        Text(
+                                                            "别名：${place.aliases.joinToString("、")}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
                                                 IconButton(
                                                     onClick = { editing = place; showEditor = true },
                                                     modifier = Modifier.size(40.dp)
@@ -241,13 +307,16 @@ fun PlaceManagerScreen(
                                     }
                                 }
                             }
+                            if (alphabeticalOrder && group.isNotEmpty()) {
+                                PlaceManagerAlphabetRail(
+                                    modifier = Modifier.align(Alignment.CenterEnd)
+                                        .width(18.dp).fillMaxHeight().padding(end = 1.dp, top = 4.dp, bottom = 4.dp),
+                                    onLetter = ::jumpToLetter
+                                )
+                            }
+                            }
                         }
                     }
-                    PlacePagerIndicator(
-                        currentPage = pagerState.currentPage,
-                        pageCount = visibleKinds.size,
-                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 104.dp)
-                    )
                 }
             }
         }
@@ -269,17 +338,17 @@ fun PlaceManagerScreen(
         PlaceEditorDialog(
             editing = editing,
             defaultKind = newPlaceKind,
-            existingPlaces = places,
+            existingPlaces = displayedPlaces,
             onDismiss = { showEditor = false; editing = null },
-            onSave = { onSave(it); showEditor = false; editing = null }
+            onSave = { persistPlaceImmediately(it); showEditor = false; editing = null }
         )
     }
     if (showCatalog) {
         PlaceCatalogDialog(
-            existing = places,
+            existing = displayedPlaces,
             onDismiss = { showCatalog = false },
-            onAdd = onSave,
-            onRemove = onDelete
+            onAdd = ::persistPlaceImmediately,
+            onRemove = ::removePlaceImmediately
         )
     }
     deleting?.let { place ->
@@ -287,59 +356,124 @@ fun PlaceManagerScreen(
             onDismissRequest = { deleting = null },
             title = { Text("删除“${place.name}”？") },
             text = { Text("已经记过的账仍会保留这个地点名称。") },
-            confirmButton = { TextButton(onClick = { onDelete(place); deleting = null }) { Text("删除", color = MaterialTheme.colorScheme.error) } },
+            confirmButton = { TextButton(onClick = { removePlaceImmediately(place); deleting = null }) { Text("删除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } }
         )
     }
 }
 
 @Composable
-private fun PlaceCountSummaryCard(
-    kind: PlaceKind,
-    count: Int,
-    modifier: Modifier = Modifier
+private fun PlaceManagerAlphabetRail(
+    modifier: Modifier = Modifier,
+    onLetter: (Char) -> Unit
 ) {
-    val counterLabel = when (kind) {
-        PlaceKind.RESTAURANT -> "餐厅"
-        PlaceKind.TEA_DRINK -> "茶饮店"
-        PlaceKind.SUPERMARKET -> "超市"
-        PlaceKind.OTHER -> "地点"
+    val letters = ('A'..'Z').toList()
+    fun letterAt(y: Float, height: Float): Char {
+        val index = ((y / height) * letters.size).toInt().coerceIn(letters.indices)
+        return letters[index]
     }
-    Card(
-        modifier = modifier.fillMaxWidth().height(84.dp),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f),
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                modifier = Modifier.size(48.dp),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.52f)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(kind.emoji, style = MaterialTheme.typography.titleLarge)
+    Box(
+        modifier.pointerInput(Unit) {
+            var lastLetter: Char? = null
+            detectDragGestures(
+                onDragStart = { offset ->
+                    letterAt(offset.y, size.height.toFloat()).also {
+                        lastLetter = it
+                        onLetter(it)
+                    }
+                },
+                onDragEnd = { lastLetter = null },
+                onDragCancel = { lastLetter = null },
+                onDrag = { change, _ ->
+                    change.consume()
+                    val letter = letterAt(change.position.y, size.height.toFloat())
+                    if (letter != lastLetter) {
+                        lastLetter = letter
+                        onLetter(letter)
+                    }
                 }
-            }
-            Column(modifier = Modifier.padding(start = 14.dp)) {
+            )
+        }
+    ) {
+        Column(
+            Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceEvenly
+        ) {
+            letters.forEach { letter ->
                 Text(
-                    "常去地点",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
-                )
-                Text(
-                    "已添加 $count 家$counterLabel",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    letter.toString(),
+                    modifier = Modifier.clickable { onLetter(letter) },
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 8.sp,
+                    lineHeight = 8.sp
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun PlaceTypeOverview(
+    kinds: List<PlaceKind>,
+    places: List<Place>,
+    currentPage: Int,
+    onSelect: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        kinds.forEachIndexed { index, kind ->
+            val active = currentPage == index
+            val counter = when (kind) {
+                PlaceKind.RESTAURANT -> "餐厅"
+                PlaceKind.TEA_DRINK -> "茶饮店"
+                PlaceKind.SUPERMARKET -> "超市"
+                PlaceKind.BAKERY -> "烘焙店"
+                PlaceKind.OTHER -> "其他地点"
+            }
+            Surface(
+                modifier = Modifier
+                    .size(width = 98.dp, height = 60.dp)
+                    .shadow(if (active) 12.dp else 1.dp, RoundedCornerShape(22.dp))
+                    .clickable { onSelect(index) },
+                shape = RoundedCornerShape(22.dp),
+                color = if (active) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surface,
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PlaceKindIcon(kind, Modifier.size(22.dp))
+                    Column(Modifier.padding(start = 6.dp)) {
+                        Text(counter, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            "${places.count { it.kind == kind }} 家",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun sortedPlacesForDisplay(places: List<Place>, alphabetical: Boolean): List<Place> {
+    if (!alphabetical) return places.sortedByDescending(Place::createdAt)
+    val collator = Collator.getInstance(Locale.CHINA)
+    return places.sortedWith { first, second ->
+        val byInitial = PlaceAlphabet.initial(first.name).compareTo(PlaceAlphabet.initial(second.name))
+        if (byInitial != 0) byInitial else collator.compare(first.name, second.name)
     }
 }
 
@@ -390,6 +524,7 @@ private fun PlaceCatalogDialog(
     val restaurantCount = remember(catalogSize) { PlaceCatalog.entries.count { it.kind == PlaceKind.RESTAURANT } }
     val teaDrinkCount = remember(catalogSize) { PlaceCatalog.entries.count { it.kind == PlaceKind.TEA_DRINK } }
     val supermarketCount = remember(catalogSize) { PlaceCatalog.entries.count { it.kind == PlaceKind.SUPERMARKET } }
+    val bakeryCount = remember(catalogSize) { PlaceCatalog.entries.count { it.kind == PlaceKind.BAKERY } }
     GlassAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("发现常见地点") },
@@ -399,8 +534,8 @@ private fun PlaceCatalogDialog(
                     value = query,
                     onValueChange = { query = it.take(40) },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("搜索餐厅、茶饮或超市") },
-                    placeholder = { Text("田三卷馍、卡旺卡、大润发……") },
+                    label = { Text("搜索餐厅、茶饮、超市或烘焙") },
+                    placeholder = { Text("请搜索相关地点") },
                     singleLine = true,
                     shape = RoundedCornerShape(18.dp)
                 )
@@ -429,6 +564,13 @@ private fun PlaceCatalogDialog(
                         kind = PlaceKind.SUPERMARKET,
                         count = supermarketCount
                     )
+                    CatalogKindTab(
+                        modifier = Modifier.weight(1f),
+                        selected = selectedKind == PlaceKind.BAKERY,
+                        onClick = { kindValue = PlaceKind.BAKERY.value },
+                        kind = PlaceKind.BAKERY,
+                        count = bakeryCount
+                    )
                 }
                 Text(
                     "共 ${PlaceCatalog.entries.size} 个词条 · 点击可勾选，再点一次取消",
@@ -456,7 +598,7 @@ private fun PlaceCatalogDialog(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                         ) {
                             Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(item.kind.emoji)
+                                PlaceKindIcon(item.kind, Modifier.size(24.dp))
                                 Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                                     Text(item.name, fontWeight = FontWeight.SemiBold)
                                     Text(item.kind.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -493,9 +635,14 @@ private fun CatalogKindTab(
         color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f)
         else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PlaceKindIcon(kind, Modifier.size(15.dp))
             Text(
-                "${kind.emoji} ${kind.label} $count",
+                " ${kind.label} $count",
                 style = MaterialTheme.typography.labelMedium,
                 color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.86f)
                 else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.74f)
@@ -513,6 +660,7 @@ private fun PlaceEditorDialog(
     onSave: (Place) -> Unit
 ) {
     var name by rememberSaveable(editing?.id) { mutableStateOf(editing?.name.orEmpty()) }
+    var aliasesText by rememberSaveable(editing?.id) { mutableStateOf(editing?.aliases.orEmpty().joinToString("、")) }
     var kind by remember(editing?.id, defaultKind) { mutableStateOf(editing?.kind ?: defaultKind) }
     var pendingConflict by remember { mutableStateOf<PlaceNameConflict?>(null) }
     var pendingDraft by remember { mutableStateOf<Place?>(null) }
@@ -527,6 +675,15 @@ private fun PlaceEditorDialog(
                     label = { Text("地点名称") }, placeholder = { Text("例如：巷口小馆") }, singleLine = true,
                     shape = RoundedCornerShape(16.dp)
                 )
+                OutlinedTextField(
+                    value = aliasesText,
+                    onValueChange = { if (it.length <= 160) aliasesText = it },
+                    modifier = Modifier.fillMaxWidth().padding(top = 9.dp),
+                    label = { Text("地点别名") },
+                    minLines = 1,
+                    maxLines = 3,
+                    shape = RoundedCornerShape(16.dp)
+                )
                 Text("类型", modifier = Modifier.padding(top = 12.dp), fontWeight = FontWeight.SemiBold)
                 PlaceKind.entries.forEach { option ->
                     Row(
@@ -534,7 +691,8 @@ private fun PlaceEditorDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         RadioButton(selected = kind == option, onClick = { kind = option })
-                        Text("${option.emoji} ${option.label}")
+                        PlaceKindIcon(option, Modifier.size(22.dp))
+                        Text(option.label, Modifier.padding(start = 8.dp))
                     }
                 }
             }
@@ -544,10 +702,11 @@ private fun PlaceEditorDialog(
                 enabled = name.isNotBlank(),
                 onClick = {
                     val draft = Place(
-                        editing?.id ?: 0,
-                        name.trim(),
-                        kind,
-                        editing?.createdAt ?: System.currentTimeMillis()
+                        id = editing?.id ?: 0,
+                        name = name.trim(),
+                        kind = kind,
+                        createdAt = editing?.createdAt ?: System.currentTimeMillis(),
+                        aliases = parsePlaceAliases(aliasesText, name)
                     )
                     val conflict = findPlaceNameConflict(
                         name = draft.name,
@@ -602,3 +761,9 @@ private fun PlaceEditorDialog(
         )
     }
 }
+
+private fun parsePlaceAliases(raw: String, placeName: String): List<String> = raw
+    .split(Regex("[，,、;；\\n]+"))
+    .map(String::trim)
+    .filter { it.isNotEmpty() && !it.equals(placeName.trim(), ignoreCase = true) }
+    .distinctBy { it.lowercase() }

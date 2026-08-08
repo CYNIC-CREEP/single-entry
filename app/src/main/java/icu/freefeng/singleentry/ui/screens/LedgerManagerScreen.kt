@@ -72,6 +72,8 @@ import icu.freefeng.singleentry.data.LedgerEntry
 import icu.freefeng.singleentry.data.Place
 import icu.freefeng.singleentry.data.PlaceCatalog
 import icu.freefeng.singleentry.data.PlaceKind
+import icu.freefeng.singleentry.data.isMultiLevelDiningExpense
+import icu.freefeng.singleentry.data.isMultiLevelShoppingExpense
 import icu.freefeng.singleentry.ui.dayOfMonthLabel
 import icu.freefeng.singleentry.ui.formatMoney
 import icu.freefeng.singleentry.ui.formatSignedMoney
@@ -104,6 +106,7 @@ fun LedgerManagerScreen(
     onDeleteEntries: (Set<Long>) -> Unit,
     onRestoreEntries: (List<LedgerEntry>) -> Unit,
     initialArchiveMonth: String? = null,
+    initialDay: Long? = null,
     onClipboardTargetDayChanged: (Long?) -> Unit = {}
 ) {
     var archiveMonth by rememberSaveable(initialArchiveMonth) { mutableStateOf(initialArchiveMonth) }
@@ -139,7 +142,16 @@ fun LedgerManagerScreen(
 
     val today = remember { startOfLocalDay(System.currentTimeMillis()) }
     val todayPage = 10_000
-    val dayPager = rememberPagerState(initialPage = todayPage, pageCount = { todayPage + 1 })
+    val requestedPage = remember(initialDay, today) {
+        val targetDay = startOfLocalDay(initialDay ?: today)
+        val todayDate = Instant.ofEpochMilli(today).atZone(ZoneId.systemDefault()).toLocalDate()
+        val targetDate = Instant.ofEpochMilli(targetDay).atZone(ZoneId.systemDefault()).toLocalDate()
+        (todayPage + ChronoUnit.DAYS.between(todayDate, targetDate).toInt()).coerceIn(0, todayPage)
+    }
+    val dayPager = rememberPagerState(initialPage = requestedPage, pageCount = { todayPage + 1 })
+    LaunchedEffect(requestedPage) {
+        if (dayPager.currentPage != requestedPage) dayPager.scrollToPage(requestedPage)
+    }
     val selectedDay = remember(dayPager.currentPage, today) { moveDay(today, dayPager.currentPage - todayPage) }
     LaunchedEffect(selectedDay) {
         onClipboardTargetDayChanged(selectedDay)
@@ -195,7 +207,12 @@ fun LedgerManagerScreen(
                 )
             )
             },
-            snackbarHost = { LedgerSnackbarHost(snackbarHostState) }
+            snackbarHost = {
+                LedgerSnackbarHost(
+                    snackbarHostState,
+                    Modifier.navigationBarsPadding().padding(bottom = 82.dp)
+                )
+            }
         ) { padding ->
             HorizontalPager(
                 state = dayPager,
@@ -311,11 +328,16 @@ fun LedgerManagerScreen(
     }
     markingEntry?.let { entry ->
         if (entry.type == EntryType.EXPENSE) {
-            CategoryPickerDialog(entry, { markingEntry = null }) { category ->
-                onSave(entry.copy(category = category)); markingEntry = null
+            CategoryPickerDialog(entry, preferences, { markingEntry = null }) { category, categories ->
+                onSave(entry.copy(
+                    category = category,
+                    multiLevelCategory = category.takeIf { preferences.multiLevelExpenseEnabled },
+                    multiLevelCategories = categories ?: entry.multiLevelCategories
+                ))
+                markingEntry = null
             }
         } else if (entry.type == EntryType.INCOME) {
-            IncomeSourcePickerDialog(entry, { markingEntry = null }) { source ->
+            IncomeSourcePickerDialog(entry, preferences, { markingEntry = null }) { source ->
                 onSave(entry.copy(incomeSource = source)); markingEntry = null
             }
         }
@@ -623,7 +645,10 @@ private fun MonthlyArchiveScreen(
     val expenseEntries = entries.filter { it.type == EntryType.EXPENSE }
     val expense = expenseEntries.sumOf { it.amountCents }
     val income = entries.filter { it.type == EntryType.INCOME }.sumOf { it.amountCents }
-    val dining = expenseEntries.filter { it.category in setOf("food", "meal", "drink") }.sumOf { it.amountCents }
+    val dining = expenseEntries.filter { entry ->
+        if (preferences.multiLevelExpenseEnabled) entry.isMultiLevelDiningExpense()
+        else entry.category in setOf("food", "meal", "drink")
+    }.sumOf { it.amountCents }
     val supermarketPlaceIds = remember(places) {
         places.filter { it.kind == PlaceKind.SUPERMARKET }.map { it.id }.toSet()
     }
@@ -634,7 +659,8 @@ private fun MonthlyArchiveScreen(
             .toSet()
     }
     val supermarketShopping = expenseEntries.filter { entry ->
-        entry.category == "shopping" ||
+        (preferences.multiLevelExpenseEnabled && entry.isMultiLevelShoppingExpense()) ||
+            entry.category == "shopping" ||
             entry.placeId?.let(supermarketPlaceIds::contains) == true ||
             entry.placeName?.trim()?.lowercase()?.let(supermarketNames::contains) == true
     }.sumOf { it.amountCents }
@@ -643,7 +669,12 @@ private fun MonthlyArchiveScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { LedgerSnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            LedgerSnackbarHost(
+                snackbarHostState,
+                Modifier.navigationBarsPadding().padding(bottom = 82.dp)
+            )
+        },
         topBar = {
             TopAppBar(
                 title = { Text(monthTitle(month), fontWeight = FontWeight.Bold) },
@@ -744,9 +775,16 @@ private fun MonthlyArchiveScreen(
     }
     markingEntry?.let { entry ->
         if (entry.type == EntryType.EXPENSE) {
-            CategoryPickerDialog(entry, { markingEntry = null }) { onSave(entry.copy(category = it)); markingEntry = null }
+            CategoryPickerDialog(entry, preferences, { markingEntry = null }) { category, categories ->
+                onSave(entry.copy(
+                    category = category,
+                    multiLevelCategory = category.takeIf { preferences.multiLevelExpenseEnabled },
+                    multiLevelCategories = categories ?: entry.multiLevelCategories
+                ))
+                markingEntry = null
+            }
         } else if (entry.type == EntryType.INCOME) {
-            IncomeSourcePickerDialog(entry, { markingEntry = null }) { onSave(entry.copy(incomeSource = it)); markingEntry = null }
+            IncomeSourcePickerDialog(entry, preferences, { markingEntry = null }) { onSave(entry.copy(incomeSource = it)); markingEntry = null }
         }
     }
 }

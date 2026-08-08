@@ -2,7 +2,7 @@ package icu.freefeng.singleentry.data
 
 import java.util.Locale
 
-data class RecognizedPlace(val id: Long?, val name: String)
+data class RecognizedPlace(val id: Long?, val name: String, val kind: PlaceKind? = null)
 
 /** Infers a place from a short expense title without overriding a manual choice. */
 object PlaceRecognizer {
@@ -36,11 +36,14 @@ object PlaceRecognizer {
         // A user's own place name has priority. Longest match avoids picking a
         // generic branch when a more precise saved branch is present.
         savedPlaces.asSequence()
-            .map { it to normalize(it.name) }
+            .flatMap { place ->
+                sequenceOf(place.name).plus(place.aliases.asSequence())
+                    .map { alias -> place to normalize(alias) }
+            }
             .filter { (_, key) -> key.length >= 2 && normalizedTitle.contains(key) }
             .maxByOrNull { (_, key) -> key.length }
             ?.first
-            ?.let { return RecognizedPlace(it.id.takeIf { id -> id > 0 }, it.name) }
+            ?.let { return RecognizedPlace(it.id.takeIf { id -> id > 0 }, it.name, it.kind) }
 
         aliases.forEach { (canonical, words) ->
             if (words.any { normalizedTitle.contains(normalize(it)) }) {
@@ -48,8 +51,12 @@ object PlaceRecognizer {
                     val savedName = normalize(place.name)
                     savedName.contains(normalize(canonical)) || words.any { savedName.contains(normalize(it)) }
                 }
-                return saved?.let { RecognizedPlace(it.id.takeIf { id -> id > 0 }, it.name) }
-                    ?: RecognizedPlace(null, canonical)
+                val catalogKind = PlaceCatalog.entries.firstOrNull { catalog ->
+                    normalize(catalog.name).contains(normalize(canonical)) ||
+                        words.any { normalize(catalog.name).contains(normalize(it)) }
+                }?.kind
+                return saved?.let { RecognizedPlace(it.id.takeIf { id -> id > 0 }, it.name, it.kind) }
+                    ?: RecognizedPlace(null, canonical, catalogKind)
             }
         }
 
@@ -63,8 +70,8 @@ object PlaceRecognizer {
         val saved = savedPlaces.firstOrNull {
             it.kind == catalog.kind && normalize(it.name).contains(normalize(catalog.name))
         }
-        return saved?.let { RecognizedPlace(it.id.takeIf { id -> id > 0 }, it.name) }
-            ?: RecognizedPlace(null, catalog.name)
+        return saved?.let { RecognizedPlace(it.id.takeIf { id -> id > 0 }, it.name, it.kind) }
+            ?: RecognizedPlace(null, catalog.name, catalog.kind)
     }
 
     private fun normalize(value: String): String = value

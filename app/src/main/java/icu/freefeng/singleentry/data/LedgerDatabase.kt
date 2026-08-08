@@ -34,7 +34,9 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                 entry_time INTEGER NOT NULL,
                 single_level_category TEXT,
                 multi_level_category TEXT,
-                multi_level_categories TEXT NOT NULL DEFAULT ''
+                multi_level_categories TEXT NOT NULL DEFAULT '',
+                route_origin TEXT,
+                route_destination TEXT
             )
             """.trimIndent()
         )
@@ -57,6 +59,14 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
         if (oldVersion < 6) {
             db.execSQL("ALTER TABLE ledger_entries ADD COLUMN multi_level_categories TEXT NOT NULL DEFAULT ''")
             if (oldVersion >= 3) db.execSQL("ALTER TABLE recycle_bin ADD COLUMN multi_level_categories TEXT NOT NULL DEFAULT ''")
+        }
+        if (oldVersion < 7) {
+            db.execSQL("ALTER TABLE ledger_entries ADD COLUMN route_origin TEXT")
+            db.execSQL("ALTER TABLE ledger_entries ADD COLUMN route_destination TEXT")
+            if (oldVersion >= 3) {
+                db.execSQL("ALTER TABLE recycle_bin ADD COLUMN route_origin TEXT")
+                db.execSQL("ALTER TABLE recycle_bin ADD COLUMN route_destination TEXT")
+            }
         }
     }
 
@@ -85,7 +95,9 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                     timestamp = cursor.getLong(cursor.getColumnIndexOrThrow("entry_time")),
                     singleLevelCategory = cursor.nullableString("single_level_category"),
                     multiLevelCategory = cursor.nullableString("multi_level_category"),
-                    multiLevelCategories = decodeMultiCategories(cursor.nullableString("multi_level_categories"))
+                    multiLevelCategories = decodeMultiCategories(cursor.nullableString("multi_level_categories")),
+                    routeOrigin = cursor.nullableString("route_origin"),
+                    routeDestination = cursor.nullableString("route_destination")
                 )
             }
         }
@@ -122,6 +134,8 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
             if (entry.singleLevelCategory.isNullOrBlank()) putNull("single_level_category") else put("single_level_category", entry.singleLevelCategory)
             if (entry.multiLevelCategory.isNullOrBlank()) putNull("multi_level_category") else put("multi_level_category", entry.multiLevelCategory)
             put("multi_level_categories", encodeMultiCategories(entry.multiLevelCategories))
+            if (entry.routeOrigin.isNullOrBlank()) putNull("route_origin") else put("route_origin", entry.routeOrigin.trim())
+            if (entry.routeDestination.isNullOrBlank()) putNull("route_destination") else put("route_destination", entry.routeDestination.trim())
         }
         return if (entry.id == 0L) {
             writableDatabase.insertOrThrow("ledger_entries", null, values)
@@ -156,6 +170,8 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                     if (entry.singleLevelCategory.isNullOrBlank()) putNull("single_level_category") else put("single_level_category", entry.singleLevelCategory)
                     if (entry.multiLevelCategory.isNullOrBlank()) putNull("multi_level_category") else put("multi_level_category", entry.multiLevelCategory)
                     put("multi_level_categories", encodeMultiCategories(entry.multiLevelCategories))
+                    if (entry.routeOrigin.isNullOrBlank()) putNull("route_origin") else put("route_origin", entry.routeOrigin.trim())
+                    if (entry.routeDestination.isNullOrBlank()) putNull("route_destination") else put("route_destination", entry.routeDestination.trim())
                     put("deleted_at", deletedAt)
                 })
             }
@@ -187,7 +203,9 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                         timestamp = cursor.getLong(cursor.getColumnIndexOrThrow("entry_time")),
                         singleLevelCategory = cursor.nullableString("single_level_category"),
                         multiLevelCategory = cursor.nullableString("multi_level_category"),
-                        multiLevelCategories = decodeMultiCategories(cursor.nullableString("multi_level_categories"))
+                        multiLevelCategories = decodeMultiCategories(cursor.nullableString("multi_level_categories")),
+                        routeOrigin = cursor.nullableString("route_origin"),
+                        routeDestination = cursor.nullableString("route_destination")
                     )
                 )
             }
@@ -211,6 +229,8 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                 if (item.entry.singleLevelCategory.isNullOrBlank()) putNull("single_level_category") else put("single_level_category", item.entry.singleLevelCategory)
                 if (item.entry.multiLevelCategory.isNullOrBlank()) putNull("multi_level_category") else put("multi_level_category", item.entry.multiLevelCategory)
                 put("multi_level_categories", encodeMultiCategories(item.entry.multiLevelCategories))
+                if (item.entry.routeOrigin.isNullOrBlank()) putNull("route_origin") else put("route_origin", item.entry.routeOrigin.trim())
+                if (item.entry.routeDestination.isNullOrBlank()) putNull("route_destination") else put("route_destination", item.entry.routeDestination.trim())
             })
             delete("recycle_bin", "recycle_id = ?", arrayOf(recycleId.toString()))
         }
@@ -345,6 +365,8 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                     if (entry.singleLevelCategory.isNullOrBlank()) putNull("single_level_category") else put("single_level_category", entry.singleLevelCategory)
                     if (entry.multiLevelCategory.isNullOrBlank()) putNull("multi_level_category") else put("multi_level_category", entry.multiLevelCategory)
                     put("multi_level_categories", encodeMultiCategories(entry.multiLevelCategories))
+                    if (entry.routeOrigin.isNullOrBlank()) putNull("route_origin") else put("route_origin", entry.routeOrigin.trim())
+                    if (entry.routeDestination.isNullOrBlank()) putNull("route_destination") else put("route_destination", entry.routeDestination.trim())
                 })
             }
         }
@@ -387,7 +409,7 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
 
     companion object {
         private const val DB_NAME = "single_entry.db"
-        private const val DB_VERSION = 6
+        private const val DB_VERSION = 7
         private const val RECYCLE_RETENTION_MILLIS = 24L * 60L * 60L * 1000L
 
         private fun createRecycleBinTable(db: SQLiteDatabase) {
@@ -408,6 +430,8 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                     single_level_category TEXT,
                     multi_level_category TEXT,
                     multi_level_categories TEXT NOT NULL DEFAULT '',
+                    route_origin TEXT,
+                    route_destination TEXT,
                     deleted_at INTEGER NOT NULL
                 )
                 """.trimIndent()

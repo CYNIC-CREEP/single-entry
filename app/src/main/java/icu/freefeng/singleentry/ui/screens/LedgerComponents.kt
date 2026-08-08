@@ -124,9 +124,17 @@ fun LedgerEntryRow(
         }
         return
     }
+    val routeDetails = when {
+        !entry.routeOrigin.isNullOrBlank() && !entry.routeDestination.isNullOrBlank() ->
+            "${entry.routeOrigin} → ${entry.routeDestination}"
+        !entry.routeOrigin.isNullOrBlank() -> "从${entry.routeOrigin}出发"
+        !entry.routeDestination.isNullOrBlank() -> "前往${entry.routeDestination}"
+        else -> null
+    }
     val details = if (hideMarkers) "" else listOfNotNull(
         markerLabelOf(entry),
         entry.placeName,
+        routeDetails,
         shortTime(entry.timestamp).takeIf { showSpecificTime }
     ).joinToString(" · ")
     SwipeRevealContainer(modifier, !selectionMode, onSwipeDelete) { swipeModifier, handleModifier ->

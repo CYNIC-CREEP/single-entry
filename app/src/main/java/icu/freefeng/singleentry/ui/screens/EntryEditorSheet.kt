@@ -94,6 +94,8 @@ fun EntryEditorSheet(
     }
     var title by rememberSaveable(editing?.id) { mutableStateOf(editing?.title.orEmpty()) }
     var note by rememberSaveable(editing?.id) { mutableStateOf(editing?.note.orEmpty()) }
+    var routeOrigin by rememberSaveable(editing?.id) { mutableStateOf(editing?.routeOrigin.orEmpty()) }
+    var routeDestination by rememberSaveable(editing?.id) { mutableStateOf(editing?.routeDestination.orEmpty()) }
     var entryType by remember(editing?.id) { mutableStateOf(editing?.type ?: EntryType.EXPENSE) }
     var quickIncomeSource by remember(editing?.id) { mutableStateOf(editing?.incomeSource) }
     var selectedPlace by remember(editing?.id) {
@@ -109,6 +111,7 @@ fun EntryEditorSheet(
                 }
         )
     }
+    var selectedPlaceTitle by rememberSaveable(editing?.id) { mutableStateOf(editing?.title.orEmpty()) }
     var placePickerOpen by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val baseTimestamp = editing?.timestamp ?: initialTimestamp
@@ -136,11 +139,26 @@ fun EntryEditorSheet(
                 )
         }
     }
-    val effectivePlace = selectedPlace ?: equivalentSavedPlace ?: automaticPlace?.id?.let { recognizedId ->
+    val selectedPlaceForCurrentTitle = selectedPlace.takeIf {
+        title.trim().equals(selectedPlaceTitle.trim(), ignoreCase = true)
+    }
+    val effectivePlace = selectedPlaceForCurrentTitle ?: equivalentSavedPlace ?: automaticPlace?.id?.let { recognizedId ->
         places.firstOrNull { it.id == recognizedId }
     }
+    val currentTitlePlaceKind = when {
+        selectedPlaceForCurrentTitle != null -> selectedPlaceForCurrentTitle.kind
+        else -> equivalentSavedPlace?.kind ?: automaticPlace?.kind
+    }
+    val contextMode = remember(entryType, title, editing?.category, currentTitlePlaceKind) {
+        entryContextMode(
+            type = entryType,
+            title = title,
+            storedCategory = editing?.category,
+            recognizedPlaceKind = currentTitlePlaceKind
+        )
+    }
     val validAmountAndTitle = title.isNotBlank() && amountCents != null && amountCents > 0
-    val showAddFrequentPlace = entryType == EntryType.EXPENSE &&
+    val showAddFrequentPlace = contextMode == EntryContextMode.FREQUENT_PLACE &&
         validAmountAndTitle &&
         effectivePlace == null
     val quickEntries = remember(recentEntries, entryType, editing?.id) {
@@ -160,8 +178,11 @@ fun EntryEditorSheet(
             title = ""
             amount = ""
             note = ""
+            routeOrigin = ""
+            routeDestination = ""
             quickIncomeSource = null
             selectedPlace = null
+            selectedPlaceTitle = ""
         }
         entryType = nextType
     }
@@ -237,6 +258,9 @@ fun EntryEditorSheet(
                                                     places.firstOrNull { it.id == quick.placeId }
                                                         ?: places.firstOrNull { it.name == quick.placeName }
                                                 } else null
+                                                selectedPlaceTitle = quick.title
+                                                routeOrigin = if (entryType == EntryType.EXPENSE) quick.routeOrigin.orEmpty() else ""
+                                                routeDestination = if (entryType == EntryType.EXPENSE) quick.routeDestination.orEmpty() else ""
                                             },
                                         shape = RoundedCornerShape(13.dp),
                                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
@@ -370,7 +394,7 @@ fun EntryEditorSheet(
                 exit = fadeOut(tween(120)) + shrinkVertically(tween(220))
             ) {
                 Column {
-                    if (entryType == EntryType.EXPENSE) {
+                    if (contextMode == EntryContextMode.FREQUENT_PLACE) {
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -409,6 +433,7 @@ fun EntryEditorSheet(
                                                 kind = inferPlaceKind(cleanName)
                                             )
                                         )
+                                        selectedPlaceTitle = title
                                         Toast.makeText(context, "已添加到常去地点", Toast.LENGTH_SHORT).show()
                                     },
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
@@ -431,6 +456,50 @@ fun EntryEditorSheet(
                                 }
                             }
                         }
+                    } else if (contextMode == EntryContextMode.RAIL_ROUTE) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp)
+                        ) {
+                            Text(
+                                "出发地 → 目的地（可选）",
+                                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = routeOrigin,
+                                    onValueChange = { if (it.length <= 30) routeOrigin = it },
+                                    modifier = Modifier.weight(1f),
+                                    label = { Text("出发地") },
+                                    placeholder = { Text("可不填") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = fieldColors
+                                )
+                                Text(
+                                    "→",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                OutlinedTextField(
+                                    value = routeDestination,
+                                    onValueChange = { if (it.length <= 30) routeDestination = it },
+                                    modifier = Modifier.weight(1f),
+                                    label = { Text("目的地") },
+                                    placeholder = { Text("可不填") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = fieldColors
+                                )
+                            }
+                        }
                     }
                     OutlinedTextField(
                         value = note,
@@ -449,6 +518,8 @@ fun EntryEditorSheet(
                 onClick = {
                     val cents = if (entryType == EntryType.NOTE) 0L else amountCents ?: return@Button
                     val expense = entryType == EntryType.EXPENSE
+                    val frequentPlaceExpense = expense && contextMode == EntryContextMode.FREQUENT_PLACE
+                    val railExpense = expense && contextMode == EntryContextMode.RAIL_ROUTE
                     onSave(
                         LedgerEntry(
                             id = editing?.id ?: 0,
@@ -461,12 +532,14 @@ fun EntryEditorSheet(
                                 EntryType.NOTE -> "note"
                             },
                             incomeSource = if (entryType == EntryType.INCOME) quickIncomeSource else null,
-                            placeId = if (expense) effectivePlace?.id else null,
-                            placeName = if (expense) effectivePlace?.name else null,
+                            placeId = if (frequentPlaceExpense) effectivePlace?.id else null,
+                            placeName = if (frequentPlaceExpense) effectivePlace?.name else null,
                             note = if (entryType != EntryType.NOTE) note.trim() else "",
                             timestamp = if (customEntryTimeEnabled && entryType != EntryType.NOTE) {
                                 timestampWithClock(baseTimestamp, selectedHour, selectedMinute)
-                            } else baseTimestamp
+                            } else baseTimestamp,
+                            routeOrigin = routeOrigin.trim().takeIf { railExpense && it.isNotEmpty() },
+                            routeDestination = routeDestination.trim().takeIf { railExpense && it.isNotEmpty() }
                         )
                     )
                 },
@@ -493,6 +566,7 @@ fun EntryEditorSheet(
             onDismiss = { placePickerOpen = false },
             onSelected = {
                 selectedPlace = it
+                selectedPlaceTitle = title
                 placePickerOpen = false
             }
         )

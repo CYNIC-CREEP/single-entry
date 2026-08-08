@@ -36,7 +36,10 @@ data class LedgerEntry(
     val singleLevelCategory: String? = null,
     val multiLevelCategory: String? = null,
     /** Ordered secondary labels; [category] remains the primary label for compatibility. */
-    val multiLevelCategories: List<String> = emptyList()
+    val multiLevelCategories: List<String> = emptyList(),
+    /** Optional rail journey endpoints. They stay empty for non-rail expenses. */
+    val routeOrigin: String? = null,
+    val routeDestination: String? = null
 )
 
 data class Place(
@@ -125,21 +128,27 @@ fun categoryOf(value: String): CategoryInfo =
 
 val defaultIncomeSources = listOf(
     IncomeSourceInfo("salary", "工资", "💼"),
-    IncomeSourceInfo("part_time", "兼职", "🧰"),
     IncomeSourceInfo("tutoring", "家教", "🧑‍🏫"),
-    IncomeSourceInfo("allowance", "零花钱", "🪙"),
     IncomeSourceInfo("lottery", "彩票", "🎟️"),
-    IncomeSourceInfo("scholarship", "奖学金", "🎓"),
     IncomeSourceInfo("refund", "退款", "↩️"),
+    IncomeSourceInfo("entertainment", "娱乐", "🎮"),
+    IncomeSourceInfo("second_hand", "二手", "🏷️"),
+    IncomeSourceInfo("other", "其他", "💰"),
+    IncomeSourceInfo("allowance", "零花钱", "🪙"),
+    IncomeSourceInfo("scholarship", "奖学金", "🎓"),
     IncomeSourceInfo("gift", "红包礼金", "🧧"),
     IncomeSourceInfo("investment", "投资理财", "📈"),
-    IncomeSourceInfo("entertainment", "娱乐", "🎮"),
-    IncomeSourceInfo("invoice_reimbursement", "发票报销", "🧾"),
-    IncomeSourceInfo("other", "其他", "💰")
+    IncomeSourceInfo("invoice_reimbursement", "发票报销", "🧾")
 )
 
+/** Removed income labels remain readable and merge into their replacement. */
+fun canonicalIncomeSource(value: String?): String? = when (value) {
+    "part_time" -> "salary"
+    else -> value
+}
+
 fun incomeSourceOf(value: String?): IncomeSourceInfo? =
-    defaultIncomeSources.firstOrNull { it.value == value }
+    defaultIncomeSources.firstOrNull { it.value == canonicalIncomeSource(value) }
 
 /**
  * The marker shown beside a ledger entry must be chosen from the entry type

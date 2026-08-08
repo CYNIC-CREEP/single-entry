@@ -13,6 +13,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -67,7 +68,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.layout.onSizeChanged
@@ -90,6 +93,36 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sqrt
+
+private val AnalysisWarmPageLight = Color(0xFFFFFAF7)
+private val AnalysisWarmCardLight = Color(0xFFF3ECE7)
+private val AnalysisWarmItemLight = Color(0xFFFBF6F2)
+
+@Composable
+private fun analysisPageBackgroundColor(): Color {
+    val background = MaterialTheme.colorScheme.background
+    return if (background.luminance() < 0.5f) background else AnalysisWarmPageLight
+}
+
+@Composable
+private fun analysisMainCardColor(): Color {
+    val surface = MaterialTheme.colorScheme.surface
+    return if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+        lerp(surface, MaterialTheme.colorScheme.surfaceVariant, 0.72f)
+    } else {
+        AnalysisWarmCardLight
+    }
+}
+
+@Composable
+private fun analysisInnerItemColor(): Color {
+    val card = analysisMainCardColor()
+    return if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+        lerp(card, MaterialTheme.colorScheme.onSurface, 0.06f)
+    } else {
+        AnalysisWarmItemLight
+    }
+}
 
 @Composable
 fun AnalysisScreen(
@@ -273,7 +306,12 @@ fun AnalysisScreen(
         return
     }
 
-    Column(modifier = modifier.fillMaxSize().statusBarsPadding()) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(analysisPageBackgroundColor())
+            .statusBarsPadding()
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -331,7 +369,14 @@ fun AnalysisScreen(
         item(key = "budget_trend") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionTitle("预算与趋势")
-                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Card(
+                    Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = analysisMainCardColor()
+                    ),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(
@@ -741,7 +786,9 @@ private fun KeywordFrequencyPager(
                     fadeTransitionSerial += 1
                 },
             shape = RoundedCornerShape(22.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            colors = CardDefaults.cardColors(
+                containerColor = analysisMainCardColor()
+            ),
             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
         ) {
             AnimatedContent(
@@ -785,7 +832,9 @@ private fun KeywordFrequencyCard(
     Card(
         modifier = Modifier.fillMaxSize(),
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(
+            containerColor = analysisMainCardColor()
+        ),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         KeywordFrequencyPageContent(
@@ -869,6 +918,8 @@ private fun KeywordRankRow(
     highlighted: androidx.compose.ui.graphics.Color,
     onKeywordClick: (String, Boolean) -> Unit
 ) {
+    val itemColor = analysisInnerItemColor()
+    val firstItemColor = lerp(itemColor, highlighted.copy(alpha = 1f), 0.22f)
     AnimatedContent(
         targetState = state,
         modifier = Modifier.fillMaxWidth(),
@@ -899,7 +950,7 @@ private fun KeywordRankRow(
                 .fillMaxWidth()
                 .clickable { onKeywordClick(animatedState.keyword, animatedState.page == 1) },
             shape = RoundedCornerShape(15.dp),
-            color = if (index == 0) highlighted else accent.copy(alpha = 0.07f)
+            color = if (index == 0) firstItemColor else itemColor
         ) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
@@ -955,7 +1006,7 @@ private fun SpendingDestinationPager(
                     fadeTransitionSerial += 1
                 },
             shape = RoundedCornerShape(22.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            colors = CardDefaults.cardColors(containerColor = analysisMainCardColor()),
             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
         ) {
             AnimatedContent(
@@ -1001,7 +1052,7 @@ private fun SpendingDestinationCard(
     Card(
         modifier = Modifier.fillMaxSize(),
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = analysisMainCardColor()),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         SpendingDestinationPageContent(
@@ -1489,7 +1540,7 @@ private fun ExpenseRhythmPager(
         Card(
             modifier = Modifier.fillMaxSize(),
             shape = RoundedCornerShape(22.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            colors = CardDefaults.cardColors(containerColor = analysisMainCardColor())
         ) {
             ExpenseRhythmPageContent(
                 page = page,

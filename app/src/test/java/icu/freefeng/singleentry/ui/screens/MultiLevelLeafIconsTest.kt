@@ -104,7 +104,32 @@ class MultiLevelLeafIconsTest {
         assertEquals("social_family_meal", multiLeafIconKindFor(item("social", "家庭聚餐")))
         assertEquals("social_flowers", multiLeafIconKindFor(item("social", "鲜花")))
         assertEquals("travel_change_fee", multiLeafIconKindFor(item("travel", "改签费")))
-        assertEquals("travel_refund_fee", multiLeafIconKindFor(item("travel", "退款手续费")))
+        assertEquals("travel_refund_fee", multiLeafIconKindFor(item("travel", "退票费")))
+    }
+
+    @Test
+    fun transitTicketsCardsAndShippingUseDistinctRecognizableKinds() {
+        val transitLabels = listOf("地铁", "公交", "火车", "高铁", "飞机", "客车", "改签费", "退票费")
+        val transitKinds = transitLabels.map { multiLeafIconKindFor(item("travel", it)) }
+        assertEquals(
+            listOf(
+                "travel_metro", "travel_bus", "travel_train", "travel_highspeed",
+                "travel_plane", "travel_coach", "travel_change_fee", "travel_refund_fee"
+            ),
+            transitKinds
+        )
+        assertEquals(transitKinds.size, transitKinds.toSet().size)
+
+        assertEquals("travel_bus_card", multiLeafIconKindFor(item("travel", "公交卡")))
+        assertEquals("travel_metro_card", multiLeafIconKindFor(item("travel", "地铁卡")))
+        assertEquals("shipping_fee", multiLeafIconKindFor(item("misc", "快递运费")))
+
+        // Historical persisted labels continue to resolve to the redesigned objects.
+        assertEquals("travel_highspeed", multiLeafIconKindFor(MultiExpenseItem("travel", "高铁票")))
+        assertEquals("travel_train", multiLeafIconKindFor(MultiExpenseItem("travel", "火车票")))
+        assertEquals("travel_plane", multiLeafIconKindFor(MultiExpenseItem("travel", "飞机票")))
+        assertEquals("travel_coach", multiLeafIconKindFor(MultiExpenseItem("travel", "客车票")))
+        assertEquals("travel_refund_fee", multiLeafIconKindFor(MultiExpenseItem("travel", "退款手续费")))
     }
 
     @Test

@@ -88,7 +88,9 @@ object DataTransferManager {
                 timestamp = json.getLong("timestamp"),
                 singleLevelCategory = json.optString("singleLevelCategory").takeIf { it.isNotBlank() },
                 multiLevelCategory = json.optString("multiLevelCategory").takeIf { it.isNotBlank() },
-                multiLevelCategories = json.optJSONArray("multiLevelCategories").toStringList()
+                multiLevelCategories = json.optJSONArray("multiLevelCategories").toStringList(),
+                routeOrigin = json.optString("routeOrigin").takeIf { it.isNotBlank() && it != "null" },
+                routeDestination = json.optString("routeDestination").takeIf { it.isNotBlank() && it != "null" }
             )
         }
         val settings = root.optJSONObject("preferences") ?: JSONObject()
@@ -180,6 +182,8 @@ object DataTransferManager {
                 put("singleLevelCategory", entry.singleLevelCategory ?: JSONObject.NULL)
                 put("multiLevelCategory", entry.multiLevelCategory ?: JSONObject.NULL)
                 put("multiLevelCategories", JSONArray(entry.multiLevelCategories))
+                put("routeOrigin", entry.routeOrigin ?: JSONObject.NULL)
+                put("routeDestination", entry.routeDestination ?: JSONObject.NULL)
             }) }
         })
         put("preferences", JSONObject().apply {

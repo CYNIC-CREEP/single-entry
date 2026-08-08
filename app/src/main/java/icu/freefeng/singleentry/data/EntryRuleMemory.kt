@@ -26,7 +26,7 @@ class EntryRuleMemory(context: Context) {
     }
 
     fun incomeSource(title: String): String? = synchronized(lock) {
-        incomeRuleCache[normalize(title)]?.takeIf(String::isNotBlank)
+        canonicalIncomeSource(incomeRuleCache[normalize(title)]?.takeIf(String::isNotBlank))
     }
 
     fun multiExpenseCategories(title: String): List<String> = synchronized(lock) {
@@ -55,7 +55,7 @@ class EntryRuleMemory(context: Context) {
 
     fun rememberIncome(title: String, source: String) {
         if (title.isBlank() || source.isBlank()) return
-        writeRule(INCOME_RULES, incomeRuleCache, title, source)
+        writeRule(INCOME_RULES, incomeRuleCache, title, canonicalIncomeSource(source) ?: source)
     }
 
     fun expenseRules(): Map<String, String> = synchronized(lock) { expenseRuleCache.toMap() }

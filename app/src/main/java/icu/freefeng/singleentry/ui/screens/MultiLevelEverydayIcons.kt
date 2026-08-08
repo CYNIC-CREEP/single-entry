@@ -26,7 +26,7 @@ internal val everydaySemanticLeafKinds = setOf(
     "housing_rent","housing_mortgage","housing_heating","housing_property","housing_garbage","housing_other",
     "housing_carpet","housing_light_repair","housing_curtain","housing_screen",
     "fashion_coat","fashion_trench","fashion_sweater","fashion_hoodie","fashion_tshirt","fashion_shirt","fashion_blouse","fashion_nightdress","fashion_vest","fashion_pajamas","fashion_down_coat","fashion_shoes","fashion_haircut","fashion_hairdye","fashion_manicure","fashion_beauty","fashion_sneaker","fashion_leather_shoe","fashion_sandal","fashion_slipper","fashion_cleanser","fashion_lotion","fashion_cream","fashion_eyecream","fashion_serum","fashion_foundation","fashion_eyeshadow","fashion_costume",
-    "travel_highspeed","travel_train","travel_plane","travel_coach","travel_ship","travel_ferry","travel_taxi","travel_ride","travel_rental","travel_bus","travel_metro","travel_bicycle","travel_scooter","travel_fuel","travel_charge","travel_carwash","travel_parking","travel_toll","travel_etc","travel_inspection","travel_repair","travel_service","travel_change_fee","travel_refund_fee","travel_hotel","travel_homestay","travel_hostel","travel_ticket","travel_cablecar","travel_ferris","travel_waterpark","travel_souvenir","travel_local","travel_dutyfree","travel_group","travel_luggage",
+    "travel_highspeed","travel_train","travel_plane","travel_coach","travel_ship","travel_ferry","travel_taxi","travel_ride","travel_rental","travel_bus","travel_metro","travel_bus_card","travel_metro_card","travel_bicycle","travel_scooter","travel_fuel","travel_charge","travel_carwash","travel_parking","travel_toll","travel_etc","travel_inspection","travel_repair","travel_service","travel_change_fee","travel_refund_fee","travel_hotel","travel_homestay","travel_hostel","travel_ticket","travel_cablecar","travel_ferris","travel_waterpark","travel_souvenir","travel_local","travel_dutyfree","travel_group","travel_luggage",
     "digital_phone","digital_tablet","digital_laptop","digital_camera","digital_camcorder","digital_headphones","digital_charger","digital_cable","digital_powerbank","digital_wireless","digital_phone_case","digital_tablet_case","digital_phone_film","digital_computer_film","digital_fan","digital_keyboard","digital_mouse","digital_mousepad","digital_monitor","digital_phone_stand","digital_tablet_stand","digital_computer_stand","digital_speaker","digital_microphone","digital_soundcard","digital_drive","digital_external_drive","digital_usb","digital_tf","digital_reader","digital_usbcase","digital_ink","digital_toner","digital_a4_paper","digital_photo_paper","digital_label_paper","digital_printhead","digital_carcharger","digital_dock","digital_phonefee","digital_signal","digital_broadband","digital_router","digital_network","digital_watch","digital_band","digital_vr","digital_gimbal","digital_accessory",
     "health_registration","health_doctor","health_checkup","health_vaccine","health_tooth","health_cold","health_stomach","health_fever","health_cough","health_eye","health_bandage","health_iodine","health_roll","health_mask","health_swab","health_supplement","health_bone","health_vitamin","health_fishoil","health_protein","health_tuina","health_acupuncture","health_cupping","health_therapy","health_massage","health_gym","health_trainer","health_yoga","health_dumbbell","health_kit",
     "social_red_packet","social_blessing_packet","social_gift_money","social_envelope","social_condolence","social_host_meal","social_family_meal","social_friend_meal","social_team","social_wedding","social_longevity","social_baby","social_graduation","social_birthday_gift","social_wedding_gift","social_souvenir","social_flowers","social_chat"
@@ -68,9 +68,15 @@ private class EverydayIconPainter(
         scope.drawRoundRect(color, p(x, y), s(w, h), CornerRadius(radius * u), style = if (stroke) Stroke(1.25f * u) else Fill)
     private fun arc(start: Float, sweep: Float, x: Float, y: Float, w: Float, h: Float, color: Color = ink, width: Float = 1.3f) =
         scope.drawArc(color, start, sweep, false, p(x, y), s(w, h), style = Stroke(width * u, cap = StrokeCap.Round))
-    private fun text(value: String, x: Float, y: Float, size: Float) {
+    private fun text(
+        value: String,
+        x: Float,
+        y: Float,
+        size: Float,
+        color: Int = android.graphics.Color.rgb(52, 62, 70)
+    ) {
         val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.rgb(52, 62, 70); textAlign = AndroidPaint.Align.CENTER
+            this.color = color; textAlign = AndroidPaint.Align.CENTER
             textSize = size * u; typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
         }
         scope.drawContext.canvas.nativeCanvas.drawText(value, p(x, y).x, p(x, y).y, paint)
@@ -81,9 +87,11 @@ private class EverydayIconPainter(
     }
 
     fun travel(kind: String) = when (kind) {
-        "highspeed", "train", "metro" -> train(kind)
+        "highspeed" -> highSpeedTrain()
+        "train", "metro" -> train(kind)
         "plane" -> { path { moveTo(p(3f,13f).x,p(3f,13f).y);lineTo(p(10f,11f).x,p(10f,11f).y);lineTo(p(13f,3f).x,p(13f,3f).y);lineTo(p(16f,4f).x,p(16f,4f).y);lineTo(p(15f,11f).x,p(15f,11f).y);lineTo(p(21f,14f).x,p(21f,14f).y);lineTo(p(20f,17f).x,p(20f,17f).y);lineTo(p(14f,15f).x,p(14f,15f).y);lineTo(p(10f,21f).x,p(10f,21f).y);lineTo(p(8f,20f).x,p(8f,20f).y);lineTo(p(10f,14f).x,p(10f,14f).y);close() } }
         "coach", "bus" -> bus(kind == "coach")
+        "bus_card", "metro_card" -> transitCard(kind == "metro_card")
         "ship", "ferry" -> ship(kind == "ferry")
         "taxi", "ride", "rental" -> car(kind)
         "bicycle" -> bicycle(false)
@@ -95,8 +103,18 @@ private class EverydayIconPainter(
         "toll", "etc" -> { line(3f,8f,21f,8f,accent,2f);line(6f,8f,6f,21f);line(18f,8f,18f,21f);rect(8f,4f,8f,6f,pale,1f,true);if(kind=="etc") text("ETC",12f,8.5f,3.4f) else {circle(12f,15f,3f,pale,true);text("¥",12f,17f,5f)} }
         "inspection" -> { car("ride");circle(18f,7f,4f,Color(0xFFF8FAFC),true);line(16f,7f,17.5f,8.5f,accent,1.8f);line(17.5f,8.5f,20.5f,5.5f,accent,1.8f) }
         "repair", "service" -> { car("ride");line(5f,20f,18f,7f,accent,2.2f);circle(5f,20f,2f,pale,true);if(kind=="service") circle(18f,7f,2.5f,pale,true); Unit }
-        "change_fee" -> { ticket(false);arc(205f,245f,5f,2f,14f,14f,accent,1.8f);path(accent){moveTo(p(18f,4f).x,p(18f,4f).y);lineTo(p(21f,8f).x,p(21f,8f).y);lineTo(p(16f,8f).x,p(16f,8f).y);close()} }
-        "refund_fee" -> { ticket(false);text("¥",12f,15f,5f);arc(30f,230f,3f,2f,14f,14f,accent,1.8f);path(accent){moveTo(p(4f,5f).x,p(4f,5f).y);lineTo(p(8f,3f).x,p(8f,3f).y);lineTo(p(7f,8f).x,p(7f,8f).y);close()} }
+        "change_fee" -> {
+            ticket(false)
+            arc(205f,245f,5f,2f,14f,14f,accent,1.8f)
+            path(accent){moveTo(p(18f,4f).x,p(18f,4f).y);lineTo(p(21f,8f).x,p(21f,8f).y);lineTo(p(16f,8f).x,p(16f,8f).y);close()}
+            line(11f,10f,16f,10f,ink,.9f);line(11f,14f,15f,14f,ink,.9f)
+        }
+        "refund_fee" -> {
+            ticket(false)
+            circle(16.5f,15.5f,3.2f,Color(0xFFF8FAFC),true);text("¥",16.5f,17.2f,4.2f)
+            arc(30f,230f,2.5f,1.5f,14f,14f,accent,1.8f)
+            path(accent){moveTo(p(4f,4.5f).x,p(4f,4.5f).y);lineTo(p(8f,2.5f).x,p(8f,2.5f).y);lineTo(p(7f,7.5f).x,p(7f,7.5f).y);close()}
+        }
         "hotel" -> building("H", 4)
         "homestay" -> house(false)
         "hostel" -> { house(true);line(7f,13f,17f,13f);line(12f,9f,12f,18f) }
@@ -428,8 +446,16 @@ private class EverydayIconPainter(
         "stove" -> { rect(3f,7f,18f,13f,pale,2f,true);repeat(2){i->circle(8f+i*8f,12f,3f,Color.Transparent,true);circle(8f+i*8f,12f,1.2f,accent)};repeat(3){i->line(6f+i*6f,20f,6f+i*6f,22f,ink,1.4f)} }
         "scraper" -> { line(17f,3f,12f,13f,ink,2f);path {moveTo(p(5f,12f).x,p(5f,12f).y);lineTo(p(14f,12f).x,p(14f,12f).y);lineTo(p(12f,21f).x,p(12f,21f).y);lineTo(p(7f,21f).x,p(7f,21f).y);close()};repeat(3){i->line(7f+i*2.3f,15f,7f+i*2.3f,19f,accent,.8f)} }
         "cutlery" -> { line(4f,4f,4f,10f,ink,1f);line(7f,4f,7f,10f,ink,1f);line(10f,4f,10f,10f,ink,1f);line(7f,10f,7f,21f,accent,1.8f);line(16f,3f,16f,21f,ink,1.8f);arc(180f,180f,12f,3f,8f,9f,accent,1.4f);line(21f,4f,21f,21f,accent,1.8f) }
-        "special" -> squareSymbol("★", 10f)
-        "other" -> squareSymbol("other", 3.3f)
+        "special" -> {
+            rect(3f, 3f, 18f, 18f, accent, 2f)
+            rect(3f, 3f, 18f, 18f, ink.copy(alpha = .62f), 2f, true)
+            text("★", 12f, 16f, 10f, android.graphics.Color.WHITE)
+        }
+        "other" -> {
+            rect(3f, 3f, 18f, 18f, Color(0xFF4B7DD2).copy(alpha = .12f), 2f)
+            rect(3f, 3f, 18f, 18f, Color(0xFF4B7DD2), 2f, true)
+            text("★", 12f, 16f, 10f, android.graphics.Color.rgb(75, 125, 210))
+        }
         "other_tool" -> { rect(3f,3f,18f,18f,Color.Transparent,2f,true);line(7f,18f,18f,7f,accent,2.4f);arc(70f,230f,13f,2f,8f,8f,ink,1.8f);circle(7f,18f,2f,pale,true) }
         else -> squareSymbol("+")
     }
@@ -506,8 +532,57 @@ private class EverydayIconPainter(
         else -> { path(Color(0xFFB77A69)){moveTo(p(5f,8f).x,p(5f,8f).y);cubicTo(p(10f,2f).x,p(10f,2f).y,p(20f,8f).x,p(20f,8f).y,p(18f,15f).x,p(18f,15f).y);cubicTo(p(15f,22f).x,p(15f,22f).y,p(4f,19f).x,p(4f,19f).y,p(5f,8f).x,p(5f,8f).y);close()};line(18f,15f,22f,20f,Color(0xFFFFE9D3),3f);circle(22f,20f,2f,Color(0xFFFFE9D3),true) }
     }
 
-    private fun train(kind: String) { rect(5f,3f,14f,16f,pale,3f,true);rect(7f,6f,10f,6f,accent.copy(alpha=.35f),1f,true);line(8f,19f,5f,23f);line(16f,19f,19f,23f);line(7f,22f,17f,22f);circle(9f,16f,1f,ink);circle(15f,16f,1f,ink);if(kind=="highspeed") path(accent){moveTo(p(5f,14f).x,p(5f,14f).y);lineTo(p(2f,17f).x,p(2f,17f).y);lineTo(p(5f,17f).x,p(5f,17f).y);close()} else if(kind=="metro") text("M",12f,11f,5f) }
-    private fun bus(coach: Boolean) { rect(3f,5f,18f,14f,pale,3f,true);rect(5f,7f,14f,6f,accent.copy(alpha=.28f),1f,true);repeat(if(coach)3 else 4){i->line(8f+i*3f,7f,8f+i*3f,13f)};circle(7f,19f,2f,ink);circle(17f,19f,2f,ink) }
+    private fun highSpeedTrain() {
+        val body = Path().apply {
+            moveTo(p(2f,15f).x,p(2f,15f).y);lineTo(p(5f,8f).x,p(5f,8f).y)
+            lineTo(p(17f,8f).x,p(17f,8f).y);cubicTo(p(20f,9f).x,p(20f,9f).y,p(22f,12f).x,p(22f,12f).y,p(22f,15f).x,p(22f,15f).y)
+            lineTo(p(20f,18f).x,p(20f,18f).y);lineTo(p(3f,18f).x,p(3f,18f).y);close()
+        }
+        scope.drawPath(body,pale);scope.drawPath(body,ink,style=Stroke(1.2f*u,cap=StrokeCap.Round))
+        repeat(4){i->rect(6f+i*3.4f,10f,2.4f,3.1f,accent.copy(alpha=.4f),.7f,true)}
+        line(3f,15.5f,21f,15.5f,accent,1.8f);line(2f,21f,22f,21f,ink,1.5f)
+        repeat(2){i->circle(8f+i*9f,19f,1.4f,ink)}
+    }
+    private fun train(kind: String) {
+        if (kind == "metro") arc(180f,180f,3f,1f,18f,20f,accent,1.5f)
+        rect(5f,3f,14f,16f,pale,3f,true);rect(7f,6f,10f,6f,accent.copy(alpha=.35f),1f,true)
+        line(8f,19f,5f,23f);line(16f,19f,19f,23f);line(7f,22f,17f,22f)
+        circle(9f,16f,1f,ink);circle(15f,16f,1f,ink)
+        if(kind=="metro") text("M",12f,11f,5f) else {
+            repeat(3){i->line(9f+i*3f,7f,9f+i*3f,11f,ink,.75f)}
+            line(8f,14f,16f,14f,accent,1.2f)
+        }
+    }
+    private fun bus(coach: Boolean) {
+        if (coach) {
+            val body = Path().apply {
+                moveTo(p(3f,8f).x,p(3f,8f).y);lineTo(p(18f,6f).x,p(18f,6f).y)
+                cubicTo(p(21f,7f).x,p(21f,7f).y,p(22f,11f).x,p(22f,11f).y,p(21f,17f).x,p(21f,17f).y)
+                lineTo(p(4f,17f).x,p(4f,17f).y);close()
+            }
+            scope.drawPath(body,pale);scope.drawPath(body,ink,style=Stroke(1.2f*u,cap=StrokeCap.Round))
+            repeat(3){i->rect(6f+i*4.2f,8f,3.2f,4.5f,accent.copy(alpha=.3f),.7f,true)}
+            rect(6f,14f,10f,2.5f,Color(0xFFF8FAFC),.4f,true);line(16f,14f,20f,14f,accent,1.2f)
+        } else {
+            rect(3f,5f,18f,14f,pale,3f,true);rect(5f,7f,14f,6f,accent.copy(alpha=.28f),1f,true)
+            repeat(4){i->line(7f+i*3.2f,7f,7f+i*3.2f,13f)}
+            rect(16f,13f,3f,6f,Color(0xFFF8FAFC),.5f,true);line(5f,15f,14f,15f,accent,1.2f)
+        }
+        circle(7f,19f,2f,ink);circle(17f,19f,2f,ink)
+    }
+    private fun transitCard(metro: Boolean) {
+        rect(2f,4f,20f,16f,Color(0xFFF8FAFC),2.2f,true)
+        rect(4f,6f,5f,4f,accent.copy(alpha=.38f),.7f,true)
+        repeat(2){i->line(5f+i*2f,6f,5f+i*2f,10f,ink,.55f)}
+        if (metro) {
+            arc(180f,180f,11f,7f,8f,10f,accent,1.5f);text("M",15f,15f,5.5f)
+            line(11f,17f,19f,17f,ink,1f)
+        } else {
+            rect(11f,8f,9f,7f,pale,1.5f,true);rect(12.5f,9f,6f,2.5f,accent.copy(alpha=.35f),.5f,true)
+            circle(13f,15f,1f,ink);circle(18f,15f,1f,ink)
+        }
+        line(4f,18f,9f,18f,accent,1.2f)
+    }
     private fun ship(ferry: Boolean) { path {moveTo(p(3f,12f).x,p(3f,12f).y);lineTo(p(21f,12f).x,p(21f,12f).y);lineTo(p(17f,19f).x,p(17f,19f).y);lineTo(p(7f,19f).x,p(7f,19f).y);close()};rect(8f,6f,8f,6f,pale,1f,true);if(ferry) rect(10f,2f,4f,5f,accent.copy(alpha=.35f),1f,true) else {line(12f,6f,12f,2f);path(accent.copy(alpha=.4f)){moveTo(p(12f,2f).x,p(12f,2f).y);lineTo(p(18f,5f).x,p(18f,5f).y);lineTo(p(12f,5f).x,p(12f,5f).y);close()}};repeat(2){i->arc(190f,150f,3f+i*10f,19f,9f,4f,Color(0xFF5CAFD0),1.2f)} }
     private fun car(kind: String) { path {moveTo(p(3f,13f).x,p(3f,13f).y);lineTo(p(6f,8f).x,p(6f,8f).y);lineTo(p(17f,8f).x,p(17f,8f).y);lineTo(p(21f,13f).x,p(21f,13f).y);lineTo(p(20f,18f).x,p(20f,18f).y);lineTo(p(4f,18f).x,p(4f,18f).y);close()};line(7f,9f,6f,13f);line(17f,9f,19f,13f);circle(7f,18f,2f,ink);circle(17f,18f,2f,ink);when(kind){"taxi"->rect(9f,5f,6f,4f,accent.copy(alpha=.4f),1f,true);"ride"->circle(12f,12f,2f,accent.copy(alpha=.45f));"rental"->{circle(18f,5f,3f,Color(0xFFF8FAFC),true);line(16f,5f,21f,5f,accent,1.5f);line(20f,5f,20f,8f)}} }
     private fun bicycle(scooter: Boolean) { circle(6f,17f,4f,Color.Transparent,true);circle(18f,17f,4f,Color.Transparent,true);if(scooter){line(6f,17f,16f,17f,accent,2f);line(16f,17f,14f,5f);line(12f,5f,17f,5f)}else{line(6f,17f,10f,10f,accent,1.5f);line(10f,10f,14f,17f,accent,1.5f);line(14f,17f,6f,17f,accent,1.5f);line(10f,10f,17f,10f);line(17f,10f,18f,17f);line(9f,7f,12f,7f)} }

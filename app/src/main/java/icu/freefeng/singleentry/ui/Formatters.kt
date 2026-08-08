@@ -1,5 +1,7 @@
 package icu.freefeng.singleentry.ui
 
+import icu.freefeng.singleentry.data.EntryType
+import icu.freefeng.singleentry.data.LedgerEntry
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.DecimalFormat
@@ -127,3 +129,19 @@ fun timeOnDay(day: Long): Long {
     selected.set(Calendar.SECOND, now.get(Calendar.SECOND))
     return selected.timeInMillis
 }
+
+/**
+ * Keeps a day's money flow easy to scan: income first, then expenses, with
+ * notes after the actual transactions. Entries within the same section keep
+ * the familiar newest-first ordering.
+ */
+fun orderDailyLedgerEntries(entries: List<LedgerEntry>): List<LedgerEntry> =
+    entries.sortedWith(
+        compareBy<LedgerEntry> {
+            when (it.type) {
+                EntryType.INCOME -> 0
+                EntryType.EXPENSE -> 1
+                EntryType.NOTE -> 2
+            }
+        }.thenByDescending { it.timestamp }
+    )

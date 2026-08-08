@@ -237,6 +237,8 @@ object SharedBillManager {
         put("category", entry.category)
         put("incomeSource", entry.incomeSource ?: JSONObject.NULL)
         put("placeName", entry.placeName ?: JSONObject.NULL)
+        put("routeOrigin", entry.routeOrigin ?: JSONObject.NULL)
+        put("routeDestination", entry.routeDestination ?: JSONObject.NULL)
         put("note", entry.note)
         put("timestamp", entry.timestamp)
     }
@@ -248,6 +250,8 @@ object SharedBillManager {
         category = json.optString("category", "other"),
         incomeSource = json.optString("incomeSource").takeIf { it.isNotBlank() && it != "null" },
         placeName = json.optString("placeName").takeIf { it.isNotBlank() && it != "null" },
+        routeOrigin = json.optString("routeOrigin").takeIf { it.isNotBlank() && it != "null" },
+        routeDestination = json.optString("routeDestination").takeIf { it.isNotBlank() && it != "null" },
         note = json.optString("note", "").take(300),
         timestamp = json.getLong("timestamp")
     )

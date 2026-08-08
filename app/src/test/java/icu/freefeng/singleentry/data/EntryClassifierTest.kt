@@ -11,11 +11,16 @@ class EntryClassifierTest {
             defaultCategories.take(7).map { it.value }
         )
         assertEquals(
-            listOf("entertainment", "invoice_reimbursement", "other"),
-            defaultIncomeSources.takeLast(3).map { it.value }
+            defaultIncomeSources.map { it.label.length }.sorted(),
+            defaultIncomeSources.map { it.label.length }
         )
+        assertEquals(false, defaultIncomeSources.any { it.value == "part_time" })
+        assertEquals(true, defaultIncomeSources.any { it.value == "second_hand" })
         assertEquals("invoice_reimbursement", EntryClassifier.classifyIncome("差旅报销款"))
         assertEquals("entertainment", EntryClassifier.classifyIncome("娱乐收入"))
+        assertEquals("salary", EntryClassifier.classifyIncome("周末兼职工资"))
+        assertEquals("second_hand", EntryClassifier.classifyIncome("闲鱼卖出二手键盘"))
+        assertEquals("工资", incomeSourceOf("part_time")?.label)
     }
 
     @Test
@@ -55,6 +60,8 @@ class EntryClassifierTest {
         assertEquals("utilities", EntryClassifier.classifyExpense("七月水电费"))
         assertEquals("housing", EntryClassifier.classifyExpense("本月房租"))
         assertEquals("express", EntryClassifier.classifyExpense("寄件快递费"))
+        assertEquals("express", EntryClassifier.classifyExpense("冰箱运费"))
+        assertEquals("express", EntryClassifier.classifyExpense("顺丰快递"))
         assertEquals("souvenir", EntryClassifier.classifyExpense("旅行纪念品"))
         assertEquals("accessories", EntryClassifier.classifyExpense("买了一对耳环"))
         assertEquals("hat", EntryClassifier.classifyExpense("渔夫帽"))

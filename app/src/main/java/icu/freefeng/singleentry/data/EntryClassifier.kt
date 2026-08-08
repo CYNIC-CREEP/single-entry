@@ -80,11 +80,11 @@ object EntryClassifier {
     )
 
     private val incomeRules = linkedMapOf(
-        "salary" to listOf("工资", "薪资", "薪水"),
-        "part_time" to listOf("兼职", "劳务"),
+        "salary" to listOf("工资", "薪资", "薪水", "兼职", "劳务"),
         "tutoring" to listOf("家教", "补课"),
         "lottery" to listOf("彩票", "体彩", "中奖"),
         "scholarship" to listOf("奖学金", "助学金"),
+        "second_hand" to listOf("二手", "闲鱼卖", "转转卖", "转卖", "出售闲置", "旧物出售", "卖旧", "卖出"),
         "refund" to listOf("退款", "退货", "返现"),
         "gift" to listOf("红包", "礼金", "转账"),
         "investment" to listOf("理财", "利息", "投资", "分红", "基金"),
@@ -95,6 +95,7 @@ object EntryClassifier {
 
     fun classifyExpense(text: String): String {
         val normalized = text.lowercase()
+        if (looksLikeExpressShippingCharge(normalized)) return "express"
         if (looksLikePreparedDish(normalized)) return "meal"
         return classify(normalized, expenseRules) ?: "other"
     }
@@ -114,5 +115,10 @@ object EntryClassifier {
         "辣椒炒肉", "青椒肉丝", "番茄炒蛋", "西红柿炒蛋", "牛肉面", "鸡蛋面", "番茄面",
         "炒肉", "炒蛋", "炒饭", "炒面", "炒菜", "盖浇饭", "盖饭", "红烧", "黄焖",
         "水煮", "清蒸", "凉拌", "炖肉", "烤肉", "烧肉", "汤面", "拌面"
+    ).any(text::contains)
+
+    private fun looksLikeExpressShippingCharge(text: String): Boolean = listOf(
+        "运费", "快递", "快递费", "邮费", "寄件费", "寄件", "邮寄",
+        "京东快递", "菜鸟快递", "德邦快递", "顺丰快递", "顺丰速运"
     ).any(text::contains)
 }

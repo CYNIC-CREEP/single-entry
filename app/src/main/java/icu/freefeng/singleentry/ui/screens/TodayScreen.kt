@@ -73,6 +73,7 @@ import icu.freefeng.singleentry.ui.isCurrentMonth
 import icu.freefeng.singleentry.ui.isCurrentWeek
 import icu.freefeng.singleentry.ui.isToday
 import icu.freefeng.singleentry.ui.monthKey
+import icu.freefeng.singleentry.ui.orderDailyLedgerEntries
 import kotlinx.coroutines.launch
 
 @Composable
@@ -194,8 +195,7 @@ private fun TodayHome(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val todayEntries = remember(entries) {
-        entries.filter { isToday(it.timestamp) }
-            .sortedWith(compareByDescending<LedgerEntry> { it.type == EntryType.NOTE }.thenByDescending { it.timestamp })
+        orderDailyLedgerEntries(entries.filter { isToday(it.timestamp) })
     }
     val todayLabelParts = dateTitle().split(" ", limit = 2)
     val todayDate = todayLabelParts.firstOrNull().orEmpty()

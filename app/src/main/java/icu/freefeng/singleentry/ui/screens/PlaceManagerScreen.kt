@@ -64,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -202,7 +203,11 @@ fun PlaceManagerScreen(
                     currentPage = pagerState.currentPage,
                     onSelect = { index -> scope.launch { pagerState.animateScrollToPage(index) } }
                 )
-                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                // The list has a small elastic edge translation. Clip its viewport so
+                // an upward pull cannot paint the first row (or its shadow) across the
+                // fixed place-type cards above it. The alphabet rail remains anchored
+                // in this viewport and therefore does not move with the list content.
+                Box(modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
                     HorizontalPager(
                         state = pagerState,
                         modifier = Modifier.fillMaxSize(),

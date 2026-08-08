@@ -9,6 +9,8 @@ object EntryDuplicateDetector {
         entry.amountCents.toString(),
         entry.timestamp.toString(),
         entry.placeName.orEmpty().trim().lowercase(Locale.ROOT),
+        entry.routeOrigin.orEmpty().trim().lowercase(Locale.ROOT),
+        entry.routeDestination.orEmpty().trim().lowercase(Locale.ROOT),
         entry.note.trim().lowercase(Locale.ROOT)
     ).joinToString("\u0000")
 

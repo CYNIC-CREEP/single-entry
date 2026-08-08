@@ -70,11 +70,48 @@ class MultiLevelCategoriesTest {
     @Test
     fun everyGroupListsShortLabelsBeforeLongLabels() {
         defaultMultiExpenseGroups.forEach { group ->
-            val items = if (group.id == "subscriptions") group.items.drop(2) else group.items
+            val items = when (group.id) {
+                "subscriptions" -> group.items.drop(2)
+                "travel" -> group.items.drop(6)
+                else -> group.items
+            }
             val lengths = items.map { it.label.length }
             assertEquals(lengths.sorted(), lengths)
         }
         assertEquals(listOf("GPT订阅", "API调用"), multiExpenseGroupOf("subscriptions")?.items?.take(2)?.map { it.label })
+        assertEquals(
+            listOf("地铁", "公交", "火车", "高铁", "飞机", "客车"),
+            multiExpenseGroupOf("travel")?.items?.take(6)?.map { it.label }
+        )
+    }
+
+    @Test
+    fun shippingAndTravelLabelsUseTheNewNamesWithoutBreakingLegacyEntries() {
+        listOf("京东快递", "菜鸟快递", "德邦快递", "顺丰快递", "冰箱运费").forEach { text ->
+            assertEquals(text, "multi:misc:快递运费", classifyMultiExpense(text))
+        }
+        assertEquals(
+            listOf("multi:misc:快递运费"),
+            classifyMultiExpenseLeaves("冰箱运费")
+        )
+        assertEquals("multi:misc:快递运费", singleCategoryToMultiExpense("express"))
+
+        assertEquals("multi:travel:地铁", classifyMultiExpense("轻轨通勤"))
+        assertEquals("multi:travel:公交", classifyMultiExpense("乘公交车"))
+        assertEquals("multi:travel:火车", classifyMultiExpense("火车票"))
+        assertEquals("multi:travel:高铁", classifyMultiExpense("高铁票"))
+        assertEquals("multi:travel:飞机", classifyMultiExpense("飞机票"))
+        assertEquals("multi:travel:客车", classifyMultiExpense("客车票"))
+        assertEquals("multi:travel:改签费", classifyMultiExpense("高铁改签手续费"))
+        assertEquals("multi:travel:退票费", classifyMultiExpense("火车退票手续费"))
+        assertEquals("multi:travel:公交卡", classifyMultiExpense("公交卡充值"))
+        assertEquals("multi:travel:地铁卡", classifyMultiExpense("地铁卡充值"))
+
+        assertEquals("multi:travel:高铁", multiExpenseItemOf("multi:travel:高铁票")?.id)
+        assertEquals("multi:travel:火车", multiExpenseItemOf("multi:travel:火车票")?.id)
+        assertEquals("multi:travel:飞机", multiExpenseItemOf("multi:travel:飞机票")?.id)
+        assertEquals("multi:travel:客车", multiExpenseItemOf("multi:travel:客车票")?.id)
+        assertEquals("multi:travel:退票费", multiExpenseItemOf("multi:travel:退款手续费")?.id)
     }
 
     @Test
@@ -94,7 +131,11 @@ class MultiLevelCategoriesTest {
             assertNotNull("${item.label} should be recognizable", classifyMultiExpense(item.label))
         }
         defaultCategories.filter { it.value != "income" }.forEach { category ->
-            assertNotNull(category.value, multiExpenseGroupIdOfCategory(singleCategoryToMultiExpense(category.value)))
+            val mapped = singleCategoryToMultiExpense(category.value)
+            assertNotNull(
+                category.value,
+                multiExpenseGroupIdOfCategory(mapped) ?: multiExpenseItemOf(mapped)?.groupId
+            )
         }
     }
 
@@ -116,7 +157,7 @@ class MultiLevelCategoriesTest {
         assertEquals("multi:travel:共享电车", classifyMultiExpense("哈啰电单车骑行"))
         assertEquals("multi:travel:共享电车", classifyMultiExpense("青桔骑行"))
         assertEquals("multi:travel:改签费", classifyMultiExpense("高铁改签手续费"))
-        assertEquals("multi:travel:退款手续费", classifyMultiExpense("飞机退票手续费"))
+        assertEquals("multi:travel:退票费", classifyMultiExpense("飞机退票手续费"))
         assertEquals("multi:pets:罐头", classifyMultiExpense("猫罐头"))
         assertEquals("multi:subscriptions:API调用", classifyMultiExpense("OpenAI API Token支出"))
         assertEquals("multi:subscriptions:API调用", classifyMultiExpense("token费用 18.50"))

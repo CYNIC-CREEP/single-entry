@@ -83,6 +83,7 @@ import icu.freefeng.singleentry.ui.isSameDay
 import icu.freefeng.singleentry.ui.monthBookLabel
 import icu.freefeng.singleentry.ui.monthKey
 import icu.freefeng.singleentry.ui.monthTitle
+import icu.freefeng.singleentry.ui.orderDailyLedgerEntries
 import icu.freefeng.singleentry.ui.moveDay
 import icu.freefeng.singleentry.ui.relativeDayLabel
 import icu.freefeng.singleentry.ui.timeOnDay
@@ -164,8 +165,7 @@ fun LedgerManagerScreen(
     var markingEntry by remember { mutableStateOf<LedgerEntry?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     val dayEntries = remember(entries, selectedDay) {
-        entries.filter { isSameDay(it.timestamp, selectedDay) }
-            .sortedWith(compareByDescending<LedgerEntry> { it.type == EntryType.NOTE }.thenByDescending { it.timestamp })
+        orderDailyLedgerEntries(entries.filter { isSameDay(it.timestamp, selectedDay) })
     }
     val expense = dayEntries.filter { it.type == EntryType.EXPENSE }.sumOf { it.amountCents }
     val income = dayEntries.filter { it.type == EntryType.INCOME }.sumOf { it.amountCents }
@@ -737,7 +737,7 @@ private fun MonthlyArchiveScreen(
                             )
                         }
                     }
-                    itemsIndexed(dayEntries.sortedByDescending { it.timestamp }, key = { _, entry -> entry.id }) { _, entry ->
+                    itemsIndexed(orderDailyLedgerEntries(dayEntries), key = { _, entry -> entry.id }) { _, entry ->
                         LedgerEntryRow(
                             entry = entry,
                             showSpecificTime = preferences.showSpecificTime,

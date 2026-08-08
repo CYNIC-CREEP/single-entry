@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import icu.freefeng.singleentry.data.EntryType
 import icu.freefeng.singleentry.data.LedgerEntry
 import icu.freefeng.singleentry.data.categoryOf
+import icu.freefeng.singleentry.data.canonicalIncomeSource
 import icu.freefeng.singleentry.data.incomeSourceOf
 import icu.freefeng.singleentry.data.isMultiExpenseCategory
 
@@ -548,12 +549,19 @@ internal fun CuteMarkerIcon(
                 circle(12f, 12f, 1f, palette.accent)
                 face(12f, 16f, .55f)
             }
-            "income:part_time" -> {
-                rr(5.2f, 8.2f, 13.6f, 10.5f, radius = 2.5f)
-                circle(8f, 8f, 3.5f, palette.accent)
-                line(8f, 8f, 8f, 5.9f, palette.cream, .8f)
-                line(8f, 8f, 9.6f, 9f, palette.cream, .8f)
-                face(13.3f, 14.4f, .62f)
+            "income:second_hand" -> {
+                val tag = Path().apply {
+                    moveTo(point(5f, 9f).x, point(5f, 9f).y)
+                    lineTo(point(11f, 4.5f).x, point(11f, 4.5f).y)
+                    lineTo(point(19f, 12.5f).x, point(19f, 12.5f).y)
+                    lineTo(point(12.5f, 19f).x, point(12.5f, 19f).y)
+                    close()
+                }
+                drawPath(tag, palette.main)
+                circle(10.7f, 8.4f, 1.45f, palette.cream)
+                line(12.3f, 12.2f, 16.1f, 12.2f, palette.accent, 1.1f)
+                line(12.3f, 14.8f, 15.1f, 14.8f, palette.cream, .9f)
+                face(11.8f, 16.8f, .4f)
             }
             "income:tutoring" -> {
                 rr(5f, 7f, 14f, 11f, radius = 2.2f)
@@ -649,13 +657,13 @@ internal fun CuteMarkerIcon(
 
 internal fun cuteMarkerKey(entry: LedgerEntry): String = when (entry.type) {
     EntryType.EXPENSE -> "expense:${entry.category}"
-    EntryType.INCOME -> "income:${entry.incomeSource ?: "income"}"
+    EntryType.INCOME -> "income:${canonicalIncomeSource(entry.incomeSource) ?: "income"}"
     EntryType.NOTE -> "note"
 }
 
 internal fun expenseCuteMarkerKey(value: String): String = "expense:$value"
 
-internal fun incomeCuteMarkerKey(value: String): String = "income:$value"
+internal fun incomeCuteMarkerKey(value: String): String = "income:${canonicalIncomeSource(value)}"
 
 private data class CutePalette(
     val background: Color,

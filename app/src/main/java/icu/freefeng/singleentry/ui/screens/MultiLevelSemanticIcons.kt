@@ -15,7 +15,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 internal val newSemanticLeafKinds = setOf(
     "cat_food","dog_food","pet_treat","cat_litter","scratch_board","pet_leash","pet_bed","pet_toy","pet_bone","pet_wand","pet_disc","pet_syringe","pet_neuter","pet_bath","pet_boarding","receipt",
     "insurance","car_insurance","life_insurance","medical_insurance","accident_insurance","stock_chart","fund_chart","crypto_coin","wealth","currency_exchange","wallet",
-    "digital_collectible","donation","charity","crowdfunding","fine","late_fee","compensation","reserve_fund","memo_expense","missed_entry",
+    "digital_collectible","donation","charity","crowdfunding","fine","late_fee","compensation","reserve_fund","memo_expense","missed_entry","shipping_fee",
     "movie_ticket","stage_ticket","concert","theater_masks","microphone","dice","escape_lock","script_book","arcade","internet_cafe","pc_game","chess","billiards","lottery_ticket","double_ball","lotto_balls","mobile_game","game_box","cartridge","anime","figurine","model_kit","building_blocks"
 )
 
@@ -92,6 +92,18 @@ internal fun DrawScope.drawNewSemanticLeafIcon(kind: String, accent: Color, ink:
             "reserve_fund" -> { rect(4f,7f,16f,13f,pale,2f,true);circle(12f,13f,4f,Color.Transparent,true);line(12f,10f,12f,16f,accent);line(9f,13f,15f,13f,accent);rect(8f,3f,8f,5f,accent.copy(alpha=.3f),1f,true) }
             "memo_expense" -> { rect(5f,3f,14f,18f,Color(0xFFF8FAFC),1f,true);line(8f,8f,16f,8f,accent);line(8f,12f,16f,12f);line(8f,16f,13f,16f);circle(18f,19f,3f,accent.copy(alpha=.35f),true);text("¥",18f,20.5f,3f) }
             "missed_entry" -> { rect(5f,4f,14f,16f,pale,1f,true);line(8f,9f,16f,9f);line(8f,13f,14f,13f);circle(18f,18f,3f,accent.copy(alpha=.35f),true);text("+",18f,20f,5f) }
+            "shipping_fee" -> {
+                val box = Path().apply {
+                    moveTo(p(4f,9f).x,p(4f,9f).y);lineTo(p(12f,5f).x,p(12f,5f).y)
+                    lineTo(p(20f,9f).x,p(20f,9f).y);lineTo(p(20f,19f).x,p(20f,19f).y)
+                    lineTo(p(12f,22f).x,p(12f,22f).y);lineTo(p(4f,19f).x,p(4f,19f).y);close()
+                }
+                drawPath(box,Color(0xFFE6B56D).copy(alpha=.5f));drawPath(box,ink,style=Stroke(1.25f*u,cap=StrokeCap.Round))
+                line(4f,9f,12f,13f,accent,1.3f);line(20f,9f,12f,13f,accent,1.3f);line(12f,13f,12f,22f,ink,1f)
+                line(9f,6.5f,17f,10.5f,Color(0xFFFFF3D6),2.2f)
+                circle(18.5f,5.5f,4f,Color(0xFFF8FAFC),true);text("¥",18.5f,7.2f,4.5f)
+                repeat(3){i->line(1f,12f+i*3f,4f,12f+i*3f,accent,1.1f)}
+            }
             "movie_ticket" -> { ticket();text("▶",12f,14.5f,4.5f) }
             "stage_ticket" -> { ticket();arc(180f,180f,8f,8f,8f,8f,accent,1.4f);line(8f,13f,16f,13f) }
             "concert" -> { circle(9f,17f,3f,pale,true);line(11f,15f,16f,5f,accent,2f);line(16f,5f,20f,5f);line(19f,5f,19f,14f,accent,2f);circle(18f,16f,3f,pale,true) }

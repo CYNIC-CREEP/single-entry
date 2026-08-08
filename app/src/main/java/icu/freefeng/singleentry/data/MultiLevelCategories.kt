@@ -31,8 +31,11 @@ private fun section(vararg labels: String): List<String> = labels.toList()
 
 private fun orderMultiExpenseLabels(groupId: String, labels: List<String>): List<String> {
     val stableLengthOrder = labels.sortedBy(String::length)
-    if (groupId != "subscriptions") return stableLengthOrder
-    val pinned = listOf("GPT订阅", "API调用")
+    val pinned = when (groupId) {
+        "subscriptions" -> listOf("GPT订阅", "API调用")
+        "travel" -> listOf("地铁", "公交", "火车", "高铁", "飞机", "客车")
+        else -> return stableLengthOrder
+    }
     return pinned.mapNotNull { label -> labels.firstOrNull { it == label } } +
         stableLengthOrder.filterNot { it in pinned }
 }
@@ -102,12 +105,12 @@ val defaultMultiExpenseGroups: List<MultiExpenseGroup> = listOf(
         section("理发", "美甲", "美容", "烫染", "特殊服饰")
     )),
     MultiExpenseGroup("travel", "出行旅游", "travel", listOf(
-        section("高铁票", "飞机票", "客车票", "火车票", "船票"),
+        section("地铁", "公交", "火车", "高铁", "飞机", "客车", "船票"),
         section("出租车", "网约车", "租车费", "渡轮"),
         section("公交卡", "地铁卡", "共享单车", "共享电车"),
         section("汽油费", "充电费", "洗车费", "停车费"),
         section("过路费", "ETC", "年检费", "修车费", "车保养"),
-        section("改签费", "退款手续费"),
+        section("改签费", "退票费"),
         section("酒店", "民宿", "青旅"),
         section("门票", "缆车", "游乐园票", "水上乐园"),
         section("纪念品", "特产", "免税品", "旅游团费", "其他旅费")
@@ -186,6 +189,7 @@ val defaultMultiExpenseGroups: List<MultiExpenseGroup> = listOf(
         section("软件买断", "其他订阅")
     )),
     MultiExpenseGroup("misc", "其他杂项", "misc", listOf(
+        section("快递运费"),
         section("数字藏品", "加密资产"),
         section("捐款", "水滴筹", "慈善"),
         section("罚款", "滞纳金", "赔偿"),
@@ -274,9 +278,19 @@ private val multiExpenseAliases: Map<String, List<String>> by lazy { mapOf(
     "祝福红包" to listOf("生日红包", "节日红包", "祝福红包", "微信祝福红包"),
     "网约车" to listOf("滴滴", "曹操出行", "T3出行"),
     "出租车" to listOf("打车"),
+    "地铁" to listOf("轻轨", "地铁票", "轨道交通"),
+    "公交" to listOf("公交车", "公共汽车", "巴士"),
+    "火车" to listOf("火车票", "列车票", "普速列车"),
+    "高铁" to listOf("高铁票", "动车票", "动车组"),
+    "飞机" to listOf("飞机票", "机票", "航班票"),
+    "客车" to listOf("客车票", "汽车票", "大巴票", "长途汽车"),
     "共享电车" to listOf("哈啰", "哈罗", "哈啰电单车", "哈啰助力车", "小遛", "小遛共享", "青桔", "青桔电单车", "青桔助力车"),
     "改签费" to listOf("改签手续费", "车票改签", "高铁改签", "火车改签", "飞机改签", "机票改签", "航班改签"),
-    "退款手续费" to listOf("退票手续费", "退款服务费", "退票费", "高铁退票", "火车退票", "飞机退票", "机票退票", "航班退票"),
+    "退票费" to listOf("退票手续费", "退款手续费", "退款服务费", "高铁退票", "火车退票", "飞机退票", "机票退票", "航班退票"),
+    "快递运费" to listOf(
+        "运费", "快递", "快递费", "邮费", "寄件费", "寄件", "邮寄",
+        "京东快递", "菜鸟快递", "德邦快递", "顺丰快递", "顺丰速运"
+    ),
     "碳酸饮料" to listOf("可乐", "雪碧", "芬达"),
     "特殊服饰" to listOf("COS服", "洛丽塔", "汉服"),
     "报名费" to listOf("CET4", "CET6", "四级报名", "六级报名", "雅思报名", "托福报名", "教师资格证", "教资报名"),
@@ -301,7 +315,12 @@ private val legacyMultiExpenseItemIds: Map<String, String> = mapOf(
     "multi:home_daily:抽纸" to "multi:home_daily:纸巾",
     "multi:fashion:球鞋" to "multi:fashion:鞋子",
     "multi:fashion:皮鞋" to "multi:fashion:鞋子",
-    "multi:fashion:凉鞋" to "multi:fashion:鞋子"
+    "multi:fashion:凉鞋" to "multi:fashion:鞋子",
+    "multi:travel:高铁票" to "multi:travel:高铁",
+    "multi:travel:火车票" to "multi:travel:火车",
+    "multi:travel:飞机票" to "multi:travel:飞机",
+    "multi:travel:客车票" to "multi:travel:客车",
+    "multi:travel:退款手续费" to "multi:travel:退票费"
 )
 
 /** Normalizes IDs written by older releases before they are compared or persisted again. */
@@ -359,6 +378,9 @@ private fun <T> applySavedOrder(source: List<T>, saved: List<String>, key: (T) -
 fun classifyMultiExpenseLeaves(text: String): List<String> {
     val normalized = text.trim().uppercase()
     if (normalized.isBlank()) return emptyList()
+    // Shipping is the paid service. Do not additionally tag the transported
+    // product (for example, "冰箱运费" must not also become "冰箱").
+    if (normalized.looksLikeExpressShippingCharge()) return listOf("multi:misc:快递运费")
     val preparedDish = normalized.looksLikePreparedDish()
     return allMultiExpenseItems.asSequence()
         .filterNot { item -> preparedDish && item.isRawIngredientLeaf() }
@@ -375,6 +397,12 @@ fun classifyMultiExpenseLeaves(text: String): List<String> {
 }
 
 private fun Int?.orEmptyLength(): Int = this ?: 0
+
+private fun String.looksLikeExpressShippingCharge(): Boolean =
+    listOf(
+        "运费", "快递", "快递费", "邮费", "寄件费", "寄件", "邮寄",
+        "京东快递", "菜鸟快递", "德邦快递", "顺丰快递", "顺丰速运"
+    ).any(::contains)
 
 /** Returns a stable `multi:` id and covers every leaf label supplied by the taxonomy. */
 fun classifyMultiExpense(text: String): String? {
@@ -473,29 +501,32 @@ private fun String.looksLikePreparedDish(): Boolean = listOf(
 ).any(::contains)
 
 /** Broad fallback used when a saved single-level choice has no literal leaf keyword. */
-fun singleCategoryToMultiExpense(category: String): String = multiExpenseGroupCategory(when (category) {
-    "meal" -> "meals"
-    "drink", "cake", "bread" -> "drinks"
-    "fruit" -> "fresh"
-    "grain", "seasoning", "snack", "junk_food", "shopping", "daily", "tissue", "consumables" ->
-        "groceries"
-    "household", "tools", "kitchenware", "tableware", "mending", "r18" ->
-        "home_daily"
-    "appliance", "furniture" -> "appliances"
-    "clothing", "hat", "shoes", "skincare", "makeup", "haircut", "accessories" ->
-        "fashion"
-    "transport", "express", "souvenir", "travel" -> "travel"
-    "digital", "digital_accessory", "mobile" -> "digital"
-    "medical", "health", "medicine", "health_supplement", "supplement", "fitness" -> "health"
-    "housing", "rent", "utilities", "agency_fee" -> "housing"
-    "red_packet", "gift", "social" -> "social"
-    "fun", "lottery", "entertainment" -> "entertainment"
-    "study", "stationery", "exam_registration" -> "study"
-    "pet" -> "pets"
-    "transaction_fee", "fee", "finance", "insurance" -> "finance"
-    "membership", "token", "vpn", "subscription" -> "subscriptions"
-    else -> "misc"
-})
+fun singleCategoryToMultiExpense(category: String): String {
+    if (category == "express") return "multi:misc:快递运费"
+    return multiExpenseGroupCategory(when (category) {
+        "meal" -> "meals"
+        "drink", "cake", "bread" -> "drinks"
+        "fruit" -> "fresh"
+        "grain", "seasoning", "snack", "junk_food", "shopping", "daily", "tissue", "consumables" ->
+            "groceries"
+        "household", "tools", "kitchenware", "tableware", "mending", "r18" ->
+            "home_daily"
+        "appliance", "furniture" -> "appliances"
+        "clothing", "hat", "shoes", "skincare", "makeup", "haircut", "accessories" ->
+            "fashion"
+        "transport", "souvenir", "travel" -> "travel"
+        "digital", "digital_accessory", "mobile" -> "digital"
+        "medical", "health", "medicine", "health_supplement", "supplement", "fitness" -> "health"
+        "housing", "rent", "utilities", "agency_fee" -> "housing"
+        "red_packet", "gift", "social" -> "social"
+        "fun", "lottery", "entertainment" -> "entertainment"
+        "study", "stationery", "exam_registration" -> "study"
+        "pet" -> "pets"
+        "transaction_fee", "fee", "finance", "insurance" -> "finance"
+        "membership", "token", "vpn", "subscription" -> "subscriptions"
+        else -> "misc"
+    })
+}
 
 private fun String.containsMultiKeyword(keyword: String): Boolean {
     val target = keyword.trim().uppercase()

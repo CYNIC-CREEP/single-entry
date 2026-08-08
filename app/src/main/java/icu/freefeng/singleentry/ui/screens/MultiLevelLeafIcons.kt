@@ -169,9 +169,21 @@ internal fun MultiLevelLeafIcon(item: MultiExpenseItem, modifier: Modifier = Mod
             "flatbread" -> { circle(12f,13f,8f,Color(0xFFE6B565),true);repeat(7){i->circle(8f+(i%4)*2.6f,9f+(i/4)*5f,.55f,Color(0xFF8E633F))};arc(20f,120f,7f,7f,10f,10f,accent,1.4f) }
             "dumpling" -> { arc(180f,180f,4f,5f,16f,15f,accent,1.8f);line(5f,13f,19f,13f);repeat(5){i->line(7f+i*2.5f,9f,6f+i*3f,13f,ink,1f)} }
             "baozi" -> {
-                circle(12f,13f,7f,Color(0xFFFFF4DE),true)
-                repeat(7){i->line(12f,6f,6.8f+i*1.75f,11f,accent,1f)}
-                circle(12f,6.2f,1.2f,Color(0xFFE7B66B))
+                val bun = Path().apply {
+                    moveTo(p(12f, 5f).x, p(12f, 5f).y)
+                    cubicTo(p(9.8f, 5.5f).x, p(9.8f, 5.5f).y, p(5f, 8.2f).x, p(5f, 8.2f).y, p(4.7f, 13.5f).x, p(4.7f, 13.5f).y)
+                    cubicTo(p(4.3f, 19f).x, p(4.3f, 19f).y, p(8f, 21f).x, p(8f, 21f).y, p(12f, 21f).x, p(12f, 21f).y)
+                    cubicTo(p(16f, 21f).x, p(16f, 21f).y, p(19.7f, 19f).x, p(19.7f, 19f).y, p(19.3f, 13.5f).x, p(19.3f, 13.5f).y)
+                    cubicTo(p(19f, 8.2f).x, p(19f, 8.2f).y, p(14.2f, 5.5f).x, p(14.2f, 5.5f).y, p(12f, 5f).x, p(12f, 5f).y)
+                    close()
+                }
+                drawPath(bun, Color(0xFFFFF4DE)); drawPath(bun, ink, style = Stroke(1.25f * u))
+                repeat(6) { i ->
+                    val endX = 7.2f + i * 1.9f
+                    line(12f, 6.2f, endX, 11.2f, if (i % 2 == 0) accent else Color(0xFFD9A45A), .9f)
+                }
+                circle(12f, 5.8f, 1.35f, Color(0xFFE7B66B), true)
+                arc(12f, 156f, 7f, 14f, 10f, 5f, Color(0xFFE8CFA5), .9f)
             }
             "mantou" -> {
                 val q=Path().apply{moveTo(p(5f,16f).x,p(5f,16f).y);cubicTo(p(5f,7f).x,p(5f,7f).y,p(8f,5f).x,p(8f,5f).y,p(12f,5f).x,p(12f,5f).y);cubicTo(p(18f,5f).x,p(18f,5f).y,p(20f,10f).x,p(20f,10f).y,p(19f,17f).x,p(19f,17f).y);cubicTo(p(15f,20f).x,p(15f,20f).y,p(9f,20f).x,p(9f,20f).y,p(5f,16f).x,p(5f,16f).y);close()}
@@ -523,16 +535,17 @@ private fun generalLeafKind(group: String, label: String): String = when (group)
         else -> "shirt"
     }
     "travel" -> when {
-        label == "高铁票" -> "travel_highspeed"; label == "火车票" -> "travel_train"; label == "飞机票" -> "travel_plane"
-        label == "客车票" -> "travel_coach"; label == "船票" -> "travel_ship"; label == "渡轮" -> "travel_ferry"
+        label in setOf("高铁", "高铁票") -> "travel_highspeed"; label in setOf("火车", "火车票") -> "travel_train"; label in setOf("飞机", "飞机票") -> "travel_plane"
+        label in setOf("客车", "客车票") -> "travel_coach"; label == "船票" -> "travel_ship"; label == "渡轮" -> "travel_ferry"
         label == "出租车" -> "travel_taxi"; label == "网约车" -> "travel_ride"; label == "租车费" -> "travel_rental"
-        label == "公交卡" -> "travel_bus"; label == "地铁卡" -> "travel_metro"; label == "共享单车" -> "travel_bicycle"; label == "共享电车" -> "travel_scooter"
+        label == "公交" -> "travel_bus"; label == "地铁" -> "travel_metro"
+        label == "公交卡" -> "travel_bus_card"; label == "地铁卡" -> "travel_metro_card"; label == "共享单车" -> "travel_bicycle"; label == "共享电车" -> "travel_scooter"
         label == "汽油费" -> "travel_fuel"; label == "充电费" -> "travel_charge"; label == "洗车费" -> "travel_carwash"; label == "停车费" -> "travel_parking"
         label == "过路费" -> "travel_toll"; label == "ETC" -> "travel_etc"; label == "年检费" -> "travel_inspection"; label == "修车费" -> "travel_repair"; label == "车保养" -> "travel_service"
         label == "酒店" -> "travel_hotel"; label == "民宿" -> "travel_homestay"; label == "青旅" -> "travel_hostel"
         label == "门票" -> "travel_ticket"; label == "缆车" -> "travel_cablecar"; label == "游乐园票" -> "travel_ferris"; label == "水上乐园" -> "travel_waterpark"
         label == "纪念品" -> "travel_souvenir"; label == "特产" -> "travel_local"; label == "免税品" -> "travel_dutyfree"; label == "旅游团费" -> "travel_group"
-        label == "改签费" -> "travel_change_fee"; label == "退款手续费" -> "travel_refund_fee"
+        label == "改签费" -> "travel_change_fee"; label in setOf("退票费", "退款手续费") -> "travel_refund_fee"
         else -> "travel_luggage"
     }
     "digital" -> when {
@@ -631,6 +644,7 @@ private fun generalLeafKind(group: String, label: String): String = when (group)
         else -> "subscription_other"
     }
     "misc" -> when (label) {
+        "快递运费" -> "shipping_fee"
         "数字藏品" -> "digital_collectible"; "加密资产" -> "crypto_coin"; "捐款" -> "donation"
         "水滴筹" -> "crowdfunding"; "慈善" -> "charity"; "罚款" -> "fine"
         "滞纳金" -> "late_fee"; "赔偿" -> "compensation"; "备用金" -> "reserve_fund"

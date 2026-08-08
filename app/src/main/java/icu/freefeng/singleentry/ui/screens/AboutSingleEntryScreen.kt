@@ -38,7 +38,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -102,9 +101,9 @@ fun AboutSingleEntryScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Image(
-                            painter = painterResource(R.mipmap.ic_launcher),
+                            painter = painterResource(R.drawable.about_bill_notebook_image),
                             contentDescription = "single entry 图标",
-                            modifier = Modifier.size(76.dp).clip(RoundedCornerShape(22.dp))
+                            modifier = Modifier.size(76.dp)
                         )
                         Column(
                             modifier = Modifier.weight(1f).padding(start = 16.dp),
@@ -114,11 +113,6 @@ fun AboutSingleEntryScreen(
                                 "single entry",
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                "版本 ${BuildConfig.VERSION_NAME}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
                                 "把琐碎日常，慢慢记成生活。",

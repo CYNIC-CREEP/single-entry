@@ -1,5 +1,7 @@
 package icu.freefeng.singleentry.ui
 
+import icu.freefeng.singleentry.data.EntryType
+import icu.freefeng.singleentry.data.LedgerEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
@@ -45,5 +47,18 @@ class FormattersTest {
         assertTrue(isSameDay(base, base + 60_000))
         assertFalse(isSameDay(base, next))
         assertTrue(isSameDay(base, moveDay(next, -1)))
+    }
+
+    @Test
+    fun dailyLedgerShowsIncomeBeforeExpensesAndKeepsNewestFirstWithinSections() {
+        val entries = listOf(
+            LedgerEntry(id = 1, title = "较新支出", amountCents = 300, type = EntryType.EXPENSE, timestamp = 40),
+            LedgerEntry(id = 2, title = "较早收入", amountCents = 500, type = EntryType.INCOME, timestamp = 10),
+            LedgerEntry(id = 3, title = "备注", amountCents = 0, type = EntryType.NOTE, timestamp = 50),
+            LedgerEntry(id = 4, title = "较新收入", amountCents = 800, type = EntryType.INCOME, timestamp = 30),
+            LedgerEntry(id = 5, title = "较早支出", amountCents = 200, type = EntryType.EXPENSE, timestamp = 20)
+        )
+
+        assertEquals(listOf(4L, 2L, 1L, 5L, 3L), orderDailyLedgerEntries(entries).map { it.id })
     }
 }

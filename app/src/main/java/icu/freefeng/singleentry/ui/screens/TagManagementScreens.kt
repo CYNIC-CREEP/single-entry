@@ -76,6 +76,7 @@ import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.EntryType
 import icu.freefeng.singleentry.data.LedgerEntry
 import icu.freefeng.singleentry.data.categoryOf
+import icu.freefeng.singleentry.data.canonicalIncomeSource
 import icu.freefeng.singleentry.data.defaultMultiExpenseGroups
 import icu.freefeng.singleentry.data.incomeSourceOf
 import icu.freefeng.singleentry.data.multiExpenseGroupOf
@@ -478,7 +479,13 @@ private fun TagStatisticsScreen(
 ) {
     val label = if (income) incomeSourceOf(value)?.label ?: "收入" else categoryOf(value).label
     val allMatching = remember(entries, value, income) {
-        entries.filter { if (income) it.type == EntryType.INCOME && it.incomeSource == value else it.type == EntryType.EXPENSE && it.category == value }
+        entries.filter {
+            if (income) {
+                it.type == EntryType.INCOME && canonicalIncomeSource(it.incomeSource) == value
+            } else {
+                it.type == EntryType.EXPENSE && it.category == value
+            }
+        }
             .sortedByDescending { it.timestamp }
     }
     var monthOffset by rememberSaveable { mutableStateOf(0) }

@@ -26,7 +26,7 @@
 - 本地 SQLite 持久化与系统备份
 - 启动时自动检查更新，也可在“我”页面手动检查
 
-## 构建
+## 构建方法
 
 项目使用 JDK 17、Android SDK 36 和 Gradle Wrapper。
 

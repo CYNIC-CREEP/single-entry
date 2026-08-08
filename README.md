@@ -37,9 +37,4 @@ $env:JAVA_HOME='C:\path\to\jdk-17'
 
 正式 APK 使用 `keystore/single-entry-release.jks` 签名，密码配置保存在被 Git 忽略的 `keystore.properties`。发布后请同时备份这两个文件；后续版本必须使用同一证书签名，Android 才能覆盖升级。
 
-## 发布新版本
-
-1. 在 `app/build.gradle.kts` 增加 `versionCode`；`versionName` 。
-2. 用同一签名证书构建 APK。
-3. 把 APK 上传到 OpenList 目录 `lanzou/Myapp/single entry/`。
 

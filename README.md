@@ -2,7 +2,7 @@
 
 一款本地优先、可爱而克制的 Android 记账应用。
 
-## 已实现
+## 现有功能
 
 - “今日 / 分析 / 我”左右滑动切换，底栏指示背景跟手移动
 - 支出与收入记账，长按多选删除并可撤销，轻触左侧图标修改标记
@@ -42,18 +42,4 @@ $env:JAVA_HOME='C:\path\to\jdk-17'
 1. 在 `app/build.gradle.kts` 增加 `versionCode`；`versionName` 。
 2. 用同一签名证书构建 APK。
 3. 把 APK 上传到 OpenList 目录 `lanzou/Myapp/single entry/`。
-4. 修改并最后上传 `version.json`。应用通过 OpenList 匿名文件 API 解析下列虚拟路径，不会在 APK 中保存 OpenList 账号或密码：
 
-   `/lanzou/Myapp/single entry/version.json`
-
-`version.json` 示例：
-
-```json
-{
-  "versionCode": 9,
-  "versionName": "1.3.5",
-  "apkPath": "/lanzou/Myapp/single entry/single-entry-v1.3.5.apk",
-  "notes": "新增了……",
-  "publishedAt": "2026-08-01"
-}
-```

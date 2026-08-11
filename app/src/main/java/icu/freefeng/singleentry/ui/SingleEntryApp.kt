@@ -200,9 +200,13 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
                     onDismissDataMessage = viewModel::dismissDataTransferMessage,
                     moreFeatureState = viewModel.moreFeatureState,
                     onPreviewMoreFeature = viewModel::previewMoreFeature,
+                    onDismissMoreFeaturePreviewItem = viewModel::dismissMoreFeaturePreviewItem,
                     onConfirmMoreFeature = viewModel::confirmMoreFeatureAction,
                     onCancelMoreFeature = viewModel::cancelMoreFeatureAction,
-                    onDismissMoreFeature = viewModel::dismissMoreFeatureState
+                    onDismissMoreFeature = viewModel::dismissMoreFeatureState,
+                    problemUploadState = viewModel.problemUploadState,
+                    onUploadProblems = viewModel::uploadProblems,
+                    onDismissProblemUploadState = viewModel::dismissProblemUploadState
                 )
             }
         }

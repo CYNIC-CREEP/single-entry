@@ -159,6 +159,7 @@ fun TodayScreen(
     if (showMonthBooks) {
         MonthBooksDialog(
             months = entries.map { monthKey(it.timestamp) }.distinct().sortedDescending(),
+            entries = entries,
             onDismiss = { showMonthBooks = false },
             onSelected = { month ->
                 showMonthBooks = false
@@ -169,6 +170,12 @@ fun TodayScreen(
             onOtherSelected = {
                 showMonthBooks = false
                 showOtherLedger = true
+            },
+            onEntrySelected = { entry ->
+                showMonthBooks = false
+                requestedArchiveMonth = null
+                requestedManagerDay = entry.timestamp
+                showManager = true
             }
         )
     }

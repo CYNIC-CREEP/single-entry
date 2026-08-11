@@ -34,7 +34,3 @@
 $env:JAVA_HOME='C:\path\to\jdk-17'
 .\gradlew.bat :app:assembleRelease
 ```
-
-正式 APK 使用 `keystore/single-entry-release.jks` 签名，密码配置保存在被 Git 忽略的 `keystore.properties`。发布后请同时备份这两个文件；后续版本必须使用同一证书签名，Android 才能覆盖升级。
-
-

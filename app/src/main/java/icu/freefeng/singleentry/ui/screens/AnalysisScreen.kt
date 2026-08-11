@@ -70,7 +70,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.layout.onSizeChanged
@@ -94,34 +93,24 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sqrt
 
-private val AnalysisWarmPageLight = Color(0xFFFFFAF7)
-private val AnalysisWarmCardLight = Color(0xFFF3ECE7)
-private val AnalysisWarmItemLight = Color(0xFFFBF6F2)
-
 @Composable
-private fun analysisPageBackgroundColor(): Color {
-    val background = MaterialTheme.colorScheme.background
-    return if (background.luminance() < 0.5f) background else AnalysisWarmPageLight
-}
+private fun analysisPageBackgroundColor(): Color = MaterialTheme.colorScheme.background
 
 @Composable
 private fun analysisMainCardColor(): Color {
-    val surface = MaterialTheme.colorScheme.surface
-    return if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
-        lerp(surface, MaterialTheme.colorScheme.surfaceVariant, 0.72f)
-    } else {
-        AnalysisWarmCardLight
-    }
+    val colors = MaterialTheme.colorScheme
+    // Keep analysis cards one visible step above the page while inheriting the
+    // active palette. The previous fixed warm beige stayed behind after a theme
+    // switch and made mint/purple palettes look mixed together.
+    return lerp(colors.surface, colors.surfaceVariant, 0.68f)
 }
 
 @Composable
 private fun analysisInnerItemColor(): Color {
-    val card = analysisMainCardColor()
-    return if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
-        lerp(card, MaterialTheme.colorScheme.onSurface, 0.06f)
-    } else {
-        AnalysisWarmItemLight
-    }
+    val colors = MaterialTheme.colorScheme
+    // Inner ranking rows are lighter than their parent card, with a restrained
+    // primary tint so their hierarchy remains clear in every palette.
+    return lerp(colors.surface, colors.primaryContainer, 0.10f)
 }
 
 @Composable

@@ -25,7 +25,7 @@ class MultiLevelCategoriesTest {
             "multi:fresh:榴莲" to "榴莲果肉",
             "multi:fresh:番茄" to "西红柿",
             "multi:fresh:茄子" to "长茄子",
-            "multi:fresh:卤菜" to "熟食卤菜",
+            "multi:meals:卤菜" to "熟食卤菜",
             "multi:fresh:青菜" to "绿叶菜",
             "multi:fresh:辣椒" to "小米椒",
             "multi:home_daily:餐盘" to "饭盘",
@@ -65,6 +65,260 @@ class MultiLevelCategoriesTest {
         }
         assertEquals("multi:fresh:辣椒", classifyMultiExpense("买辣椒"))
         assertEquals("multi:groceries:面条", classifyMultiExpense("一捆面条"))
+        assertEquals("multi:meals:卤菜", classifyMultiExpense("熟食卤菜"))
+        assertEquals("multi:meals:卤菜", multiExpenseItemOf("multi:fresh:卤菜")?.id)
+    }
+
+    @Test
+    fun newMealAndApplianceLeavesAreSortedAndRecognized() {
+        val meals = requireNotNull(multiExpenseGroupOf("meals"))
+        assertEquals(meals.items.map { it.label.length }.sorted(), meals.items.map { it.label.length })
+        assertTrue(meals.items.map { it.label }.containsAll(listOf("火锅", "烤肉", "烤鱼", "烤鸭", "家常餐", "卤菜")))
+        assertEquals("multi:meals:火锅", classifyMultiExpense("海底捞火锅"))
+        assertEquals("multi:meals:烤肉", classifyMultiExpense("寻江禾烤肉"))
+        assertEquals("multi:meals:烤鱼", classifyMultiExpense("半天妖烤鱼"))
+        assertEquals("multi:meals:烤鸭", classifyMultiExpense("北京烤鸭"))
+        assertEquals("multi:meals:家常餐", classifyMultiExpense("老乡鸡点了几个菜"))
+        assertEquals("multi:meals:卤菜", classifyMultiExpense("买了一份卤味拼盘"))
+
+        val appliances = requireNotNull(multiExpenseGroupOf("appliances")).items.map { it.label }
+        assertTrue(appliances.containsAll(listOf("电瓶", "空气炸锅", "电风扇", "除螨仪", "画", "烘干机")))
+        assertEquals("multi:appliances:电瓶", classifyMultiExpense("电动车换电瓶"))
+        assertEquals("multi:appliances:空气炸锅", classifyMultiExpense("买空气炸锅"))
+        assertEquals("multi:appliances:电风扇", classifyMultiExpense("落地扇"))
+        assertEquals("multi:appliances:除螨仪", classifyMultiExpense("床铺除螨机"))
+        assertEquals("multi:appliances:画", classifyMultiExpense("客厅装饰画"))
+        assertEquals("multi:appliances:烘干机", classifyMultiExpense("滚筒烘干机"))
+    }
+
+    @Test
+    fun applianceMergesNewKitchenAppliancesAndLegacyIdsStayLossless() {
+        val appliances = requireNotNull(multiExpenseGroupOf("appliances"))
+        val labels = appliances.items.map { it.label }
+
+        assertTrue(labels.none { it in setOf("书桌", "餐桌", "灯泡") })
+        assertTrue(labels.containsAll(listOf("桌子", "灯", "电煮锅", "高压锅", "油烟机", "燃气灶")))
+        assertEquals(labels.indexOf("电饭煲") + 1, labels.indexOf("电煮锅"))
+        assertEquals(labels.indexOf("电饭煲") + 2, labels.indexOf("高压锅"))
+
+        mapOf(
+            "多功能电热锅" to "multi:appliances:电煮锅",
+            "苏泊尔电压力锅" to "multi:appliances:高压锅",
+            "厨房抽油烟机" to "multi:appliances:油烟机",
+            "天然气灶" to "multi:appliances:燃气灶",
+            "燃气热水器" to "multi:appliances:热水器",
+            "乳胶床垫" to "multi:appliances:床垫",
+            "储衣柜" to "multi:appliances:衣柜",
+            "新办公桌" to "multi:appliances:桌子",
+            "LED灯泡" to "multi:appliances:灯"
+        ).forEach { (text, expected) -> assertEquals(text, expected, classifyMultiExpense(text)) }
+
+        assertEquals(listOf("multi:appliances:台灯"), classifyMultiExpenseLeaves("台灯"))
+        assertEquals(listOf("multi:housing:灯具维修"), classifyMultiExpenseLeaves("灯具维修"))
+
+        assertEquals("multi:appliances:桌子", multiExpenseItemOf("multi:appliances:书桌")?.id)
+        assertEquals("multi:appliances:桌子", multiExpenseItemOf("multi:appliances:餐桌")?.id)
+        assertEquals("multi:appliances:灯", multiExpenseItemOf("multi:appliances:灯泡")?.id)
+
+        val legacyOrder = listOf(
+            "multi:appliances:书桌",
+            "multi:appliances:餐桌",
+            "multi:appliances:桌子",
+            "multi:appliances:灯泡",
+            "multi:appliances:灯"
+        ) + appliances.items.map { it.id }
+        val normalized = orderedMultiExpenseItems(
+            appliances,
+            AppPreferences(multiExpenseItemOrder = mapOf("appliances" to legacyOrder))
+        )
+        assertEquals(1, normalized.count { it.label == "桌子" })
+        assertEquals(1, normalized.count { it.label == "灯" })
+        assertEquals(appliances.items.size, normalized.size)
+        assertEquals(appliances.items.map { it.id }.toSet(), normalized.map { it.id }.toSet())
+    }
+
+    @Test
+    fun savedMealOrdersAlwaysDisplayFromShortNamesToLongNames() {
+        val meals = requireNotNull(multiExpenseGroupOf("meals"))
+        val initialDefault = listOf(
+            "煲仔饭", "盖浇饭", "炒饭", "寿司",
+            "汤面", "拌面", "炒面", "米粉", "螺蛳粉", "酸辣粉", "花甲粉",
+            "麻辣烫", "炸鸡", "烧烤", "烤串", "炸串",
+            "汉堡", "披萨", "意面", "薯条",
+            "饺子", "馄饨", "包子", "馒头", "小笼包", "其他餐食"
+        ).map { "multi:meals:$it" }
+        val oldDefault = listOf(
+            "煲仔饭", "盖浇饭", "炒饭", "寿司",
+            "汤面", "拌面", "炒面", "米粉", "凉皮", "螺蛳粉", "酸辣粉", "花甲粉",
+            "麻辣烫", "炸鸡", "烧烤", "炸串",
+            "汉堡", "披萨", "意面", "薯条",
+            "饺子", "馄饨", "包子", "馒头", "小笼包", "关东煮",
+            "烤冷面", "卷馍", "手抓饼", "鸡蛋饼", "切饼", "烧饼", "其他餐食"
+        ).map { "multi:meals:$it" }
+
+        val migratedInitial = orderedMultiExpenseItems(
+            meals,
+            AppPreferences(multiExpenseItemOrder = mapOf("meals" to initialDefault))
+        )
+        assertEquals(meals.items.map { it.id }, migratedInitial.map { it.id })
+
+        val migrated = orderedMultiExpenseItems(
+            meals,
+            AppPreferences(multiExpenseItemOrder = mapOf("meals" to oldDefault))
+        )
+        assertEquals(meals.items.map { it.id }, migrated.map { it.id })
+        assertEquals(migrated.map { it.label.length }.sorted(), migrated.map { it.label.length })
+
+        val custom = oldDefault.toMutableList().apply { add(0, removeAt(lastIndex)) }
+        val preserved = orderedMultiExpenseItems(
+            meals,
+            AppPreferences(multiExpenseItemOrder = mapOf("meals" to custom))
+        )
+        assertEquals(preserved.map { it.label.length }.sorted(), preserved.map { it.label.length })
+        assertEquals("其他餐食", preserved.first { it.label.length == 4 }.label)
+
+        val arbitraryLegacyOrder = meals.items.asReversed().map { it.id } +
+            listOf("multi:meals:已删除旧标签", meals.items.first().id)
+        val normalized = orderedMultiExpenseItems(
+            meals,
+            AppPreferences(multiExpenseItemOrder = mapOf("meals" to arbitraryLegacyOrder))
+        )
+        assertEquals(normalized.map { it.label.length }.sorted(), normalized.map { it.label.length })
+        assertEquals(meals.items.map { it.id }.toSet(), normalized.map { it.id }.toSet())
+        assertEquals(meals.items.size, normalized.size)
+    }
+
+    @Test
+    fun newFruitLeavesAndRenamedGroceryFallbackRemainRecognizable() {
+        val fresh = requireNotNull(multiExpenseGroupOf("fresh")).items.map { it.label }
+        assertEquals(fresh.indexOf("葡萄") + 1, fresh.indexOf("提子"))
+        assertTrue(fresh.containsAll(listOf("菠萝", "菠萝蜜")))
+
+        assertEquals("multi:fresh:提子", classifyMultiExpense("一盒绿色青提"))
+        assertEquals("multi:fresh:菠萝", classifyMultiExpense("买凤梨"))
+        assertEquals("multi:fresh:菠萝蜜", classifyMultiExpense("波罗蜜果肉"))
+        assertEquals("multi:groceries:其他用品", classifyMultiExpense("淘宝购物"))
+        assertEquals(
+            "multi:groceries:其他用品",
+            multiExpenseItemOf("multi:groceries:其他百货")?.id
+        )
+        assertEquals(
+            "multi:groceries:其他用品",
+            multiExpenseItemOf("multi:groceries:其他用")?.id
+        )
+        assertTrue(requireNotNull(multiExpenseGroupOf("groceries")).items.none { it.label == "其他百货" })
+    }
+
+    @Test
+    fun groceryFallbackStaysLastAcrossLegacyAndCustomSavedOrders() {
+        val groceries = requireNotNull(multiExpenseGroupOf("groceries"))
+        assertEquals("其他用品", groceries.items.last().label)
+
+        listOf("multi:groceries:其他百货", "multi:groceries:其他用", "multi:groceries:其他用品").forEach { oldId ->
+            val saved = listOf(oldId) + groceries.items.take(4).map { it.id }
+            val ordered = orderedMultiExpenseItems(
+                groceries,
+                AppPreferences(multiExpenseItemOrder = mapOf("groceries" to saved))
+            )
+            assertEquals("其他用品", ordered.last().label)
+            assertEquals(1, ordered.count { it.label == "其他用品" })
+        }
+
+        val legacySavedOrder = groceries.items.asReversed().map { item ->
+            if (item.label == "牛奶") "multi:groceries:纯牛奶" else item.id
+        } + listOf("multi:groceries:牛奶", "multi:groceries:纯牛奶")
+        val normalized = orderedMultiExpenseItems(
+            groceries,
+            AppPreferences(multiExpenseItemOrder = mapOf("groceries" to legacySavedOrder))
+        )
+        assertEquals(
+            normalized.dropLast(1).map { it.label.length }.sorted(),
+            normalized.dropLast(1).map { it.label.length }
+        )
+        assertEquals("其他用品", normalized.last().label)
+        assertEquals(1, normalized.count { it.label == "牛奶" })
+        assertTrue(normalized.any { it.label == "饮料" })
+        assertTrue(normalized.none { it.label == "纯牛奶" })
+        assertEquals(groceries.items.map { it.id }.toSet(), normalized.map { it.id }.toSet())
+        assertEquals(groceries.items.size, normalized.size)
+    }
+
+    @Test
+    fun beerIsAShortGroceryLeafAndRecognizesBeerSpecificDescriptions() {
+        val groceries = requireNotNull(multiExpenseGroupOf("groceries"))
+        val labels = groceries.items.map { it.label }
+        assertTrue("啤酒" in labels)
+        assertEquals(labels.map(String::length).sorted(), labels.map(String::length))
+        assertTrue(labels.indexOf("啤酒") < labels.indexOfFirst { it.length >= 3 })
+
+        listOf(
+            "青岛啤酒六罐装",
+            "百威500ml",
+            "雪花勇闯天涯",
+            "青岛纯生",
+            "大乌苏两瓶",
+            "福佳白精酿",
+            "Kronenbourg 1664白啤",
+            "Heineken喜力"
+        ).forEach { text ->
+            assertEquals(text, "multi:groceries:啤酒", classifyMultiExpense(text))
+        }
+    }
+
+    @Test
+    fun beerRecognitionDoesNotTreatOtherAlcoholOrCookingWineAsBeer() {
+        assertEquals("multi:groceries:料酒", classifyMultiExpense("海天葱姜料酒"))
+        assertEquals(listOf("multi:groceries:料酒"), classifyMultiExpenseLeaves("海天葱姜料酒"))
+        listOf("白酒", "红酒", "黄酒", "米酒", "酒精湿巾").forEach { text ->
+            assertTrue(text, "multi:groceries:啤酒" !in classifyMultiExpenseLeaves(text))
+        }
+    }
+
+    @Test
+    fun milkMergeAndPackagedTeaDrinksStayPrecise() {
+        val groceries = requireNotNull(multiExpenseGroupOf("groceries"))
+        val labels = groceries.items.map { it.label }
+        assertTrue("纯牛奶" !in labels)
+        assertTrue(labels.containsAll(listOf("牛奶", "饮料")))
+        assertEquals("multi:groceries:牛奶", multiExpenseItemOf("multi:groceries:纯牛奶")?.id)
+
+        listOf("纯牛奶", "鲜牛奶", "巴氏鲜奶", "一箱纯牛奶").forEach { text ->
+            assertEquals(text, "multi:groceries:牛奶", classifyMultiExpense(text))
+        }
+        listOf(
+            "康师傅冰红茶", "买了绿茶", "统一绿茶饮料", "农夫山泉东方树叶", "农夫山泉茶pi", "茶π蜜桃乌龙",
+            "三得利乌龙茶", "伊藤园绿茶", "维他柠檬茶", "王老吉凉茶", "茉莉蜜茶"
+        ).forEach { text ->
+            assertEquals(text, "multi:groceries:饮料", classifyMultiExpense(text))
+            assertEquals(text, listOf("multi:groceries:饮料"), classifyMultiExpenseLeaves(text))
+        }
+
+        listOf("柠檬茶", "蜜雪冰城柠檬茶", "古茗柠檬茶").forEach { text ->
+            assertEquals(text, "multi:drinks:柠檬茶", classifyMultiExpense(text))
+            assertTrue(text, "multi:groceries:饮料" !in classifyMultiExpenseLeaves(text))
+        }
+
+        mapOf(
+            "珍珠奶茶饮料" to "multi:drinks:奶茶",
+            "绿茶奶茶" to "multi:drinks:奶茶",
+            "鲜果茶饮料" to "multi:drinks:果茶",
+            "咖啡饮料" to "multi:drinks:咖啡",
+            "矿泉水饮料" to "multi:drinks:矿泉水",
+            "牛奶饮料" to "multi:groceries:牛奶",
+            "乳饮料" to "multi:groceries:乳饮料"
+        ).forEach { (text, expected) ->
+            assertEquals(text, expected, classifyMultiExpense(text))
+            assertTrue(text, "multi:groceries:饮料" !in classifyMultiExpenseLeaves(text))
+        }
+    }
+
+    @Test
+    fun mushroomLeafIsBesideShiitakeAndRecognizesCommonNames() {
+        val fresh = requireNotNull(multiExpenseGroupOf("fresh")).items.map { it.label }
+        assertEquals(fresh.indexOf("香菇") + 1, fresh.indexOf("蘑菇"))
+        assertEquals("multi:fresh:蘑菇", classifyMultiExpense("买了一盒白蘑菇"))
+        assertEquals("multi:fresh:蘑菇", classifyMultiExpense("清炒口蘑"))
+        assertEquals("multi:fresh:蘑菇", classifyMultiExpense("杏鲍菇"))
     }
 
     @Test
@@ -231,7 +485,9 @@ class MultiLevelCategoriesTest {
             meals,
             AppPreferences(multiExpenseItemOrder = mapOf("meals" to listOf("multi:meals:其他餐食", "multi:meals:凉皮")))
         )
-        assertEquals(listOf("其他餐食", "凉皮"), reordered.take(2).map { it.label })
+        assertEquals("凉皮", reordered.first().label)
+        assertEquals(reordered.map { it.label.length }.sorted(), reordered.map { it.label.length })
+        assertEquals("其他餐食", reordered.first { it.label.length == 4 }.label)
         assertEquals(meals.items.map { it.id }.toSet(), reordered.map { it.id }.toSet())
         assertEquals(meals.items.size, reordered.size)
 
@@ -252,9 +508,16 @@ class MultiLevelCategoriesTest {
         val labels = requireNotNull(multiExpenseGroupOf("digital")).items.map { it.label }
         val tabletIndex = labels.indexOf("平板")
         assertTrue(tabletIndex >= 0)
-        assertEquals(listOf("平板", "电脑", "手表", "手环"), labels.subList(tabletIndex, tabletIndex + 4))
+        assertEquals(listOf("平板", "电脑", "手表", "手环", "表带"), labels.subList(tabletIndex, tabletIndex + 5))
         assertTrue("笔记本支架 should have been removed", "笔记本支架" !in labels)
         assertTrue("the digital laptop label should be renamed", "笔记本" !in labels)
         assertEquals("multi:digital:电脑", classifyMultiExpense("新买的笔记本电脑"))
+        assertEquals("multi:digital:表带", classifyMultiExpense("更换手表表带"))
+    }
+
+    @Test
+    fun nailPolishIsDistinctFromManicureService() {
+        assertEquals("multi:fashion:指甲油", classifyMultiExpense("买一瓶甲油胶"))
+        assertEquals("multi:fashion:美甲", classifyMultiExpense("去店里做美甲"))
     }
 }

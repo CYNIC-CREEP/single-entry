@@ -29,6 +29,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
@@ -39,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.SnackbarHostState
@@ -72,11 +75,13 @@ import icu.freefeng.singleentry.data.LedgerEntry
 import icu.freefeng.singleentry.data.Place
 import icu.freefeng.singleentry.data.PlaceCatalog
 import icu.freefeng.singleentry.data.PlaceKind
+import icu.freefeng.singleentry.data.markerLabelOf
 import icu.freefeng.singleentry.data.isMultiLevelDiningExpense
 import icu.freefeng.singleentry.data.isMultiLevelShoppingExpense
 import icu.freefeng.singleentry.ui.dayOfMonthLabel
 import icu.freefeng.singleentry.ui.formatMoney
 import icu.freefeng.singleentry.ui.formatSignedMoney
+import icu.freefeng.singleentry.ui.fullDayLabel
 import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.GlassDialogWindowEffect
 import icu.freefeng.singleentry.ui.isSameDay
@@ -223,8 +228,7 @@ fun LedgerManagerScreen(
             ) { page ->
             val pageDay = remember(page, today) { moveDay(today, page - todayPage) }
             val pageEntries = remember(entries, pageDay) {
-                entries.filter { isSameDay(it.timestamp, pageDay) }
-                    .sortedWith(compareByDescending<LedgerEntry> { it.type == EntryType.NOTE }.thenByDescending { it.timestamp })
+                orderDailyLedgerEntries(entries.filter { isSameDay(it.timestamp, pageDay) })
             }
             val weeklySummary = remember(entries, pageDay) {
                 weeklySummaryForSunday(entries, pageDay)
@@ -437,7 +441,14 @@ private fun DayLedgerPage(
     val expense = entries.filter { it.type == EntryType.EXPENSE }.sumOf { it.amountCents }
     val income = entries.filter { it.type == EntryType.INCOME }.sumOf { it.amountCents }
     LazyColumn(
-        modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
+        modifier = Modifier
+            .fillMaxSize()
+            .elasticVerticalOverscroll(reboundDampingRatio = 1f),
+        // This page already draws its own elastic edge displacement. Leaving
+        // LazyColumn's platform overscroll enabled makes the two effects settle
+        // at different times after release, which looks like a delayed second
+        // scroll/jump at both the top and bottom edges.
+        overscrollEffect = null,
         contentPadding = PaddingValues(start = 18.dp, top = 4.dp, end = 18.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -824,17 +835,98 @@ internal fun MonthBooksDialog(
     months: List<String>,
     onDismiss: () -> Unit,
     onSelected: (String) -> Unit,
-    onOtherSelected: (() -> Unit)? = null
+    onOtherSelected: (() -> Unit)? = null,
+    entries: List<LedgerEntry> = emptyList(),
+    onEntrySelected: ((LedgerEntry) -> Unit)? = null
 ) {
     val grouped = months.groupBy { it.substringBefore('-') }
+    var searchMode by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val searchResults = remember(entries, searchQuery) {
+        searchLedgerEntries(entries, searchQuery)
+    }
     GlassAlertDialog(
         onDismissRequest = onDismiss,
         nativeDepthBlur = true,
-        title = { Text("翻开哪一页？", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold) },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "翻开哪一页？",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                if (onEntrySelected != null) {
+                    IconButton(
+                        onClick = {
+                            searchMode = !searchMode
+                            if (!searchMode) searchQuery = ""
+                        },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (searchMode) Icons.Rounded.Close else Icons.Rounded.Search,
+                            contentDescription = if (searchMode) "关闭搜索" else "搜索账单"
+                        )
+                    }
+                }
+            }
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.height(5.dp))
-                if (months.isEmpty() && onOtherSelected == null) {
+                if (searchMode) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it.take(50) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        placeholder = { Text("搜索账单关键词") },
+                        shape = RoundedCornerShape(18.dp)
+                    )
+                    when {
+                        searchQuery.isBlank() -> {
+                            Box(
+                                Modifier.fillMaxWidth().height(128.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("输入关键词查找账单", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        searchResults.isEmpty() -> {
+                            Box(
+                                Modifier.fillMaxWidth().height(128.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("没有找到相关账单", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        else -> {
+                            Text(
+                                "找到 ${searchResults.size} 笔",
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 390.dp)
+                                    .elasticVerticalOverscroll(maxTravel = 30.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(searchResults, key = { it.id }) { entry ->
+                                    LedgerSearchResult(
+                                        entry = entry,
+                                        onClick = { onEntrySelected?.invoke(entry) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (months.isEmpty() && onOtherSelected == null) {
                     Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
                         Text("还没有可以翻阅的月份")
                     }
@@ -890,6 +982,66 @@ internal fun MonthBooksDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("合上") } }
     )
+}
+
+internal fun searchLedgerEntries(entries: List<LedgerEntry>, query: String): List<LedgerEntry> {
+    val terms = query.trim().lowercase().split(Regex("\\s+")).filter(String::isNotBlank)
+    if (terms.isEmpty()) return emptyList()
+    return entries.asSequence()
+        .filter { entry ->
+            val searchable = buildString {
+                append(entry.title)
+                append(' ')
+                append(entry.note)
+                append(' ')
+                append(entry.placeName.orEmpty())
+                append(' ')
+                append(markerLabelOf(entry).orEmpty())
+                append(' ')
+                append(entry.routeOrigin.orEmpty())
+                append(' ')
+                append(entry.routeDestination.orEmpty())
+                append(' ')
+                append(fullDayLabel(entry.timestamp))
+            }.lowercase()
+            terms.all(searchable::contains)
+        }
+        .sortedByDescending(LedgerEntry::timestamp)
+        .toList()
+}
+
+@Composable
+private fun LedgerSearchResult(entry: LedgerEntry, onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = RoundedCornerShape(17.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(entry.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(
+                    "${fullDayLabel(entry.timestamp)} · ${markerLabelOf(entry).orEmpty()}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+            }
+            val signed = when (entry.type) {
+                EntryType.INCOME -> entry.amountCents
+                EntryType.EXPENSE -> -entry.amountCents
+                EntryType.NOTE -> 0L
+            }
+            if (entry.type != EntryType.NOTE) {
+                Text(formatSignedMoney(signed), fontWeight = FontWeight.Bold)
+            }
+        }
+    }
 }
 
 @Composable

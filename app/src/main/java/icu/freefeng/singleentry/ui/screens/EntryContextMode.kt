@@ -67,7 +67,11 @@ private fun isFrequentPlaceCategory(category: String): Boolean {
 
 private fun isRailJourney(title: String, storedCategory: String?): Boolean {
     val normalizedTitle = title.lowercase(Locale.ROOT).replace(Regex("[\\s·•_()（）【】\\[\\]{}'\"-]+"), "")
-    val railTitle = railJourneyHints.any(normalizedTitle::contains)
+    // “电动车” contains the literal substring “动车”, but it is not a rail
+    // journey.  Only an unprefixed 动车 (or the other explicit rail words)
+    // should expose the departure/destination controls.
+    val railTitle = railJourneyHints.any(normalizedTitle::contains) ||
+        Regex("(?<!电)动车").containsMatchIn(normalizedTitle)
     val categoryLabel = storedCategory?.let { multiExpenseItemOf(it)?.label }.orEmpty()
     val railCategory = categoryLabel in setOf("火车", "高铁", "火车票", "高铁票")
     return railTitle || railCategory
@@ -76,7 +80,6 @@ private fun isRailJourney(title: String, storedCategory: String?): Boolean {
 private val railJourneyHints = listOf(
     "高铁",
     "火车",
-    "动车",
     "列车",
     "铁路"
 )

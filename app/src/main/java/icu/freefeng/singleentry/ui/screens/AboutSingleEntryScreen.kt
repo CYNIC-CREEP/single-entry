@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Card
@@ -36,6 +37,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -45,7 +50,9 @@ import androidx.compose.ui.unit.dp
 import icu.freefeng.singleentry.BuildConfig
 import icu.freefeng.singleentry.R
 import icu.freefeng.singleentry.UpdateState
+import icu.freefeng.singleentry.ProblemUploadState
 import icu.freefeng.singleentry.data.AppPreferences
+import icu.freefeng.singleentry.data.ProblemIssueDraft
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 
 private const val AUTHOR_QQ = "3207770874"
@@ -57,9 +64,13 @@ fun AboutSingleEntryScreen(
     updateState: UpdateState,
     onBack: () -> Unit,
     onPreferencesChanged: (AppPreferences) -> Unit,
-    onCheckUpdates: () -> Unit
+    onCheckUpdates: () -> Unit,
+    problemUploadState: ProblemUploadState,
+    onUploadProblems: (List<ProblemIssueDraft>) -> Unit,
+    onDismissProblemUploadState: () -> Unit
 ) {
     val context = LocalContext.current
+    var showProblemDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -178,18 +189,37 @@ fun AboutSingleEntryScreen(
                 }
             }
 
-            item { SectionTitle("联系作者") }
+            item { SectionTitle("反馈问题") }
             item {
                 SettingsCard {
                     SettingsRow(
                         icon = Icons.Rounded.ChatBubble,
-                        title = "QQ",
+                        title = "作者QQ",
                         subtitle = "",
                         onClick = { openAuthorQq(context) }
+                    )
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Rounded.CloudUpload,
+                        title = "反馈问题",
+                        subtitle = "",
+                        onClick = { showProblemDialog = true }
                     )
                 }
             }
         }
+    }
+
+    if (showProblemDialog) {
+        ProblemFeedbackDialog(
+            state = problemUploadState,
+            onUpload = onUploadProblems,
+            onDismissState = onDismissProblemUploadState,
+            onDismiss = {
+                onDismissProblemUploadState()
+                showProblemDialog = false
+            }
+        )
     }
 }
 

@@ -36,7 +36,13 @@ import icu.freefeng.singleentry.data.RecycleBinEntry
 import icu.freefeng.singleentry.data.SharedBillManager
 import icu.freefeng.singleentry.data.SharedBillRecord
 import icu.freefeng.singleentry.data.TextBillManager
+import icu.freefeng.singleentry.data.ProblemIssueDraft
+import icu.freefeng.singleentry.data.TagCorrectionJournal
+import icu.freefeng.singleentry.data.TagCorrectionRecord
+import icu.freefeng.singleentry.data.UserCloudSubmissionManager
 import icu.freefeng.singleentry.data.categoryOf
+import icu.freefeng.singleentry.data.incomeSourceOf
+import icu.freefeng.singleentry.data.canonicalMultiExpenseCategory
 import icu.freefeng.singleentry.data.classifyMultiExpense
 import icu.freefeng.singleentry.data.classifyMultiExpenseForPlace
 import icu.freefeng.singleentry.data.classifyMultiExpenseLeaves
@@ -93,7 +99,14 @@ sealed interface SharedBillState {
     data class Error(val message: String) : SharedBillState
 }
 
-enum class MoreFeatureAction { RECOGNIZE_TAGS, RECOGNIZE_PLACES, SYNC_TAGS, SYNC_PLACES }
+sealed interface ProblemUploadState {
+    data object Idle : ProblemUploadState
+    data object Uploading : ProblemUploadState
+    data class Success(val message: String) : ProblemUploadState
+    data class Error(val message: String) : ProblemUploadState
+}
+
+enum class MoreFeatureAction { RECOGNIZE_TAGS, RECOGNIZE_PLACES, SYNC_TAGS, SYNC_PLACES, UPLOAD_LOGS }
 
 data class MoreFeaturePreviewItem(
     val key: String,
@@ -105,8 +118,8 @@ sealed interface MoreFeatureState {
     data object Idle : MoreFeatureState
     data class Preview(val action: MoreFeatureAction, val items: List<MoreFeaturePreviewItem>) : MoreFeatureState
     data class Running(val action: MoreFeatureAction, val current: Int, val total: Int) : MoreFeatureState
-    data class Success(val message: String) : MoreFeatureState
-    data class Error(val message: String) : MoreFeatureState
+    data class Success(val message: String, val action: MoreFeatureAction? = null) : MoreFeatureState
+    data class Error(val message: String, val action: MoreFeatureAction? = null) : MoreFeatureState
 }
 
 private const val ENTRY_CATEGORY_MIGRATION_VERSION = 1
@@ -167,6 +180,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
     private val database = LedgerDatabase(application)
     private val preferencesStore = PreferencesStore(application)
     private val entryRuleMemory = EntryRuleMemory(application)
+    private val tagCorrectionJournal = TagCorrectionJournal(application)
 
     /** Repairs only the two confirmed historical conflicts reported from a real device. */
     private fun repairKnownMultiExpenseMisclassifications() {
@@ -208,7 +222,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
             "multi:groceries:芝麻香油" -> "multi:groceries:香油"
             "multi:subscriptions:工具订阅" -> "multi:subscriptions:软件买断"
             "multi:subscriptions:笔记会员" -> "multi:subscriptions:软件订阅"
-            else -> category
+            else -> canonicalMultiExpenseCategory(category)
         }
         database.allEntries().asSequence()
             .filter { it.type == EntryType.EXPENSE }
@@ -298,10 +312,13 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var moreFeatureState by mutableStateOf<MoreFeatureState>(MoreFeatureState.Idle)
         private set
+    var problemUploadState by mutableStateOf<ProblemUploadState>(ProblemUploadState.Idle)
+        private set
 
     private var pendingMoreFeatureEntries: List<LedgerEntry> = emptyList()
     private var pendingMoreFeaturePlaces: List<Place> = emptyList()
     private var pendingCloudPlaceKeys: Set<String> = emptySet()
+    private var pendingCorrectionRecords: List<TagCorrectionRecord> = emptyList()
     private var moreFeatureJob: Job? = null
 
     init {
@@ -408,15 +425,41 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                     if (multiChanged) {
                         entryRuleMemory.rememberMultiExpense(entry.title, nextMulti)
                         entryRuleMemory.markManualMultiCategory(entry.id)
+                        tagCorrectionJournal.append(
+                            entryType = entry.type,
+                            title = entry.title,
+                            note = entry.note,
+                            beforeCategories = previousMulti,
+                            afterCategories = nextMulti,
+                            multiLevelEnabled = true
+                        )
                     }
                     if (singleChanged) {
                         entryRuleMemory.rememberExpense(entry.title, nextSingle)
                         entryRuleMemory.markManualCategory(entry.id)
+                        tagCorrectionJournal.append(
+                            entryType = entry.type,
+                            title = entry.title,
+                            note = entry.note,
+                            beforeCategories = listOfNotNull(previousSingle),
+                            afterCategories = listOf(nextSingle),
+                            multiLevelEnabled = false
+                        )
                     }
                 }
                 EntryType.INCOME -> entry.incomeSource?.takeIf {
                     it.isNotBlank() && it != previous.incomeSource
-                }?.let { entryRuleMemory.rememberIncome(entry.title, it) }
+                }?.let {
+                    entryRuleMemory.rememberIncome(entry.title, it)
+                    tagCorrectionJournal.append(
+                        entryType = entry.type,
+                        title = entry.title,
+                        note = entry.note,
+                        beforeCategories = listOfNotNull(previous.incomeSource),
+                        afterCategories = listOf(it),
+                        multiLevelEnabled = false
+                    )
+                }
                 EntryType.NOTE -> Unit
             }
             if (entry.placeName != previous.placeName || entry.placeId != previous.placeId) {
@@ -612,11 +655,18 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         pendingMoreFeatureEntries = emptyList()
         pendingMoreFeaturePlaces = emptyList()
         pendingCloudPlaceKeys = emptySet()
+        pendingCorrectionRecords = emptyList()
+        if (action == MoreFeatureAction.UPLOAD_LOGS) {
+            pendingCorrectionRecords = tagCorrectionJournal.snapshot()
+            launchMoreFeatureOperation { uploadPendingCorrections() }
+            return
+        }
         val total = when (action) {
             MoreFeatureAction.RECOGNIZE_TAGS,
             MoreFeatureAction.RECOGNIZE_PLACES,
             MoreFeatureAction.SYNC_TAGS -> entries.count { it.type == EntryType.EXPENSE }
             MoreFeatureAction.SYNC_PLACES -> places.size
+            MoreFeatureAction.UPLOAD_LOGS -> 0
         }
         moreFeatureState = MoreFeatureState.Running(action, 0, total)
         val entrySnapshot = entries
@@ -642,6 +692,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                         buildPlaceSyncPreview(placeSnapshot, cloudPlaces)
                     }
                 }
+                MoreFeatureAction.UPLOAD_LOGS -> buildCorrectionLogPreview()
             }
             currentCoroutineContext().ensureActive()
             moreFeatureState = MoreFeatureState.Preview(action, preview)
@@ -656,12 +707,52 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                 MoreFeatureAction.RECOGNIZE_PLACES,
                 MoreFeatureAction.SYNC_TAGS -> applyPendingEntryUpdates(preview.action)
                 MoreFeatureAction.SYNC_PLACES -> syncPendingPlaces()
+                MoreFeatureAction.UPLOAD_LOGS -> uploadPendingCorrections()
             }
         }
     }
 
+    fun dismissMoreFeaturePreviewItem(itemKey: String) {
+        val preview = moreFeatureState as? MoreFeatureState.Preview ?: return
+        if (preview.action != MoreFeatureAction.RECOGNIZE_TAGS) return
+        val entryId = itemKey.toLongOrNull() ?: return
+        val rejectedUpdate = pendingMoreFeatureEntries.firstOrNull { it.id == entryId } ?: return
+        val sourceEntry = entries.firstOrNull { it.id == entryId } ?: return
+        val candidateCategories = if (preferences.multiLevelExpenseEnabled) {
+            rejectedUpdate.multiLevelCategories.ifEmpty { listOf(rejectedUpdate.category) }
+        } else {
+            listOf(rejectedUpdate.category)
+        }
+        entryRuleMemory.dismissTagRecognitionProposal(
+            entry = sourceEntry,
+            multiLevelEnabled = preferences.multiLevelExpenseEnabled,
+            candidateCategories = candidateCategories
+        )
+        pendingMoreFeatureEntries = pendingMoreFeatureEntries.filterNot { it.id == entryId }
+        moreFeatureState = preview.copy(items = preview.items.filterNot { it.key == itemKey })
+    }
+
     fun dismissMoreFeatureState() {
         if (moreFeatureState !is MoreFeatureState.Running) moreFeatureState = MoreFeatureState.Idle
+    }
+
+    fun uploadProblems(issues: List<ProblemIssueDraft>) {
+        if (problemUploadState == ProblemUploadState.Uploading) return
+        problemUploadState = ProblemUploadState.Uploading
+        viewModelScope.launch {
+            UserCloudSubmissionManager.uploadProblems(getApplication(), issues).fold(
+                onSuccess = { problemUploadState = ProblemUploadState.Success("问题已上传，感谢你的反馈") },
+                onFailure = { error ->
+                    problemUploadState = ProblemUploadState.Error(error.message ?: "问题上传失败，请稍后重试")
+                }
+            )
+        }
+    }
+
+    fun dismissProblemUploadState() {
+        if (problemUploadState != ProblemUploadState.Uploading) {
+            problemUploadState = ProblemUploadState.Idle
+        }
     }
 
     fun cancelMoreFeatureAction() {
@@ -670,6 +761,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         pendingMoreFeatureEntries = emptyList()
         pendingMoreFeaturePlaces = emptyList()
         pendingCloudPlaceKeys = emptySet()
+        pendingCorrectionRecords = emptyList()
         moreFeatureState = MoreFeatureState.Idle
     }
 
@@ -710,6 +802,13 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                         ?: EntryClassifier.classifyExpense("${entry.title} ${entry.note}"))
                 }
                 val category = recognizedCategories.firstOrNull() ?: entry.category
+                val proposedCategories = if (
+                    preferences.multiLevelExpenseEnabled && preferences.multiTagSelectionEnabled
+                ) {
+                    recognizedCategories
+                } else {
+                    listOf(category)
+                }
                 val updated = if (preferences.multiLevelExpenseEnabled) {
                     entry.copy(
                         category = category,
@@ -719,7 +818,15 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     entry.copy(category = category, singleLevelCategory = category)
                 }
-                if (category != "other" && updated != entry) {
+                if (
+                    category != "other" &&
+                    updated != entry &&
+                    !entryRuleMemory.isTagRecognitionProposalDismissed(
+                        entry = entry,
+                        multiLevelEnabled = preferences.multiLevelExpenseEnabled,
+                        candidateCategories = proposedCategories
+                    )
+                ) {
                     updates += updated
                     preview += MoreFeaturePreviewItem(
                         entry.id.toString(),
@@ -812,6 +919,50 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         return pendingMoreFeaturePlaces.map {
             MoreFeaturePreviewItem("${it.kind.value}:${it.name}", it.name, "${it.kind.label} · 将上传到常见地点词库")
         }
+    }
+
+    private fun buildCorrectionLogPreview(): List<MoreFeaturePreviewItem> {
+        pendingCorrectionRecords = tagCorrectionJournal.snapshot()
+        return pendingCorrectionRecords.map { record ->
+            val type = EntryType.from(record.entryType)
+            fun label(value: String): String = if (type == EntryType.INCOME) {
+                incomeSourceOf(value)?.label ?: value
+            } else {
+                categoryOf(value).label
+            }
+            MoreFeaturePreviewItem(
+                key = record.id,
+                title = record.title.ifBlank { "未命名账目" },
+                detail = "${record.beforeCategories.joinToString("、", transform = ::label)} → " +
+                    record.afterCategories.joinToString("、", transform = ::label)
+            )
+        }
+    }
+
+    private suspend fun uploadPendingCorrections() {
+        val records = pendingCorrectionRecords
+        if (records.isEmpty()) {
+            moreFeatureState = MoreFeatureState.Success(
+                "暂时没有需要处理的内容",
+                MoreFeatureAction.UPLOAD_LOGS
+            )
+            return
+        }
+        moreFeatureState = MoreFeatureState.Running(MoreFeatureAction.UPLOAD_LOGS, 0, records.size)
+        val result = UserCloudSubmissionManager.uploadCorrections(records)
+        result.fold(
+            onSuccess = {
+                tagCorrectionJournal.remove(records.mapTo(mutableSetOf(), TagCorrectionRecord::id))
+                pendingCorrectionRecords = emptyList()
+                moreFeatureState = MoreFeatureState.Success("已上传日志", MoreFeatureAction.UPLOAD_LOGS)
+            },
+            onFailure = { error ->
+                moreFeatureState = MoreFeatureState.Error(
+                    error.message ?: "日志上传失败，请稍后重试",
+                    MoreFeatureAction.UPLOAD_LOGS
+                )
+            }
+        )
     }
 
     private suspend fun applyPendingEntryUpdates(action: MoreFeatureAction) {

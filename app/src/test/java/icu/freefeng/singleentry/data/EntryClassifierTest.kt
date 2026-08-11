@@ -82,6 +82,8 @@ class EntryClassifierTest {
         assertEquals("snack", EntryClassifier.classifyExpense("奶酪芝士片"))
         assertEquals("fruit", EntryClassifier.classifyExpense("只写买菜"))
         assertEquals("fruit", EntryClassifier.classifyExpense("番茄茄子和青菜"))
+        assertEquals("fruit", EntryClassifier.classifyExpense("青提和菠萝"))
+        assertEquals("fruit", EntryClassifier.classifyExpense("波罗蜜果肉"))
         assertEquals("clothing", EntryClassifier.classifyExpense("长款羽绒服"))
         assertEquals("clothing", EntryClassifier.classifyExpense("罩衫和睡裙"))
         assertEquals("kitchenware", EntryClassifier.classifyExpense("买锅盖和食品夹"))

@@ -154,6 +154,8 @@ class MultiLevelLeafIconsTest {
         assertEquals("digital_usb", multiLeafIconKindFor(item("digital", "U盘")))
         assertEquals("digital_ink", multiLeafIconKindFor(item("digital", "墨盒")))
         assertEquals("fashion_lotion", multiLeafIconKindFor(item("fashion", "水乳")))
+        assertEquals("fashion_nail_polish", multiLeafIconKindFor(item("fashion", "指甲油")))
+        assertEquals("digital_watch_strap", multiLeafIconKindFor(item("digital", "表带")))
         assertTrue(allMultiExpenseItems.none { it.id == "multi:digital:笔记本支架" })
     }
 
@@ -194,7 +196,7 @@ class MultiLevelLeafIconsTest {
         assertEquals(groceries.size, groceries.toSet().size)
         assertTrue(groceries.all(everydaySemanticLeafKinds::contains))
 
-        val fresh = listOf("柠檬", "榴莲", "番茄", "茄子", "卤菜", "青菜", "辣椒")
+        val fresh = listOf("柠檬", "榴莲", "番茄", "茄子", "青菜", "辣椒")
             .map { kind("fresh", it) }
         assertEquals(fresh.size, fresh.toSet().size)
         assertTrue(fresh.all(everydaySemanticLeafKinds::contains))
@@ -207,5 +209,102 @@ class MultiLevelLeafIconsTest {
         assertEquals("tissue_box", kind("groceries", "纸巾"))
         assertEquals("home_tissue", kind("home_daily", "纸巾"))
         assertEquals("home_tissue", kind("home_daily", "抽纸"))
+    }
+
+    @Test
+    fun newMealsAndAppliancesUseDistinctRealWorldSilhouettes() {
+        val mealLabels = listOf("麻辣烫", "火锅", "炸鸡", "烤鸭", "烤肉", "烤鱼", "家常餐", "卤菜")
+        val mealKinds = mealLabels.map { multiLeafIconKindFor(item("meals", it)) }
+        assertEquals(
+            listOf("malatang", "hotpot", "chicken", "roast_duck", "roast_meat", "grilled_fish", "home_meal", "deli_plate"),
+            mealKinds
+        )
+        assertEquals(mealKinds.size, mealKinds.toSet().size)
+
+        val applianceLabels = listOf(
+            "洗衣机", "烘干机", "空气炸锅", "吸尘器", "除螨仪", "电风扇", "电瓶", "画",
+            "鞋柜", "书架", "置物架", "电视柜", "插排", "插座", "其他家电"
+        )
+        val applianceKinds = applianceLabels.map { multiLeafIconKindFor(item("appliances", it)) }
+        assertEquals(
+            listOf(
+                "washer", "dryer", "air_fryer", "vacuum", "mite_vacuum", "electric_fan", "battery", "wall_art",
+                "shoe_cabinet", "bookshelf", "storage_shelf", "tv_cabinet", "power_strip", "socket", "other_appliance"
+            ),
+            applianceKinds
+        )
+        assertEquals(applianceKinds.size, applianceKinds.toSet().size)
+    }
+
+    @Test
+    fun criticizedAppliancesUseDedicatedNonInterchangeableSilhouettes() {
+        val labels = listOf(
+            "衣柜", "桌子", "灯", "台灯", "热水器", "床垫", "电煮锅", "高压锅", "油烟机", "燃气灶"
+        )
+        val kinds = labels.map { multiLeafIconKindFor(item("appliances", it)) }
+
+        assertEquals(
+            listOf(
+                "wardrobe", "table", "light_fixture", "table_lamp", "water_heater",
+                "mattress", "electric_pot", "pressure_cooker", "range_hood", "gas_stove"
+            ),
+            kinds
+        )
+        assertEquals(kinds.size, kinds.toSet().size)
+        assertEquals("light_fixture", multiLeafIconKindFor(MultiExpenseItem("appliances", "灯泡")))
+    }
+
+    @Test
+    fun otherUseAndNewFruitsUseRequestedDistinctIcons() {
+        fun kind(group: String, label: String) =
+            multiLeafIconKindFor(MultiExpenseItem(group, label))
+
+        assertEquals("groceries_other_use", kind("groceries", "其他用品"))
+        assertEquals("groceries_other_use", kind("groceries", "其他用"))
+        // Keep old persisted data visually compatible after the label migration.
+        assertEquals("groceries_other_use", kind("groceries", "其他百货"))
+
+        val fruitKinds = listOf("葡萄", "提子", "菠萝", "菠萝蜜")
+            .map { kind("fresh", it) }
+        assertEquals(
+            listOf("grapes", "fruit_green_grapes", "fruit_pineapple", "fruit_jackfruit"),
+            fruitKinds
+        )
+        assertEquals(fruitKinds.size, fruitKinds.toSet().size)
+        assertTrue(fruitKinds.drop(1).all(everydaySemanticLeafKinds::contains))
+        assertEquals("fruit_jackfruit", kind("fresh", "波罗蜜"))
+    }
+
+    @Test
+    fun freshTofuMushroomAndOtherProduceHaveDedicatedIcons() {
+        fun kind(label: String) = multiLeafIconKindFor(MultiExpenseItem("fresh", label))
+
+        val kinds = listOf("豆腐", "香菇", "蘑菇", "其他生鲜").map(::kind)
+        assertEquals(
+            listOf("fresh_tofu", "fresh_shiitake", "fresh_mushroom", "fresh_other"),
+            kinds
+        )
+        assertEquals(kinds.size, kinds.toSet().size)
+        assertTrue(kinds.all(everydaySemanticLeafKinds::contains))
+    }
+
+    @Test
+    fun beerUsesItsOwnSemanticRealWorldIcon() {
+        val beer = multiLeafIconKindFor(MultiExpenseItem("groceries", "啤酒"))
+
+        assertEquals("groceries_beer", beer)
+        assertTrue(beer in everydaySemanticLeafKinds)
+        assertTrue(beer !in setOf("bottle", "can", "drink_box", "groceries_other_use"))
+    }
+
+    @Test
+    fun bottledDrinkIsDistinctAndMilkKeepsTheMilkCaseIcon() {
+        val drink = multiLeafIconKindFor(MultiExpenseItem("groceries", "饮料"))
+        val milk = multiLeafIconKindFor(MultiExpenseItem("groceries", "牛奶"))
+
+        assertEquals("groceries_bottled_drink", drink)
+        assertTrue(drink in everydaySemanticLeafKinds)
+        assertTrue(drink !in setOf("bottle", "drink_box", "milk_carton", "milk_case"))
+        assertEquals("milk_case", milk)
     }
 }

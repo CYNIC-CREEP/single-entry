@@ -9,6 +9,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Label
 import androidx.compose.material.icons.rounded.PinDrop
 import androidx.compose.material.icons.rounded.SyncAlt
@@ -31,16 +33,21 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import icu.freefeng.singleentry.MoreFeatureAction
@@ -49,6 +56,7 @@ import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.LedgerEntry
+import kotlinx.coroutines.withTimeoutOrNull
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -60,11 +68,33 @@ fun MoreFeaturesScreen(
     state: MoreFeatureState,
     onBack: () -> Unit,
     onPreview: (MoreFeatureAction) -> Unit,
+    onDismissPreviewItem: (String) -> Unit,
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
     onDismissState: () -> Unit
 ) {
     var showTagManagement by rememberSaveable { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(state) {
+        val uploadMessage = when (state) {
+            is MoreFeatureState.Success -> state.message.takeIf {
+                state.action == MoreFeatureAction.UPLOAD_LOGS
+            }
+            is MoreFeatureState.Error -> state.message.takeIf {
+                state.action == MoreFeatureAction.UPLOAD_LOGS
+            }
+            else -> null
+        }
+        if (uploadMessage != null) {
+            withTimeoutOrNull(2_000L) {
+                snackbarHostState.showSnackbar(
+                    message = uploadMessage,
+                    duration = SnackbarDuration.Indefinite
+                )
+            }
+            onDismissState()
+        }
+    }
     AnimatedContent(
         targetState = showTagManagement,
         modifier = Modifier.fillMaxSize(),
@@ -91,6 +121,12 @@ fun MoreFeaturesScreen(
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
                 containerColor = MaterialTheme.colorScheme.background,
+                snackbarHost = {
+                    LedgerSnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier.padding(bottom = 104.dp)
+                    )
+                },
                 topBar = {
                     TopAppBar(
                         title = { Text("更多功能", fontWeight = FontWeight.Bold) },
@@ -133,6 +169,10 @@ fun MoreFeaturesScreen(
                             SettingsRow(Icons.Rounded.CloudUpload, "同步常去地点到云端", "") {
                                 onPreview(MoreFeatureAction.SYNC_PLACES)
                             }
+                            SettingsDivider()
+                            SettingsRow(Icons.Rounded.CloudUpload, "上传日志", "") {
+                                onPreview(MoreFeatureAction.UPLOAD_LOGS)
+                            }
                         }
                     }
                 }
@@ -142,10 +182,21 @@ fun MoreFeaturesScreen(
 
     when (state) {
         MoreFeatureState.Idle -> Unit
-        is MoreFeatureState.Preview -> MoreFeaturePreviewDialog(state, onConfirm, onDismissState)
-        is MoreFeatureState.Running -> MoreFeatureProgressDialog(state, onCancel)
-        is MoreFeatureState.Success -> MoreFeatureMessageDialog("处理完成", state.message, onDismissState)
-        is MoreFeatureState.Error -> MoreFeatureMessageDialog("同步未全部完成", state.message, onDismissState)
+        is MoreFeatureState.Preview -> MoreFeaturePreviewDialog(
+            state = state,
+            onConfirm = onConfirm,
+            onDismissItem = onDismissPreviewItem,
+            onDismiss = onDismissState
+        )
+        is MoreFeatureState.Running -> if (state.action != MoreFeatureAction.UPLOAD_LOGS) {
+            MoreFeatureProgressDialog(state, onCancel)
+        }
+        is MoreFeatureState.Success -> if (state.action != MoreFeatureAction.UPLOAD_LOGS) {
+            MoreFeatureMessageDialog("处理完成", state.message, onDismissState)
+        }
+        is MoreFeatureState.Error -> if (state.action != MoreFeatureAction.UPLOAD_LOGS) {
+            MoreFeatureMessageDialog("处理未完成", state.message, onDismissState)
+        }
     }
 }
 
@@ -153,30 +204,40 @@ fun MoreFeaturesScreen(
 private fun MoreFeaturePreviewDialog(
     state: MoreFeatureState.Preview,
     onConfirm: () -> Unit,
+    onDismissItem: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val title = when (state.action) {
-        MoreFeatureAction.RECOGNIZE_TAGS -> "确认标签识别结果"
-        MoreFeatureAction.RECOGNIZE_PLACES -> "确认店铺识别结果"
-        MoreFeatureAction.SYNC_TAGS -> "确认同步标签"
-        MoreFeatureAction.SYNC_PLACES -> "确认上传地点"
+        MoreFeatureAction.RECOGNIZE_TAGS -> "标签识别结果"
+        MoreFeatureAction.RECOGNIZE_PLACES -> "店铺识别结果"
+        MoreFeatureAction.SYNC_TAGS -> "同步标签"
+        MoreFeatureAction.SYNC_PLACES -> "同步常去地点"
+        MoreFeatureAction.UPLOAD_LOGS -> "上传日志"
     }
-    val description = when (state.action) {
-        MoreFeatureAction.RECOGNIZE_TAGS -> "只补充或修正自动识别的标签，手动标记过的账目不会被修改。"
-        MoreFeatureAction.RECOGNIZE_PLACES -> "只为尚未标注地点的账目识别店铺，不会覆盖已有地点。"
-        MoreFeatureAction.SYNC_TAGS -> "把你记住的同名标签同步到其他相同账目。"
-        MoreFeatureAction.SYNC_PLACES -> "以下自定义地点将上传到你的云端常见地点词库。"
+    val emptyMessage = when (state.action) {
+        MoreFeatureAction.SYNC_TAGS -> "暂时没有需要同步的标签"
+        MoreFeatureAction.SYNC_PLACES -> "暂时没有需要同步的地点"
+        else -> "暂时没有需要处理的内容"
     }
     GlassAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (state.items.isEmpty()) {
-                    Text("目前没有需要处理的内容", modifier = Modifier.padding(vertical = 18.dp))
+                    Text(
+                        emptyMessage,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 } else {
-                    Text("共 ${state.items.size} 项", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "共 ${state.items.size} 项",
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -192,9 +253,25 @@ private fun MoreFeaturePreviewDialog(
                                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f)
                                 )
                             ) {
-                                Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
-                                    Text(item.title, fontWeight = FontWeight.SemiBold)
-                                    Text(item.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f).padding(vertical = 5.dp)
+                                    ) {
+                                        Text(item.title, fontWeight = FontWeight.SemiBold)
+                                        Text(item.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (state.action == MoreFeatureAction.RECOGNIZE_TAGS) {
+                                        IconButton(onClick = { onDismissItem(item.key) }) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "忽略这条识别结果",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -204,7 +281,7 @@ private fun MoreFeaturePreviewDialog(
         },
         confirmButton = {
             TextButton(onClick = if (state.items.isEmpty()) onDismiss else onConfirm) {
-                Text(if (state.items.isEmpty()) "知道了" else "开始")
+                Text(if (state.items.isEmpty()) "关闭" else "开始")
             }
         },
         dismissButton = if (state.items.isEmpty()) null else {
@@ -222,6 +299,7 @@ private fun MoreFeatureProgressDialog(state: MoreFeatureState.Running, onCancel:
         MoreFeatureAction.RECOGNIZE_PLACES -> "正在识别店铺"
         MoreFeatureAction.SYNC_TAGS,
         MoreFeatureAction.SYNC_PLACES -> "正在同步"
+        MoreFeatureAction.UPLOAD_LOGS -> "正在上传日志"
     }
     GlassAlertDialog(
         onDismissRequest = onCancel,

@@ -31,6 +31,12 @@ private fun section(vararg labels: String): List<String> = labels.toList()
 
 private fun orderMultiExpenseLabels(groupId: String, labels: List<String>): List<String> {
     val stableLengthOrder = labels.sortedBy(String::length)
+    if (groupId == "groceries") {
+        // The catch-all belongs at the visual end even though its four-character
+        // name would otherwise be mixed into the other four-character leaves.
+        return stableLengthOrder.filterNot { it == "其他用品" } +
+            stableLengthOrder.filter { it == "其他用品" }
+    }
     val pinned = when (groupId) {
         "subscriptions" -> listOf("GPT订阅", "API调用")
         "travel" -> listOf("地铁", "公交", "火车", "高铁", "飞机", "客车")
@@ -42,12 +48,12 @@ private fun orderMultiExpenseLabels(groupId: String, labels: List<String>): List
 
 val defaultMultiExpenseGroups: List<MultiExpenseGroup> = listOf(
     MultiExpenseGroup("meals", "正餐主食", "meal", listOf(
-        section("盖浇饭", "煲仔饭", "炒饭", "寿司"),
+        section("盖浇饭", "煲仔饭", "家常餐", "炒饭", "寿司"),
         section("汤面", "拌面", "炒面", "米粉", "凉皮", "螺蛳粉", "酸辣粉", "花甲粉"),
-        section("麻辣烫", "炸鸡", "烧烤", "炸串"),
+        section("麻辣烫", "炸鸡", "烤鸭", "烤肉", "烤鱼", "火锅", "烧烤", "炸串"),
         section("汉堡", "披萨", "意面", "薯条"),
         section("饺子", "馄饨", "包子", "馒头", "小笼包", "关东煮"),
-        section("烤冷面", "卷馍", "手抓饼", "鸡蛋饼", "切饼", "烧饼", "其他餐食")
+        section("烤冷面", "卷馍", "手抓饼", "鸡蛋饼", "切饼", "烧饼", "卤菜", "其他餐食")
     )),
     MultiExpenseGroup("drinks", "饮品甜品", "drink", listOf(
         section("奶茶", "果茶", "咖啡", "果汁", "酸奶", "柠檬茶"),
@@ -55,7 +61,7 @@ val defaultMultiExpenseGroups: List<MultiExpenseGroup> = listOf(
         section("蛋糕", "面包", "饼干", "马卡龙", "泡芙", "冰淇淋", "其他饮品")
     )),
     MultiExpenseGroup("groceries", "日用百货", "cart", listOf(
-        section("纯牛奶", "牛奶", "豆奶", "乳饮料", "芝士"),
+        section("牛奶", "豆奶", "饮料", "乳饮料", "芝士", "啤酒"),
         section("大米", "面条", "麦片"),
         section("薯片", "巧克力", "辣条", "糖果", "坚果", "芝麻"),
         section("方便面", "米线", "米粉", "自热锅", "罐头", "火腿肠", "午餐肉"),
@@ -64,14 +70,17 @@ val defaultMultiExpenseGroups: List<MultiExpenseGroup> = listOf(
         section("食盐", "白糖", "红糖", "黄糖", "白醋", "陈醋", "蚝油", "料酒", "淀粉"),
         section("香油", "酱油", "花生油", "菜籽油", "玉米油", "其他油", "辣椒油", "花椒", "八角", "香叶", "桂皮"),
         section("酵母粉", "泡打粉", "低筋粉", "黄油", "奶油", "可可粉", "抹茶粉", "其他调料"),
-        section("锅盖", "食品夹", "收纳架", "其他百货")
+        section("锅盖", "食品夹", "收纳架", "其他用品")
     )),
     MultiExpenseGroup("fresh", "生鲜水果", "fresh", listOf(
-        section("苹果", "香蕉", "西瓜", "葡萄", "芒果", "草莓", "桃子", "橘子", "梨子", "柠檬", "榴莲", "哈密瓜", "火龙果", "猕猴桃"),
+        section(
+            "苹果", "香蕉", "西瓜", "葡萄", "提子", "菠萝", "芒果", "草莓", "桃子", "橘子", "梨子", "柠檬", "榴莲",
+            "哈密瓜", "火龙果", "猕猴桃", "菠萝蜜"
+        ),
         section("猪肉", "牛肉", "羊肉", "猪五花", "牛腩", "羊排", "鸡胸肉", "鸭腿"),
         section("新鲜鱼", "鲜虾", "螃蟹", "贝类"),
         section("白菜", "生菜", "青菜", "番茄", "茄子", "辣椒", "油麦菜", "空心菜", "芹菜", "韭菜"),
-        section("香菇", "金针菇", "豆腐", "腐竹", "千张", "鸡蛋", "卤菜", "其他生鲜")
+        section("香菇", "蘑菇", "金针菇", "豆腐", "腐竹", "千张", "鸡蛋", "其他生鲜")
     )),
     MultiExpenseGroup("home_daily", "家居日用", "home", listOf(
         section("洗发水", "沐浴露", "牙膏", "牙刷", "漱口水"),
@@ -88,12 +97,12 @@ val defaultMultiExpenseGroups: List<MultiExpenseGroup> = listOf(
         section("针线盒", "纽扣", "保护套", "特殊用品", "其他用品", "其他工具")
     )),
     MultiExpenseGroup("appliances", "家电家具", "appliance", listOf(
-        section("冰箱", "洗衣机", "电视机", "空调", "热水器"),
-        section("电饭煲", "微波炉", "烤箱", "豆浆机", "破壁机"),
-        section("吸尘器", "扫地机", "加湿器", "空气净化"),
-        section("床", "床垫", "衣柜", "书桌", "餐桌", "沙发"),
+        section("冰箱", "洗衣机", "烘干机", "电视机", "空调", "热水器"),
+        section("电饭煲", "电煮锅", "高压锅", "微波炉", "烤箱", "油烟机", "燃气灶", "空气炸锅", "豆浆机", "破壁机"),
+        section("吸尘器", "除螨仪", "扫地机", "加湿器", "空气净化", "电风扇"),
+        section("床", "床垫", "衣柜", "桌子", "沙发", "画"),
         section("鞋柜", "置物架", "书架", "电视柜"),
-        section("台灯", "插排", "灯泡", "插座", "其他家具", "其他家电")
+        section("台灯", "插排", "灯", "插座", "电瓶", "其他家具", "其他家电")
     )),
     MultiExpenseGroup("fashion", "穿衣打扮", "fashion", listOf(
         section("外套", "毛衣", "罩衫", "马甲", "T恤", "衬衫", "卫衣", "风衣", "羽绒服"),
@@ -101,7 +110,7 @@ val defaultMultiExpenseGroups: List<MultiExpenseGroup> = listOf(
         section("袜子", "内裤", "秋裤", "打底裤"),
         section("背包", "帽子", "皮带", "围巾", "手套"),
         section("洗面奶", "水乳", "面霜", "眼霜", "精华"),
-        section("粉底液", "口红", "香水", "眼影"),
+        section("粉底液", "口红", "香水", "眼影", "指甲油"),
         section("理发", "美甲", "美容", "烫染", "特殊服饰")
     )),
     MultiExpenseGroup("travel", "出行旅游", "travel", listOf(
@@ -116,7 +125,7 @@ val defaultMultiExpenseGroups: List<MultiExpenseGroup> = listOf(
         section("纪念品", "特产", "免税品", "旅游团费", "其他旅费")
     )),
     MultiExpenseGroup("digital", "数码通讯", "digital", listOf(
-        section("手机", "平板", "电脑", "手表", "手环", "相机", "摄像机"),
+        section("手机", "平板", "电脑", "手表", "手环", "表带", "相机", "摄像机"),
         section("充电器", "数据线", "耳机", "充电宝", "无线充"),
         section("手机壳", "平板壳", "手机膜", "电脑膜", "散热背夹"),
         section("键盘", "鼠标", "鼠标垫", "显示器"),
@@ -198,6 +207,8 @@ val defaultMultiExpenseGroups: List<MultiExpenseGroup> = listOf(
 )
 
 private val multiExpenseAliases: Map<String, List<String>> by lazy { mapOf(
+    "fashion:指甲油" to listOf("甲油", "甲油胶", "美甲油"),
+    "digital:表带" to listOf("手表带", "手环带", "腕带"),
     "盖浇饭" to listOf("猪脚饭", "隆江猪脚饭", "黄焖鸡", "黄焖鸡米饭"),
     "凉皮" to listOf("擀面皮", "秦镇米皮", "陕西凉皮"),
     "切饼" to listOf("葱油饼"),
@@ -207,15 +218,34 @@ private val multiExpenseAliases: Map<String, List<String>> by lazy { mapOf(
     "鸡蛋饼" to listOf("鸡蛋煎饼"),
     "烧饼" to listOf("香酥烧饼"),
     "关东煮" to listOf("关东煮串", "日式关东煮"),
+    "火锅" to listOf("涮锅", "火锅店", "海底捞", "呷哺呷哺", "小龙坎", "巴奴火锅"),
+    "烤肉" to listOf("烤肉店", "韩式烤肉", "韩宫宴", "新石器烤肉", "寻江禾烤肉"),
+    "烤鱼" to listOf("烤鱼店", "探鱼", "炉鱼", "半天妖烤鱼", "江边城外烤鱼"),
+    "烤鸭" to listOf("北京烤鸭", "全聚德", "便宜坊烤鸭", "大董烤鸭"),
+    "家常餐" to listOf("家常菜", "家常餐", "老乡鸡点菜", "老乡鸡家常菜", "几道菜", "几个菜"),
     "meals:其他餐食" to listOf("煎饼果子", "肉夹馍"),
     "端游" to listOf("网游", "电脑游戏", "PC游戏"),
     "彩票" to listOf("刮刮乐", "即开票"),
     "方便面" to listOf("泡面", "桶面", "杯面", "泡面桶", "红烧牛肉泡面", "牛肉泡面", "牛肉方便面"),
-    "牛奶" to listOf("整箱牛奶", "一箱牛奶", "箱装牛奶", "牛奶整箱"),
+    "牛奶" to listOf(
+        "纯牛奶", "鲜牛奶", "鲜奶", "巴氏鲜奶", "整箱牛奶", "一箱牛奶", "箱装牛奶", "牛奶整箱"
+    ),
+    "groceries:饮料" to listOf(
+        "冰红茶", "绿茶", "绿茶饮料", "茶饮料", "瓶装茶", "瓶装茶饮", "成品茶饮", "无糖茶", "无糖茶饮",
+        "原叶茶饮", "乌龙茶饮料", "茉莉茶饮料", "东方树叶", "茶π", "茶PI", "农夫山泉茶PI", "茶派", "三得利乌龙茶",
+        "伊藤园绿茶", "茶里王", "燃茶", "康师傅冰红茶", "统一冰红茶", "康师傅绿茶", "统一绿茶",
+        "维他柠檬茶", "王老吉", "加多宝", "凉茶饮料", "茉莉蜜茶", "冰糖雪梨"
+    ),
     "芝士" to listOf("奶酪", "芝士片", "奶酪片", "奶酪棒"),
     "大米" to listOf("袋装大米", "一袋大米", "整袋大米"),
     "面条" to listOf("挂面", "干面条", "面条挂面"),
     "麦片" to listOf("燕麦", "燕麦片", "早餐麦片", "即食燕麦"),
+    "啤酒" to listOf(
+        "精酿", "扎啤", "生啤", "白啤", "黑啤", "小麦啤", "果啤",
+        "百威", "喜力", "嘉士伯", "科罗娜", "大乌苏", "青岛纯生", "珠江纯生",
+        "雪花勇闯天涯", "勇闯天涯", "福佳白", "1664白啤", "健力士",
+        "麒麟一番榨", "朝日超爽", "BUDWEISER", "HEINEKEN", "CARLSBERG", "CORONA"
+    ),
     "芝麻" to listOf("黑芝麻", "白芝麻", "熟芝麻"),
     "纸巾" to listOf("抽纸", "抽取式纸巾"),
     "抽纸盒" to listOf("盒装抽纸", "盒装纸巾", "纸巾盒", "抽纸盒装"),
@@ -233,6 +263,11 @@ private val multiExpenseAliases: Map<String, List<String>> by lazy { mapOf(
     "drinks:冰淇淋" to listOf("雪糕", "冰棒", "冰棍", "甜筒"),
     "柠檬" to listOf("鲜柠檬", "黄柠檬", "青柠檬"),
     "榴莲" to listOf("榴莲肉", "榴莲果肉"),
+    "提子" to listOf("青提", "绿提", "红提", "青提子", "红提子"),
+    "菠萝" to listOf("凤梨", "鲜菠萝"),
+    "菠萝蜜" to listOf("波罗蜜", "木菠萝", "菠萝蜜果肉", "波罗蜜果肉"),
+    "蘑菇" to listOf("白蘑菇", "口蘑", "双孢菇", "平菇", "杏鲍菇"),
+    "groceries:其他用品" to listOf("其他用", "其他百货"),
     "番茄" to listOf("西红柿", "圣女果"),
     "茄子" to listOf("长茄子", "圆茄子"),
     "卤菜" to listOf("卤味", "熟食卤菜", "卤菜熟食"),
@@ -295,6 +330,21 @@ private val multiExpenseAliases: Map<String, List<String>> by lazy { mapOf(
     "特殊服饰" to listOf("COS服", "洛丽塔", "汉服"),
     "报名费" to listOf("CET4", "CET6", "四级报名", "六级报名", "雅思报名", "托福报名", "教师资格证", "教资报名"),
     "空气净化" to listOf("空气净化器"),
+    "电瓶" to listOf("蓄电池", "换电瓶", "电动车电瓶", "电瓶车电池", "电动车换电瓶"),
+    "空气炸锅" to listOf("空气炸锅机"),
+    "电煮锅" to listOf("电热锅", "多功能电煮锅", "多功能电热锅", "电火锅"),
+    "高压锅" to listOf("压力锅", "电压力锅", "高压电饭锅"),
+    "油烟机" to listOf("抽油烟机", "吸油烟机", "烟机"),
+    "燃气灶" to listOf("煤气灶", "天然气灶", "燃气炉灶"),
+    "热水器" to listOf("电热水器", "燃气热水器", "即热热水器"),
+    "床垫" to listOf("乳胶床垫", "弹簧床垫", "床褥"),
+    "衣柜" to listOf("衣橱", "储衣柜"),
+    "桌子" to listOf("书桌", "餐桌", "办公桌", "学习桌", "饭桌"),
+    "灯" to listOf("灯泡", "照明灯", "LED灯", "LED灯泡"),
+    "电风扇" to listOf("风扇", "落地扇", "台扇", "循环扇"),
+    "除螨仪" to listOf("除螨器", "除螨机", "床铺除螨"),
+    "画" to listOf("挂画", "装饰画", "壁画", "墙画"),
+    "烘干机" to listOf("干衣机", "衣物烘干机", "滚筒烘干机"),
     "铅笔" to listOf("自动铅", "自动铅笔", "机械铅笔"),
     "打印复印" to listOf("A4打印", "A4打印纸", "打印A4"),
     "手机膜" to listOf("钢化膜"),
@@ -311,6 +361,12 @@ private val multiExpenseAliases: Map<String, List<String>> by lazy { mapOf(
 
 /** Keeps categories saved by older versions readable after leaf labels merge or rename. */
 private val legacyMultiExpenseItemIds: Map<String, String> = mapOf(
+    "multi:groceries:纯牛奶" to "multi:groceries:牛奶",
+    "multi:appliances:书桌" to "multi:appliances:桌子",
+    "multi:appliances:餐桌" to "multi:appliances:桌子",
+    "multi:appliances:灯泡" to "multi:appliances:灯",
+    "multi:groceries:其他百货" to "multi:groceries:其他用品",
+    "multi:groceries:其他用" to "multi:groceries:其他用品",
     "multi:groceries:抽纸" to "multi:groceries:纸巾",
     "multi:home_daily:抽纸" to "multi:home_daily:纸巾",
     "multi:fashion:球鞋" to "multi:fashion:鞋子",
@@ -320,7 +376,8 @@ private val legacyMultiExpenseItemIds: Map<String, String> = mapOf(
     "multi:travel:火车票" to "multi:travel:火车",
     "multi:travel:飞机票" to "multi:travel:飞机",
     "multi:travel:客车票" to "multi:travel:客车",
-    "multi:travel:退款手续费" to "multi:travel:退票费"
+    "multi:travel:退款手续费" to "multi:travel:退票费",
+    "multi:fresh:卤菜" to "multi:meals:卤菜"
 )
 
 /** Normalizes IDs written by older releases before they are compared or persisted again. */
@@ -353,8 +410,86 @@ fun orderedMultiExpenseGroups(preferences: AppPreferences): List<MultiExpenseGro
 fun orderedMultiExpenseItems(group: MultiExpenseGroup, preferences: AppPreferences): List<MultiExpenseItem> {
     val savedOrder = preferences.multiExpenseItemOrder[group.id].orEmpty()
         .map(::canonicalMultiExpenseCategory)
-    return applySavedOrder(group.items, savedOrder) { it.id }
+    val savedItems = if (isLegacyDefaultMultiExpenseItemOrder(group, savedOrder)) {
+        group.items
+    } else {
+        applySavedOrder(group.items, savedOrder) { it.id }
+    }
+    return when (group.id) {
+        // A saved order from older releases must never put three-character
+        // labels before two-character labels again. Kotlin's sort is stable,
+        // so equal-length labels retain the user's/current sensible order.
+        "meals" -> savedItems.sortedBy { it.label.length }
+        // Old devices can persist the former taxonomy order. Re-apply the
+        // short-to-long grouping after that order is restored, then keep the
+        // catch-all as the final grocery choice.
+        "groceries" -> savedItems.sortedBy { it.label.length }.let { sortedItems ->
+            sortedItems.filterNot { it.label == "其他用品" } +
+                sortedItems.filter { it.label == "其他用品" }
+        }
+        else -> savedItems
+    }
 }
+
+/**
+ * Early multi-level builds persisted the then-default meal order after a drag.
+ * That obsolete default is visually indistinguishable from an untouched picker,
+ * but it otherwise keeps overriding the newer short-to-long default forever.
+ *
+ * Only the two known historical defaults (plus untouched leaves appended by a
+ * later build) are migrated. Any actual move changes this exact sequence and is
+ * therefore preserved as a genuine user-defined order.
+ */
+private fun isLegacyDefaultMultiExpenseItemOrder(
+    group: MultiExpenseGroup,
+    savedOrder: List<String>
+): Boolean {
+    if (group.id != "meals" || savedOrder.isEmpty()) return false
+    val currentIds = group.items.map(MultiExpenseItem::id)
+    val normalizedSaved = savedOrder.distinct().filter { it in currentIds }
+    return legacyDefaultMealLabelOrders.any { labels ->
+        val legacyIds = labels.map { label -> "multi:meals:$label" }
+        if (normalizedSaved.size < legacyIds.size || normalizedSaved.take(legacyIds.size) != legacyIds) {
+            false
+        } else {
+            val appendedDefaults = currentIds.filterNot(legacyIds::contains)
+            normalizedSaved.drop(legacyIds.size) == appendedDefaults.take(normalizedSaved.size - legacyIds.size)
+        }
+    }
+}
+
+private val legacyDefaultMealLabelOrders: List<List<String>> = listOf(
+    listOf(
+        "盖浇饭", "煲仔饭", "炒饭", "寿司",
+        "汤面", "拌面", "炒面", "米粉", "螺蛳粉", "酸辣粉", "花甲粉",
+        "麻辣烫", "炸鸡", "烧烤", "炸串",
+        "汉堡", "披萨", "意面", "薯条",
+        "饺子", "馄饨", "包子", "馒头", "小笼包", "其他餐食"
+    ),
+    listOf(
+        "煲仔饭", "盖浇饭", "炒饭", "寿司",
+        "汤面", "拌面", "炒面", "米粉", "螺蛳粉", "酸辣粉", "花甲粉",
+        "麻辣烫", "炸鸡", "烧烤", "炸串",
+        "汉堡", "披萨", "意面", "薯条",
+        "饺子", "馄饨", "包子", "馒头", "小笼包", "其他餐食"
+    ),
+    listOf(
+        "盖浇饭", "煲仔饭", "炒饭", "寿司",
+        "汤面", "拌面", "炒面", "米粉", "凉皮", "螺蛳粉", "酸辣粉", "花甲粉",
+        "麻辣烫", "炸鸡", "烧烤", "炸串",
+        "汉堡", "披萨", "意面", "薯条",
+        "饺子", "馄饨", "包子", "馒头", "小笼包", "关东煮",
+        "烤冷面", "卷馍", "手抓饼", "鸡蛋饼", "切饼", "烧饼", "其他餐食"
+    ),
+    listOf(
+        "煲仔饭", "盖浇饭", "炒饭", "寿司",
+        "汤面", "拌面", "炒面", "米粉", "凉皮", "螺蛳粉", "酸辣粉", "花甲粉",
+        "麻辣烫", "炸鸡", "烧烤", "炸串",
+        "汉堡", "披萨", "意面", "薯条",
+        "饺子", "馄饨", "包子", "馒头", "小笼包", "关东煮",
+        "烤冷面", "卷馍", "手抓饼", "鸡蛋饼", "切饼", "烧饼", "其他餐食"
+    )
+)
 
 fun orderedExpenseCategories(preferences: AppPreferences): List<CategoryInfo> =
     applySavedOrder(defaultCategories.filter { it.value != "income" }, preferences.expenseCategoryOrder) { it.value }
@@ -382,8 +517,23 @@ fun classifyMultiExpenseLeaves(text: String): List<String> {
     // product (for example, "冰箱运费" must not also become "冰箱").
     if (normalized.looksLikeExpressShippingCharge()) return listOf("multi:misc:快递运费")
     val preparedDish = normalized.looksLikePreparedDish()
+    val packagedTeaDrink = normalized.looksLikePackagedTeaDrink()
+    val knownPackagedTeaDrink = normalized.looksLikeKnownPackagedTeaDrink()
+    val specificLampLeaf = normalized.looksLikeSpecificLampLeaf()
     return allMultiExpenseItems.asSequence()
-        .filterNot { item -> preparedDish && item.isRawIngredientLeaf() }
+        .filterNot { item ->
+            (preparedDish && item.isRawIngredientLeaf()) ||
+                (item.id == "multi:groceries:饮料" && normalized.prefersSpecificDrinkLeaf() && !knownPackagedTeaDrink) ||
+                (item.id == "multi:drinks:矿泉水" && packagedTeaDrink) ||
+                (item.id == "multi:drinks:柠檬茶" && knownPackagedTeaDrink) ||
+                // “柠檬茶” describes a prepared drink, not a purchase of
+                // fresh lemons, so it must not receive a produce tag as well.
+                (item.id == "multi:fresh:柠檬" && normalized.contains("柠檬茶")) ||
+                // A strap may mention the device it belongs to ("手表表带" or
+                // "手环带"); the accessory is still the concrete purchase.
+                (item.id in setOf("multi:digital:手表", "multi:digital:手环") && normalized.contains("表带")) ||
+                (item.id == "multi:appliances:灯" && specificLampLeaf)
+        }
         .flatMap { item ->
             sequenceOf(item.label).plus(item.keywords.asSequence())
                 .filter { it.isNotBlank() }
@@ -397,6 +547,29 @@ fun classifyMultiExpenseLeaves(text: String): List<String> {
 }
 
 private fun Int?.orEmptyLength(): Int = this ?: 0
+
+/** Keeps the generic bottled-drink leaf from shadowing an existing precise drink or milk leaf. */
+private fun String.prefersSpecificDrinkLeaf(): Boolean = listOf(
+    "奶茶", "果茶", "咖啡", "矿泉水", "牛奶", "鲜奶", "乳饮料", "豆奶", "酸奶", "果汁", "柠檬茶",
+    "碳酸饮料", "功能饮料", "气泡水", "椰子水", "可乐", "雪碧", "芬达"
+).any(::contains)
+
+/** A water brand in a bottled-tea title describes the maker, not mineral water. */
+private fun String.looksLikePackagedTeaDrink(): Boolean = listOf(
+    "冰红茶", "绿茶", "乌龙茶", "茉莉茶", "凉茶", "东方树叶", "茶PI", "茶Π", "茶π",
+    "茶派", "燃茶", "冰糖雪梨"
+).any(::contains)
+
+/** Explicit retail brands/products win over the same flavour served by a tea shop. */
+private fun String.looksLikeKnownPackagedTeaDrink(): Boolean = listOf(
+    "维他柠檬茶", "康师傅冰红茶", "统一冰红茶", "康师傅绿茶", "统一绿茶",
+    "东方树叶", "三得利乌龙茶", "伊藤园绿茶", "茶里王", "燃茶", "茶派",
+    "茶PI", "茶Π", "茶π", "王老吉", "加多宝", "茉莉蜜茶", "冰糖雪梨"
+).any(::contains)
+
+/** A generic light must not duplicate the dedicated table-lamp or repair leaves. */
+private fun String.looksLikeSpecificLampLeaf(): Boolean =
+    contains("台灯") || contains("灯具维修")
 
 private fun String.looksLikeExpressShippingCharge(): Boolean =
     listOf(
@@ -417,7 +590,7 @@ fun classifyMultiExpense(text: String): String? {
     val fallback = when (EntryClassifier.classifyExpense(text)) {
         "meal" -> "multi:meals:其他餐食"
         "drink", "cake", "bread" -> "multi:drinks:其他饮品"
-        "grain", "snack", "junk_food", "seasoning", "tissue", "shopping" -> "multi:groceries:其他百货"
+        "grain", "snack", "junk_food", "seasoning", "tissue", "shopping" -> "multi:groceries:其他用品"
         "fruit" -> "multi:fresh:其他生鲜"
         "household", "daily", "tools", "kitchenware", "tableware", "mending", "r18" -> "multi:home_daily:其他用品"
         "appliance" -> "multi:appliances:其他家电"
@@ -487,7 +660,8 @@ fun classifyMultiExpenseForPlace(text: String, kind: PlaceKind?): String? {
 
 private val rawIngredientLeafLabels = setOf(
     "大米", "面条", "芝士", "番茄", "茄子", "青菜", "辣椒", "白菜", "生菜", "油麦菜",
-    "空心菜", "芹菜", "韭菜", "猪肉", "牛肉", "羊肉", "猪五花", "牛腩", "羊排", "鸡胸肉", "鸭腿"
+    "空心菜", "芹菜", "韭菜", "香菇", "蘑菇", "金针菇", "猪肉", "牛肉", "羊肉",
+    "猪五花", "牛腩", "羊排", "鸡胸肉", "鸭腿"
 )
 
 private fun MultiExpenseItem.isRawIngredientLeaf(): Boolean =

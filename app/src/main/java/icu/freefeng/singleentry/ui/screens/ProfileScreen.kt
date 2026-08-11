@@ -79,10 +79,12 @@ import icu.freefeng.singleentry.UpdateState
 import icu.freefeng.singleentry.SharedBillState
 import icu.freefeng.singleentry.MoreFeatureAction
 import icu.freefeng.singleentry.MoreFeatureState
+import icu.freefeng.singleentry.ProblemUploadState
 import icu.freefeng.singleentry.R
 import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.LedgerEntry
 import icu.freefeng.singleentry.data.Place
+import icu.freefeng.singleentry.data.ProblemIssueDraft
 import icu.freefeng.singleentry.data.RecycleBinEntry
 import icu.freefeng.singleentry.data.SharedBillRecord
 import icu.freefeng.singleentry.ui.LocalLayoutScale
@@ -149,9 +151,13 @@ fun ProfileScreen(
     onDismissDataMessage: () -> Unit,
     moreFeatureState: MoreFeatureState,
     onPreviewMoreFeature: (MoreFeatureAction) -> Unit,
+    onDismissMoreFeaturePreviewItem: (String) -> Unit,
     onConfirmMoreFeature: () -> Unit,
     onCancelMoreFeature: () -> Unit,
     onDismissMoreFeature: () -> Unit,
+    problemUploadState: ProblemUploadState,
+    onUploadProblems: (List<ProblemIssueDraft>) -> Unit,
+    onDismissProblemUploadState: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var page by rememberSaveable { mutableStateOf(ProfilePage.HOME) }
@@ -206,6 +212,7 @@ fun ProfileScreen(
                 state = moreFeatureState,
                 onBack = backHome,
                 onPreview = onPreviewMoreFeature,
+                onDismissPreviewItem = onDismissMoreFeaturePreviewItem,
                 onConfirm = onConfirmMoreFeature,
                 onCancel = onCancelMoreFeature,
                 onDismissState = onDismissMoreFeature
@@ -250,7 +257,10 @@ fun ProfileScreen(
                 updateState = updateState,
                 onBack = backHome,
                 onPreferencesChanged = onPreferencesChanged,
-                onCheckUpdates = onCheckUpdates
+                onCheckUpdates = onCheckUpdates,
+                problemUploadState = problemUploadState,
+                onUploadProblems = onUploadProblems,
+                onDismissProblemUploadState = onDismissProblemUploadState
             )
         }
     }

@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
@@ -128,6 +129,7 @@ internal fun MultiLevelLeafIcon(item: MultiExpenseItem, modifier: Modifier = Mod
             "sushi" -> { circle(8f,11f,4f,pale,true);circle(8f,11f,1.5f,accent);rect(13f,7f,6f,9f,accent.copy(alpha=.25f),1f,true);line(13f,10f,19f,10f) }
             "noodles" -> { bowl(true, spec.variant % 2 == 0); if (spec.variant % 3 == 0) circle(12f,8f,1.2f,accent) else line(6f,5f,18f,4f,accent) }
             "hotpot" -> { rect(4f,8f,16f,10f,pale,3f,true);line(2f,11f,4f,11f);line(20f,11f,22f,11f);line(12f,4f,12f,9f,accent);arc(180f,180f,8f,2f,8f,5f) }
+            in mealExtensionIconKinds -> drawMealExtensionIcon(spec.kind, accent, ink)
             "oden" -> {
                 rect(4f,12f,16f,8f,Color(0xFFFFE7A8).copy(alpha=.48f),2f,true)
                 line(7f,4f,7f,15f,ink,1.2f); line(12f,3f,12f,15f,ink,1.2f); line(17f,4f,17f,15f,ink,1.2f)
@@ -258,6 +260,7 @@ internal fun MultiLevelLeafIcon(item: MultiExpenseItem, modifier: Modifier = Mod
             "hanger" -> { arc(190f,210f,9f,3f,7f,7f,accent);val q=Path().apply{moveTo(p(12f,9f).x,p(12f,9f).y);lineTo(p(3f,18f).x,p(3f,18f).y);lineTo(p(21f,18f).x,p(21f,18f).y);close()};drawPath(q,pale);drawPath(q,ink,style=Stroke(1.3f*u)) }
             "scissors" -> { circle(7f,17f,3f,pale,true);circle(14f,17f,3f,pale,true);line(9f,15f,19f,4f,accent,1.8f);line(12f,15f,5f,5f,ink,1.8f) }
             "sewing" -> { circle(9f,13f,5f,pale,true);circle(9f,13f,2f,Color(0xFFF8FAFC),true);line(13f,9f,20f,3f,accent,1.2f);line(20f,3f,18f,13f,ink,1f);arc(40f,250f,13f,11f,8f,8f,accent,1f) }
+            in applianceExtensionIconKinds -> drawApplianceExtensionIcon(spec.kind, accent, ink)
             "washer" -> { rect(5f,3f,14f,18f,pale,2f,true);circle(12f,13f,5f,Color(0xFFE6EEF5),true);circle(12f,13f,3f,accent.copy(alpha=.25f),true);circle(8f,6f,.8f,accent);line(11f,6f,16f,6f) }
             "television" -> { rect(3f,5f,18f,12f,Color(0xFFE7EDF5),2f,true);line(9f,21f,12f,17f);line(15f,21f,12f,17f);line(8f,21f,16f,21f,accent);line(7f,9f,17f,13f,accent,1f) }
             "aircon" -> { rect(3f,6f,18f,9f,pale,2f,true);line(5f,11f,19f,11f,accent);repeat(3){i->arc(180f,120f,6f+i*5f,13f,4f,7f,ink,1f)} }
@@ -375,15 +378,307 @@ internal fun MultiLevelLeafIcon(item: MultiExpenseItem, modifier: Modifier = Mod
     }
 }
 
+private val mealExtensionIconKinds = setOf(
+    "malatang", "roast_duck", "roast_meat", "grilled_fish", "home_meal", "deli_plate",
+)
+
+private val applianceExtensionIconKinds = setOf(
+    "dryer", "air_fryer", "mite_vacuum", "electric_fan", "battery", "wall_art",
+    "shoe_cabinet", "bookshelf", "storage_shelf", "tv_cabinet", "power_strip",
+    "wardrobe", "table", "light_fixture", "table_lamp", "water_heater", "mattress",
+    "electric_pot", "pressure_cooker", "range_hood", "gas_stove",
+)
+
+private fun DrawScope.drawMealExtensionIcon(kind: String, accent: Color, ink: Color) {
+    val u = size.minDimension / 24f
+    val ox = (size.width - size.minDimension) / 2f
+    val oy = (size.height - size.minDimension) / 2f
+    fun p(x: Float, y: Float) = Offset(ox + x * u, oy + y * u)
+    fun s(w: Float, h: Float) = Size(w * u, h * u)
+    fun line(x1: Float, y1: Float, x2: Float, y2: Float, color: Color = ink, width: Float = 1.35f) =
+        drawLine(color, p(x1, y1), p(x2, y2), width * u, StrokeCap.Round)
+    fun circle(x: Float, y: Float, r: Float, color: Color = accent, stroke: Boolean = false) =
+        drawCircle(color, r * u, p(x, y), style = if (stroke) Stroke(1.25f * u) else Fill)
+    fun rect(x: Float, y: Float, w: Float, h: Float, color: Color, radius: Float = 1.5f, stroke: Boolean = false) =
+        drawRoundRect(color, p(x, y), s(w, h), CornerRadius(radius * u), style = if (stroke) Stroke(1.25f * u) else Fill)
+    fun arc(start: Float, sweep: Float, x: Float, y: Float, w: Float, h: Float, color: Color = ink, width: Float = 1.3f) =
+        drawArc(color, start, sweep, false, p(x, y), s(w, h), style = Stroke(width * u, cap = StrokeCap.Round))
+
+    when (kind) {
+        "malatang" -> {
+            arc(0f, 180f, 4f, 10f, 16f, 10f, accent, 1.6f)
+            line(5f, 15f, 19f, 15f)
+            listOf(7f, 11f, 15f, 18f).forEachIndexed { index, x ->
+                line(x, 3f + index % 2, x - .5f, 13f, ink, 1f)
+                circle(x, 7f + index % 3, 1.45f, if (index % 2 == 0) Color(0xFFE36A56) else Color(0xFFF0B64D), true)
+            }
+        }
+        "roast_duck" -> {
+            val body = Path().apply {
+                moveTo(p(5f, 14f).x, p(5f, 14f).y)
+                cubicTo(p(6f, 7f).x, p(6f, 7f).y, p(13f, 5f).x, p(13f, 5f).y, p(17f, 9f).x, p(17f, 9f).y)
+                cubicTo(p(21f, 13f).x, p(21f, 13f).y, p(18f, 19f).x, p(18f, 19f).y, p(11f, 19f).x, p(11f, 19f).y)
+                cubicTo(p(7f, 19f).x, p(7f, 19f).y, p(4f, 17f).x, p(4f, 17f).y, p(5f, 14f).x, p(5f, 14f).y)
+                close()
+            }
+            drawPath(body, Color(0xFFD88C48)); drawPath(body, ink, style = Stroke(1.2f * u))
+            arc(80f, 190f, 14f, 2f, 6f, 10f, Color(0xFFD88C48), 2.2f)
+            circle(18.5f, 4.5f, .65f, ink); line(20f, 6f, 23f, 6f, Color(0xFFF0B44B), 1.8f)
+            line(9f, 19f, 8f, 22f); line(15f, 19f, 16f, 22f)
+        }
+        "roast_meat" -> {
+            rect(3f, 12f, 18f, 5f, Color(0xFF8B5B3D).copy(alpha = .25f), 1f, true)
+            repeat(4) { i -> line(5f + i * 4.5f, 12f, 7f + i * 4.5f, 17f, ink, .8f) }
+            listOf(7f, 12f, 17f).forEachIndexed { index, x ->
+                rect(x - 2.4f, 6f + index % 2, 4.8f, 5f, if (index == 1) Color(0xFFC46C52) else Color(0xFFE89A70), 1.2f, true)
+            }
+            repeat(3) { i -> arc(185f, 100f, 7f + i * 4f, 1f, 3f, 5f, Color(0xFFE36A56), 1f) }
+        }
+        "grilled_fish" -> {
+            val fish = Path().apply {
+                moveTo(p(5f, 12f).x, p(5f, 12f).y)
+                cubicTo(p(9f, 6f).x, p(9f, 6f).y, p(17f, 7f).x, p(17f, 7f).y, p(20f, 12f).x, p(20f, 12f).y)
+                cubicTo(p(17f, 17f).x, p(17f, 17f).y, p(9f, 18f).x, p(9f, 18f).y, p(5f, 12f).x, p(5f, 12f).y)
+                close()
+            }
+            drawPath(fish, Color(0xFFE4A96A)); drawPath(fish, ink, style = Stroke(1.2f * u))
+            line(5f, 12f, 2f, 8f); line(5f, 12f, 2f, 16f); circle(16.5f, 11f, .7f, ink)
+            repeat(3) { i -> line(8f + i * 3f, 9f, 10f + i * 3f, 15f, Color(0xFF996342), .9f) }
+            line(4f, 20f, 21f, 20f, accent, 1.6f)
+        }
+        "home_meal" -> {
+            arc(0f, 180f, 7f, 6f, 10f, 10f, accent, 1.5f); line(7f, 11f, 17f, 11f)
+            circle(12f, 10f, 2.2f, Color(0xFFF3C94F), true)
+            circle(5f, 17f, 3.2f, Color(0xFF78A96B).copy(alpha = .38f), true)
+            circle(19f, 17f, 3.2f, Color(0xFFE98A6C).copy(alpha = .38f), true)
+            line(3f, 21f, 21f, 21f, accent, 1.2f)
+        }
+        "deli_plate" -> {
+            circle(12f, 13f, 8.5f, Color(0xFFF8F2E8), true)
+            repeat(4) { i ->
+                rotate(-18f + i * 12f, p(12f, 13f)) {
+                    rect(6f + i * 2.2f, 8f, 4.5f, 9f, Color(0xFFB76C54).copy(alpha = .65f), 1.5f, true)
+                }
+            }
+            circle(12f, 13f, 2.2f, Color(0xFF6FA66D).copy(alpha = .55f), true)
+        }
+    }
+}
+
+private fun DrawScope.drawApplianceExtensionIcon(kind: String, accent: Color, ink: Color) {
+    val u = size.minDimension / 24f
+    val ox = (size.width - size.minDimension) / 2f
+    val oy = (size.height - size.minDimension) / 2f
+    fun p(x: Float, y: Float) = Offset(ox + x * u, oy + y * u)
+    fun s(w: Float, h: Float) = Size(w * u, h * u)
+    fun line(x1: Float, y1: Float, x2: Float, y2: Float, color: Color = ink, width: Float = 1.35f) =
+        drawLine(color, p(x1, y1), p(x2, y2), width * u, StrokeCap.Round)
+    fun circle(x: Float, y: Float, r: Float, color: Color = accent, stroke: Boolean = false) =
+        drawCircle(color, r * u, p(x, y), style = if (stroke) Stroke(1.25f * u) else Fill)
+    fun rect(x: Float, y: Float, w: Float, h: Float, color: Color, radius: Float = 1.5f, stroke: Boolean = false) =
+        drawRoundRect(color, p(x, y), s(w, h), CornerRadius(radius * u), style = if (stroke) Stroke(1.25f * u) else Fill)
+    fun arc(start: Float, sweep: Float, x: Float, y: Float, w: Float, h: Float, color: Color = ink, width: Float = 1.3f) =
+        drawArc(color, start, sweep, false, p(x, y), s(w, h), style = Stroke(width * u, cap = StrokeCap.Round))
+
+    when (kind) {
+        "dryer" -> {
+            rect(5f, 3f, 14f, 18f, Color(0xFFF3EEE8), 2f, true); circle(12f, 13f, 5f, Color(0xFFFFF4E3), true)
+            repeat(3) { i -> arc(190f, 125f, 8f + i * 2.3f, 8.5f, 5f, 8f, Color(0xFFE79055), 1f) }
+            circle(8f, 6f, .8f, Color(0xFFE79055)); line(11f, 6f, 16f, 6f)
+        }
+        "air_fryer" -> {
+            rect(6f, 3f, 12f, 18f, Color(0xFFF1F2F3), 4f, true); rect(8f, 9f, 8f, 8f, Color(0xFF2F3941).copy(alpha = .16f), 2f, true)
+            line(9f, 12f, 15f, 12f, accent, 1.2f); line(10f, 17f, 10f, 20f, ink, 1.4f); line(14f, 17f, 14f, 20f, ink, 1.4f)
+            circle(12f, 6f, 1.1f, Color(0xFFE58C54), true)
+        }
+        "mite_vacuum" -> {
+            val body = Path().apply {
+                moveTo(p(5f, 11f).x, p(5f, 11f).y); lineTo(p(15f, 7f).x, p(15f, 7f).y)
+                lineTo(p(20f, 12f).x, p(20f, 12f).y); lineTo(p(10f, 17f).x, p(10f, 17f).y); close()
+            }
+            drawPath(body, Color(0xFFE7EEF2)); drawPath(body, ink, style = Stroke(1.2f * u))
+            rect(4f, 15f, 10f, 4f, accent.copy(alpha = .28f), 1f, true); line(16f, 8f, 20f, 4f, accent, 2f)
+            repeat(3) { i -> line(6f + i * 3f, 18f, 6f + i * 3f, 21f, ink, .8f) }
+        }
+        "electric_fan" -> {
+            circle(12f, 9f, 7f, Color(0xFFEAF2F3), true); circle(12f, 9f, 1.5f, accent, true)
+            repeat(4) { i ->
+                rotate(i * 90f, p(12f, 9f)) {
+                    val blade = Path().apply {
+                        moveTo(p(12f, 8f).x, p(12f, 8f).y)
+                        cubicTo(p(13f, 3f).x, p(13f, 3f).y, p(18f, 4f).x, p(18f, 4f).y, p(14f, 9f).x, p(14f, 9f).y)
+                        close()
+                    }
+                    drawPath(blade, accent.copy(alpha = .4f))
+                }
+            }
+            line(12f, 16f, 12f, 21f, ink, 1.6f); line(7f, 21f, 17f, 21f, accent, 2f)
+        }
+        "battery" -> {
+            rect(5f, 6f, 14f, 14f, Color(0xFFEAF0F2), 2f, true)
+            rect(7f, 3f, 4f, 4f, ink.copy(alpha = .25f), .7f, true); rect(13f, 3f, 4f, 4f, ink.copy(alpha = .25f), .7f, true)
+            val bolt = Path().apply {
+                moveTo(p(13f, 8f).x, p(13f, 8f).y); lineTo(p(9f, 14f).x, p(9f, 14f).y)
+                lineTo(p(12f, 14f).x, p(12f, 14f).y); lineTo(p(10.5f, 19f).x, p(10.5f, 19f).y)
+                lineTo(p(16f, 12f).x, p(16f, 12f).y); lineTo(p(13f, 12f).x, p(13f, 12f).y); close()
+            }
+            drawPath(bolt, Color(0xFFF0B73F)); drawPath(bolt, ink, style = Stroke(.8f * u))
+        }
+        "wall_art" -> {
+            rect(3f, 4f, 18f, 16f, Color(0xFFFFF8EA), 1f, true); rect(5f, 6f, 14f, 12f, accent.copy(alpha = .15f), .5f, true)
+            val mountains = Path().apply {
+                moveTo(p(6f, 16f).x, p(6f, 16f).y); lineTo(p(10f, 10f).x, p(10f, 10f).y)
+                lineTo(p(13f, 14f).x, p(13f, 14f).y); lineTo(p(16f, 9f).x, p(16f, 9f).y); lineTo(p(19f, 16f).x, p(19f, 16f).y)
+            }
+            drawPath(mountains, ink, style = Stroke(1.2f * u, cap = StrokeCap.Round)); circle(16f, 8f, 1.4f, Color(0xFFF1BE4B))
+        }
+        "wardrobe" -> {
+            rect(4f, 2.5f, 16f, 19f, Color(0xFFEADBC7), 1.4f)
+            rect(4f, 2.5f, 16f, 19f, ink, 1.4f, true)
+            line(12f, 3.5f, 12f, 21f, accent, 1.2f)
+            circle(10.2f, 12f, .7f, ink); circle(13.8f, 12f, .7f, ink)
+            line(7f, 6f, 10f, 6f, accent, 1f); line(14f, 6f, 17f, 6f, accent, 1f)
+            line(6f, 21.5f, 6f, 23f, ink, 1.3f); line(18f, 21.5f, 18f, 23f, ink, 1.3f)
+        }
+        "table" -> {
+            rect(3f, 6f, 18f, 4.5f, Color(0xFFE8CDA7), .8f)
+            rect(3f, 6f, 18f, 4.5f, ink, .8f, true)
+            rect(7f, 10.5f, 10f, 4.5f, accent.copy(alpha = .2f), .5f, true)
+            circle(12f, 12.8f, .55f, accent)
+            line(5.5f, 10.5f, 4.5f, 22f, ink, 1.8f); line(18.5f, 10.5f, 19.5f, 22f, ink, 1.8f)
+            line(8f, 10.5f, 8f, 19f, accent, 1f); line(16f, 10.5f, 16f, 19f, accent, 1f)
+        }
+        "light_fixture" -> {
+            line(6f, 3f, 18f, 3f, ink, 1.8f); line(12f, 3f, 12f, 7f, ink, 1.3f)
+            val bulb = Path().apply {
+                moveTo(p(8f, 11f).x, p(8f, 11f).y)
+                cubicTo(p(8f, 6f).x, p(8f, 6f).y, p(16f, 6f).x, p(16f, 6f).y, p(16f, 11f).x, p(16f, 11f).y)
+                cubicTo(p(16f, 14f).x, p(16f, 14f).y, p(14f, 15f).x, p(14f, 15f).y, p(14f, 17f).x, p(14f, 17f).y)
+                lineTo(p(10f, 17f).x, p(10f, 17f).y)
+                cubicTo(p(10f, 15f).x, p(10f, 15f).y, p(8f, 14f).x, p(8f, 14f).y, p(8f, 11f).x, p(8f, 11f).y)
+                close()
+            }
+            drawPath(bulb, Color(0xFFFFD86A).copy(alpha = .55f)); drawPath(bulb, ink, style = Stroke(1.2f * u))
+            line(10f, 19f, 14f, 19f, ink, 1.4f); line(9.5f, 21f, 14.5f, 21f, accent, 1.4f)
+            line(5f, 10f, 2f, 9f, accent, 1.2f); line(19f, 10f, 22f, 9f, accent, 1.2f)
+        }
+        "table_lamp" -> {
+            val shade = Path().apply {
+                moveTo(p(8f, 4f).x, p(8f, 4f).y); lineTo(p(16f, 4f).x, p(16f, 4f).y)
+                lineTo(p(20f, 11f).x, p(20f, 11f).y); lineTo(p(4f, 11f).x, p(4f, 11f).y); close()
+            }
+            drawPath(shade, accent.copy(alpha = .32f)); drawPath(shade, ink, style = Stroke(1.25f * u))
+            line(12f, 11f, 12f, 20f, ink, 1.7f); line(7f, 21f, 17f, 21f, accent, 2.2f)
+            circle(12f, 8f, 1.4f, Color(0xFFFFD86A))
+        }
+        "water_heater" -> {
+            rect(5f, 3f, 14f, 17f, Color(0xFFE8F2F4), 5f)
+            rect(5f, 3f, 14f, 17f, ink, 5f, true)
+            circle(12f, 10f, 2.7f, Color.Transparent, true); line(12f, 10f, 13.5f, 8.5f, accent, 1.1f)
+            line(8f, 20f, 8f, 23f, accent, 1.4f); line(16f, 20f, 16f, 23f, accent, 1.4f)
+            arc(205f, 130f, 17f, 13f, 5f, 8f, accent, 1.2f)
+            circle(21f, 21f, 1.2f, Color(0xFF65AFC2))
+        }
+        "mattress" -> {
+            val slab = Path().apply {
+                moveTo(p(3f, 9f).x, p(3f, 9f).y); lineTo(p(18f, 6f).x, p(18f, 6f).y)
+                cubicTo(p(21f, 6f).x, p(21f, 6f).y, p(22f, 8f).x, p(22f, 8f).y, p(20f, 10f).x, p(20f, 10f).y)
+                lineTo(p(6f, 14f).x, p(6f, 14f).y); cubicTo(p(2f, 15f).x, p(2f, 15f).y, p(1f, 11f).x, p(1f, 11f).y, p(3f, 9f).x, p(3f, 9f).y); close()
+            }
+            drawPath(slab, Color(0xFFF4EDE1)); drawPath(slab, ink, style = Stroke(1.2f * u))
+            line(3f, 14f, 3f, 19f, ink, 1.2f); line(6f, 14f, 6f, 19f, ink, 1.2f); line(20f, 10f, 20f, 15f, ink, 1.2f)
+            line(3f, 19f, 17f, 16f, accent, 1.2f); line(17f, 16f, 20f, 15f, accent, 1.2f)
+            circle(8f, 10.5f, .65f, accent); circle(14f, 9f, .65f, accent)
+        }
+        "electric_pot" -> {
+            rect(5f, 9f, 14f, 9f, Color(0xFFE8F2F0), 3f)
+            rect(5f, 9f, 14f, 9f, ink, 3f, true)
+            line(3f, 12f, 5f, 12f, accent, 2f); line(19f, 12f, 21f, 12f, accent, 2f)
+            arc(180f, 180f, 8f, 4f, 8f, 7f, ink, 1.2f); circle(12f, 4.5f, .9f, accent)
+            rect(7f, 18f, 10f, 3f, Color(0xFF424B52).copy(alpha = .18f), .7f, true)
+            arc(270f, 100f, 16f, 17f, 7f, 6f, accent, 1.1f)
+        }
+        "pressure_cooker" -> {
+            rect(5f, 9f, 14f, 11f, Color(0xFFE5E8EA), 4f)
+            rect(5f, 9f, 14f, 11f, ink, 4f, true)
+            line(4f, 9f, 20f, 9f, ink, 1.8f); line(8f, 6.5f, 16f, 6.5f, accent, 1.8f)
+            line(12f, 6.5f, 12f, 3f, ink, 1.3f); circle(12f, 3f, 1.1f, Color(0xFFE9785F))
+            line(19f, 12f, 23f, 10f, accent, 2.4f); circle(12f, 15f, 1.1f, accent)
+        }
+        "range_hood" -> {
+            rect(9f, 2f, 6f, 7f, Color(0xFFE8EAEC), .8f)
+            rect(9f, 2f, 6f, 7f, ink, .8f, true)
+            val hood = Path().apply {
+                moveTo(p(7f, 8f).x, p(7f, 8f).y); lineTo(p(17f, 8f).x, p(17f, 8f).y)
+                lineTo(p(21f, 16f).x, p(21f, 16f).y); lineTo(p(3f, 16f).x, p(3f, 16f).y); close()
+            }
+            drawPath(hood, Color(0xFFDCE2E4)); drawPath(hood, ink, style = Stroke(1.25f * u))
+            line(6f, 18f, 18f, 18f, accent, 1.8f); circle(17.5f, 13f, .7f, accent)
+            repeat(3) { i -> arc(30f, 125f, 6f + i * 4f, 18f, 3f, 5f, accent, .9f) }
+        }
+        "gas_stove" -> {
+            rect(3f, 7f, 18f, 12f, Color(0xFFE7E9EA), 2f)
+            rect(3f, 7f, 18f, 12f, ink, 2f, true)
+            listOf(8f, 16f).forEach { x ->
+                circle(x, 12f, 3.1f, Color.Transparent, true); circle(x, 12f, 1.4f, accent, true)
+                repeat(4) { index -> rotate(index * 90f, p(x, 12f)) { line(x, 8.5f, x, 10f, ink, .9f) } }
+            }
+            circle(9.5f, 17f, .7f, accent); circle(14.5f, 17f, .7f, accent)
+            val flame = Path().apply {
+                moveTo(p(12f, 5.5f).x, p(12f, 5.5f).y)
+                cubicTo(p(9.5f, 3f).x, p(9.5f, 3f).y, p(12f, 1f).x, p(12f, 1f).y, p(12f, 0f).x, p(12f, 0f).y)
+                cubicTo(p(15f, 3f).x, p(15f, 3f).y, p(14f, 5.5f).x, p(14f, 5.5f).y, p(12f, 5.5f).x, p(12f, 5.5f).y); close()
+            }
+            drawPath(flame, Color(0xFFF19A4B))
+        }
+        "shoe_cabinet" -> {
+            rect(5f, 3f, 14f, 18f, Color(0xFFF1E7D8), 1.5f, true); line(5f, 11f, 19f, 11f, accent)
+            val shoe = Path().apply {
+                moveTo(p(7f, 8f).x, p(7f, 8f).y); lineTo(p(11f, 8f).x, p(11f, 8f).y)
+                cubicTo(p(13f, 10f).x, p(13f, 10f).y, p(16f, 9f).x, p(16f, 9f).y, p(17f, 10f).x, p(17f, 10f).y)
+                lineTo(p(7f, 10f).x, p(7f, 10f).y); close()
+            }
+            drawPath(shoe, accent.copy(alpha = .42f)); drawPath(shoe, ink, style = Stroke(.8f * u)); circle(17f, 16f, .7f, accent)
+        }
+        "bookshelf" -> {
+            rect(4f, 3f, 16f, 18f, Color(0xFFF1E6D6), .8f, true); line(4f, 10f, 20f, 10f); line(4f, 17f, 20f, 17f)
+            listOf(Color(0xFF6AA6A5), Color(0xFFE78B78), Color(0xFFE1B94E)).forEachIndexed { i, color -> rect(6f + i * 3.5f, 5f, 2.6f, 5f, color.copy(alpha = .55f), .2f, true) }
+            listOf(Color(0xFF8D7BB8), Color(0xFF6E9DC4)).forEachIndexed { i, color -> rect(10f + i * 3.5f, 12f, 2.6f, 5f, color.copy(alpha = .55f), .2f, true) }
+        }
+        "storage_shelf" -> {
+            line(5f, 3f, 5f, 21f, ink, 1.5f); line(19f, 3f, 19f, 21f, ink, 1.5f)
+            repeat(3) { i -> line(5f, 7f + i * 6f, 19f, 7f + i * 6f, accent, 1.2f) }
+            rect(7f, 4f, 4f, 3f, Color(0xFFE8B46F).copy(alpha = .5f), .5f, true)
+            rect(12f, 10f, 5f, 3f, Color(0xFF78A7A0).copy(alpha = .45f), .5f, true)
+            circle(9f, 17f, 2f, Color(0xFFE38A75).copy(alpha = .45f), true)
+        }
+        "tv_cabinet" -> {
+            rect(3f, 10f, 18f, 8f, Color(0xFFE9DDCC), 1f, true); line(12f, 10f, 12f, 18f, accent)
+            circle(10f, 14f, .55f, ink); circle(14f, 14f, .55f, ink); line(5f, 18f, 5f, 21f); line(19f, 18f, 19f, 21f)
+            rect(7f, 5f, 10f, 5f, Color(0xFFE8EEF1), .5f, true); line(12f, 10f, 12f, 8f)
+        }
+        "power_strip" -> {
+            rect(2f, 8f, 17f, 8f, Color(0xFFF1F3F4), 2f, true)
+            repeat(3) { i ->
+                circle(6f + i * 5f, 12f, 1.5f, Color.Transparent, true)
+                line(6f + i * 5f, 11.2f, 6f + i * 5f, 12.8f, ink, .8f)
+            }
+            line(19f, 12f, 22f, 12f, ink, 1.3f); arc(270f, 130f, 19f, 10f, 5f, 8f, accent, 1.2f)
+        }
+    }
+}
+
 private val detailedLeafKinds = setOf(
-    "rice","pot","wok","sushi","noodles","hotpot","chicken","skewer","grill",
+    "rice","pot","wok","sushi","noodles","hotpot","malatang","chicken","skewer","grill",
+    "roast_duck","roast_meat","grilled_fish","home_meal","deli_plate",
     "burger","pizza","fries","dumpling","baozi","mantou","xiaolongbao","cup","mug","can","bottle","coconut",
     "cake","bread","cookie","icecream","milk_carton","milk_case","yogurt","soy","drink_box","chips","chocolate",
     "spicy_sticks","candy","nuts","noodle_cup","dry_noodle","self_hotpot","food_can","ham_sausage","luncheon_meat",
     "rice_balls","pancake","tissue_box","sanitary_pad","wet_wipe","trash_bag","cling_wrap","shaker",
     "sauce_label_bottle","oil_label_bottle","dairy_label_jar","peppercorn","star_anise","bay_leaf","cinnamon","apple","banana","watermelon","grapes","mango","strawberry","shrimp","crab","shellfish","tofu","mushroom","egg",
     "toothpaste","toothbrush","square_soap","rounded_soap","knife","broom","storage","hanger","scissors","sewing","shampoo","shower_gel","conditioner",
-    "washer","television","aircon","rice_cooker","oven","blender","vacuum","humidifier","air_purifier","other_furniture","other_appliance","bed","sofa","lamp","socket",
+    "washer","dryer","television","aircon","rice_cooker","oven","air_fryer","blender","vacuum","mite_vacuum","electric_fan","humidifier","air_purifier","battery","wall_art",
+    "shoe_cabinet","bookshelf","storage_shelf","tv_cabinet","power_strip","other_furniture","other_appliance","bed","sofa","lamp","socket",
     "coat","sweater","pants","skirt","underwear","socks","backpack","hat","belt","scarf","glove","lipstick","perfume","haircut",
     "notebook","folder","file_bag","archive_box","clipboard","stapler","staples","paperclip","binder_clip","tape_roll","glue",
     "gpt","api","member_card","video_player","music_stream","web_reading","game_subscription","cloud_drive","server",
@@ -400,13 +695,14 @@ private fun leafIconSpec(item: MultiExpenseItem): LeafIconSpec {
     val label = item.label
     val kind = when (item.groupId) {
         "meals" -> when (label) {
-            "盖浇饭" -> "rice"; "煲仔饭" -> "pot"; "炒饭", "炒面" -> "wok"; "寿司" -> "sushi"
+            "盖浇饭" -> "rice"; "煲仔饭" -> "pot"; "家常餐" -> "home_meal"; "炒饭", "炒面" -> "wok"; "寿司" -> "sushi"
             "汤面", "拌面", "米粉", "凉皮", "螺蛳粉", "酸辣粉", "花甲粉", "意面" -> "noodles"
-            "麻辣烫" -> "hotpot"; "炸鸡" -> "chicken"; "炸串" -> "skewer"; "烧烤" -> "grill"
+            "麻辣烫" -> "malatang"; "火锅" -> "hotpot"; "炸鸡" -> "chicken"; "烤鸭" -> "roast_duck"
+            "烤肉" -> "roast_meat"; "烤鱼" -> "grilled_fish"; "炸串" -> "skewer"; "烧烤" -> "grill"
             "汉堡" -> "burger"; "披萨" -> "pizza"; "薯条" -> "fries"; "饺子", "馄饨" -> "dumpling"
             "包子" -> "baozi"; "馒头" -> "mantou"; "小笼包" -> "xiaolongbao"
             "烤冷面" -> "cold_noodle"; "卷馍" -> "wrap"; "手抓饼" -> "hand_pancake"
-            "鸡蛋饼" -> "egg_pancake"; "切饼" -> "cut_cake"; "烧饼" -> "flatbread"; "关东煮" -> "oden"
+            "鸡蛋饼" -> "egg_pancake"; "切饼" -> "cut_cake"; "烧饼" -> "flatbread"; "关东煮" -> "oden"; "卤菜" -> "deli_plate"
             else -> "rice"
         }
         "drinks" -> when (label) {
@@ -421,7 +717,7 @@ private fun leafIconSpec(item: MultiExpenseItem): LeafIconSpec {
         "酱油" -> "酱"; "陈醋" -> "醋"; "蚝油" -> "蚝"; "料酒" -> "料"
         "香油" -> "香"; "花生油" -> "花"; "菜籽油" -> "菜"; "玉米油" -> "玉"
         "其他油" -> "油"; "辣椒油" -> "辣"; "黄油" -> "黄"; "奶油" -> "奶"
-        "牛奶" -> "牛奶"; "其他百货" -> "other"
+        "牛奶" -> "牛奶"
         else -> label
     }
     return LeafIconSpec(kind, label.hashCode().absoluteValue, mark)
@@ -432,7 +728,8 @@ private fun generalLeafKind(group: String, label: String): String = when (group)
         label == "柠檬" -> "fresh_lemon"; label == "榴莲" -> "fresh_durian"; label == "番茄" -> "fresh_tomato"; label == "茄子" -> "fresh_eggplant"
         label == "卤菜" -> "fresh_deli"; label == "青菜" -> "fresh_greens"; label == "辣椒" -> "fresh_chili"
         label == "苹果" -> "apple"; label == "香蕉" -> "banana"; label == "西瓜" -> "watermelon"
-        label == "葡萄" -> "grapes"; label == "芒果" -> "mango"; label == "草莓" -> "strawberry"
+        label == "葡萄" -> "grapes"; label == "提子" -> "fruit_green_grapes"; label == "菠萝" -> "fruit_pineapple"; label in setOf("菠萝蜜", "波罗蜜") -> "fruit_jackfruit"
+        label == "芒果" -> "mango"; label == "草莓" -> "strawberry"
         label == "桃子" -> "fruit_peach"; label == "橘子" -> "fruit_orange"; label == "梨子" -> "fruit_pear"
         label == "哈密瓜" -> "fruit_melon"; label == "火龙果" -> "fruit_dragon"; label == "猕猴桃" -> "fruit_kiwi"
         label == "猪肉" -> "meat_pork"; label == "牛肉" -> "meat_beef"; label == "羊肉" -> "meat_lamb"
@@ -440,9 +737,10 @@ private fun generalLeafKind(group: String, label: String): String = when (group)
         label == "鸡胸肉" -> "meat_chicken"; label == "鸭腿" -> "meat_duck"
         label == "鲜虾" -> "shrimp"; label == "螃蟹" -> "crab"; label == "贝类" -> "shellfish"
         label == "豆腐" -> "fresh_tofu"; label == "腐竹" -> "fresh_yuba"; label == "千张" -> "fresh_tofu_sheet"
-        label == "香菇" -> "fresh_shiitake"; label == "金针菇" -> "fresh_enoki"; label == "鸡蛋" -> "egg"
+        label == "香菇" -> "fresh_shiitake"; label == "蘑菇" -> "fresh_mushroom"; label == "金针菇" -> "fresh_enoki"; label == "鸡蛋" -> "egg"
         label == "白菜" -> "fresh_cabbage"; label == "生菜" -> "fresh_lettuce"; label == "油麦菜" -> "fresh_youcai"
         label == "空心菜" -> "fresh_water_spinach"; label == "芹菜" -> "fresh_celery"; label == "韭菜" -> "fresh_chive"
+        label == "其他生鲜" -> "fresh_other"
         label.containsAny("猪","牛","羊","鸡胸","鸭腿") -> "meat"
         label.containsAny("鱼") -> "fish"
         else -> "vegetable"
@@ -451,6 +749,8 @@ private fun generalLeafKind(group: String, label: String): String = when (group)
         label == "芝士" -> "groceries_cheese"; label == "大米" -> "groceries_rice_bag"; label == "面条" -> "groceries_noodle_bundle"; label == "麦片" -> "groceries_oats"
         label == "芝麻" -> "groceries_sesame"; label == "白醋" -> "groceries_white_vinegar"; label == "抽纸盒" -> "groceries_tissue_box"
         label == "低筋粉" -> "groceries_flour"; label == "锅盖" -> "groceries_pot_lid"; label == "食品夹" -> "groceries_food_tongs"; label == "收纳架" -> "groceries_storage_rack"
+        label == "啤酒" -> "groceries_beer"
+        label == "饮料" -> "groceries_bottled_drink"
         label == "纯牛奶" -> "milk_carton"; label == "牛奶" -> "milk_case"; label == "酸奶" -> "yogurt"; label == "豆奶" -> "soy"; label == "乳饮料" -> "drink_box"
         label == "薯片" -> "chips"; label == "巧克力" -> "chocolate"; label == "辣条" -> "spicy_sticks"; label == "糖果" -> "candy"; label == "坚果" -> "nuts"
         label == "方便面" -> "noodle_cup"; label in setOf("米线","米粉") -> "dry_noodle"; label == "自热锅" -> "self_hotpot"; label == "罐头" -> "food_can"
@@ -463,7 +763,7 @@ private fun generalLeafKind(group: String, label: String): String = when (group)
         label == "花椒" -> "peppercorn"; label == "八角" -> "star_anise"; label == "香叶" -> "bay_leaf"; label == "桂皮" -> "cinnamon"
         label in setOf("黄油","奶油") -> "dairy_label_jar"
         label == "其他调料" -> "seasoning_other"
-        label == "其他百货" -> "label_badge"
+        label in setOf("其他用品", "其他用", "其他百货") -> "groceries_other_use"
         label in setOf("白糖","红糖","黄糖","淀粉","酵母粉","泡打粉","低筋粉","可可粉","抹茶粉") -> "label_badge"
         label.containsAny("奶","饮料","水") -> "bottle"
         label.containsAny("纸","巾","袋","膜") -> "paper"
@@ -498,12 +798,16 @@ private fun generalLeafKind(group: String, label: String): String = when (group)
         else -> "tool"
     }
     "appliances" -> when {
-        label == "洗衣机" -> "washer"; label == "电视机" -> "television"; label == "空调" -> "aircon"
-        label == "电饭煲" -> "rice_cooker"; label in setOf("微波炉","烤箱") -> "oven"; label.containsAny("豆浆机","破壁机") -> "blender"
-        label.containsAny("吸尘器","扫地机") -> "vacuum"; label.containsAny("床","床垫") -> "bed"; label == "沙发" -> "sofa"
+        label == "洗衣机" -> "washer"; label == "烘干机" -> "dryer"; label == "电视机" -> "television"; label == "空调" -> "aircon"; label == "热水器" -> "water_heater"
+        label == "电饭煲" -> "rice_cooker"; label == "电煮锅" -> "electric_pot"; label == "高压锅" -> "pressure_cooker"
+        label in setOf("微波炉","烤箱") -> "oven"; label == "油烟机" -> "range_hood"; label == "燃气灶" -> "gas_stove"; label == "空气炸锅" -> "air_fryer"; label.containsAny("豆浆机","破壁机") -> "blender"
+        label == "吸尘器" || label == "扫地机" -> "vacuum"; label == "除螨仪" -> "mite_vacuum"; label == "电风扇" -> "electric_fan"
+        label == "床" -> "bed"; label == "床垫" -> "mattress"; label == "衣柜" -> "wardrobe"; label == "桌子" -> "table"; label == "沙发" -> "sofa"; label == "画" -> "wall_art"
         label == "加湿器" -> "humidifier"; label == "空气净化" -> "air_purifier"
+        label == "电瓶" -> "battery"
+        label == "鞋柜" -> "shoe_cabinet"; label == "书架" -> "bookshelf"; label == "置物架" -> "storage_shelf"; label == "电视柜" -> "tv_cabinet"
         label == "其他家具" -> "other_furniture"; label == "其他家电" -> "other_appliance"
-        label in setOf("台灯","灯泡") -> "lamp"; label.containsAny("插排","插座") -> "socket"
+        label == "台灯" -> "table_lamp"; label in setOf("灯","灯泡") -> "light_fixture"; label == "插排" -> "power_strip"; label == "插座" -> "socket"
         label.containsAny("柜","桌","架") -> "furniture"; else -> "appliance"
     }
     "fashion" -> when {
@@ -524,7 +828,7 @@ private fun generalLeafKind(group: String, label: String): String = when (group)
         label == "口红" -> "lipstick"
         label == "香水" -> "perfume"
         label == "理发" -> "fashion_haircut"; label == "烫染" -> "fashion_hairdye"
-        label == "美甲" -> "fashion_manicure"; label == "美容" -> "fashion_beauty"
+        label == "美甲" -> "fashion_manicure"; label == "指甲油" -> "fashion_nail_polish"; label == "美容" -> "fashion_beauty"
         label == "洗面奶" -> "fashion_cleanser"; label == "水乳" -> "fashion_lotion"
         label == "面霜" -> "fashion_cream"; label == "眼霜" -> "fashion_eyecream"; label == "精华" -> "fashion_serum"
         label == "粉底液" -> "fashion_foundation"; label == "眼影" -> "fashion_eyeshadow"; label == "特殊服饰" -> "fashion_costume"
@@ -562,7 +866,7 @@ private fun generalLeafKind(group: String, label: String): String = when (group)
         label == "A4纸" -> "digital_a4_paper"; label == "相纸" -> "digital_photo_paper"; label == "标签纸" -> "digital_label_paper"; label == "打印头" -> "digital_printhead"
         label == "车充" -> "digital_carcharger"; label == "扩展坞" -> "digital_dock"; label == "话费" -> "digital_phonefee"; label == "流量" -> "digital_signal"
         label == "宽带" -> "digital_broadband"; label == "路由器" -> "digital_router"; label == "网线" -> "digital_network"
-        label == "手表" -> "digital_watch"; label == "手环" -> "digital_band"; label == "VR设备" -> "digital_vr"; label == "云台" -> "digital_gimbal"
+        label == "手表" -> "digital_watch"; label == "手环" -> "digital_band"; label == "表带" -> "digital_watch_strap"; label == "VR设备" -> "digital_vr"; label == "云台" -> "digital_gimbal"
         else -> "digital_accessory"
     }
     "health" -> when {
@@ -678,7 +982,7 @@ private fun multiLeafAccent(item: MultiExpenseItem): Color {
         "低筋粉" -> return Color(0xFF73A8C8)
         "可可粉" -> return Color(0xFF87543C)
         "抹茶粉" -> return Color(0xFF75A45D)
-        "其他百货" -> return Color(0xFF6E8EA4)
+        "其他用品", "其他用", "其他百货" -> return Color(0xFFFFC83D)
     }
     val rgb = multiLeafColorCode(item)
     return Color(

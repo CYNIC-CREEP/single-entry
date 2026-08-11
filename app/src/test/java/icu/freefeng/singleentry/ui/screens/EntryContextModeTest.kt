@@ -52,6 +52,31 @@ class EntryContextModeTest {
     }
 
     @Test
+    fun `electric scooter batteries and ordinary appliances never expose rail routes`() {
+        assertEquals(
+            EntryContextMode.NONE,
+            entryContextMode(
+                EntryType.EXPENSE,
+                "电动车换电瓶",
+                storedCategory = "multi:appliances:其他家电"
+            )
+        )
+        assertEquals(
+            EntryContextMode.NONE,
+            entryContextMode(
+                EntryType.EXPENSE,
+                "电动车换电瓶",
+                storedCategory = "multi:appliances:电瓶"
+            )
+        )
+        assertEquals(
+            EntryContextMode.NONE,
+            entryContextMode(EntryType.EXPENSE, "购买其他家电", storedCategory = "multi:appliances:其他家电")
+        )
+        assertEquals(EntryContextMode.RAIL_ROUTE, entryContextMode(EntryType.EXPENSE, "动车改签"))
+    }
+
+    @Test
     fun `income and notes never expose expense context controls`() {
         assertEquals(EntryContextMode.NONE, entryContextMode(EntryType.INCOME, "老乡鸡"))
         assertEquals(EntryContextMode.NONE, entryContextMode(EntryType.NOTE, "高铁"))

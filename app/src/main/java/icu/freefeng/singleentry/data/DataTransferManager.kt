@@ -80,15 +80,19 @@ object DataTransferManager {
                 title = json.getString("title"),
                 amountCents = json.getLong("amountCents"),
                 type = EntryType.from(json.getString("type")),
-                category = json.optString("category", "other"),
+                category = canonicalMultiExpenseCategory(json.optString("category", "other")),
                 incomeSource = if (json.isNull("incomeSource")) null else json.optString("incomeSource").takeIf { it.isNotBlank() },
                 placeId = if (json.isNull("placeId")) null else json.getLong("placeId"),
                 placeName = if (json.isNull("placeName")) null else json.getString("placeName"),
                 note = json.optString("note", ""),
                 timestamp = json.getLong("timestamp"),
                 singleLevelCategory = json.optString("singleLevelCategory").takeIf { it.isNotBlank() },
-                multiLevelCategory = json.optString("multiLevelCategory").takeIf { it.isNotBlank() },
-                multiLevelCategories = json.optJSONArray("multiLevelCategories").toStringList(),
+                multiLevelCategory = json.optString("multiLevelCategory")
+                    .takeIf { it.isNotBlank() }
+                    ?.let(::canonicalMultiExpenseCategory),
+                multiLevelCategories = json.optJSONArray("multiLevelCategories").toStringList()
+                    .map(::canonicalMultiExpenseCategory)
+                    .distinct(),
                 routeOrigin = json.optString("routeOrigin").takeIf { it.isNotBlank() && it != "null" },
                 routeDestination = json.optString("routeDestination").takeIf { it.isNotBlank() && it != "null" }
             )
@@ -139,7 +143,8 @@ object DataTransferManager {
                 multiTagSelectionEnabled = settings.optBoolean("multiTagSelectionEnabled", false),
                 multiExpenseGroupOrder = settings.optJSONArray("multiExpenseGroupOrder").toStringList(),
                 hiddenMultiExpenseGroups = settings.optJSONArray("hiddenMultiExpenseGroups").toStringList().toSet(),
-                multiExpenseItemOrder = settings.optJSONObject("multiExpenseItemOrder").toStringListMap(),
+                multiExpenseItemOrder = settings.optJSONObject("multiExpenseItemOrder").toStringListMap()
+                    .mapValues { (_, ids) -> ids.map(::canonicalMultiExpenseCategory).distinct() },
                 hiddenMultiExpenseItems = settings.optJSONArray("hiddenMultiExpenseItems").toStringList()
                     .map(::canonicalMultiExpenseCategory).toSet(),
                 autoCheckUpdates = settings.optBoolean("autoCheckUpdates", true),

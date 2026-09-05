@@ -18,6 +18,8 @@ data class AppPreferences(
     val financeSources: Set<String> = emptySet(),
     val themePalette: Int = 0,
     val nightMode: Boolean = false,
+    /** When enabled, the app mirrors the phone's current light/dark appearance. */
+    val followSystemNightMode: Boolean = true,
     /** Continuous 0..100 preference; 50 keeps the original standard size. */
     val layoutSize: Float = DEFAULT_SIZE_PERCENT,
     /** Continuous 0..100 preference; 50 keeps the original standard size. */
@@ -37,6 +39,10 @@ data class AppPreferences(
     /** Enables record cards in analysis detail screens to open their ledger day. */
     val jumpToDailyLedger: Boolean = false,
     val mergeSimilarExpenseKeywords: Boolean = false,
+    /** Collapses multiple same-day secondary expense labels into their first-level category. */
+    val mergeSimilarStatistics: Boolean = false,
+    /** Entries explicitly removed from an automatically calculated merged group. */
+    val mergeExcludedEntryIds: Set<Long> = emptySet(),
     val hideEntryMarkers: Boolean = false,
     /** User-defined marker order; an empty list means the built-in order. */
     val expenseCategoryOrder: List<String> = emptyList(),
@@ -55,6 +61,9 @@ data class AppPreferences(
     val multiExpenseItemOrder: Map<String, List<String>> = emptyMap(),
     val hiddenMultiExpenseItems: Set<String> = emptySet(),
     val autoCheckUpdates: Boolean = true,
+    val dailyReminderEnabled: Boolean = false,
+    val dailyReminderHour: Int = 21,
+    val dailyReminderMinute: Int = 0,
     val profileName: String = "小橘账主",
     val profileAvatar: Int = 0,
     val profileImageUri: String = ""
@@ -100,6 +109,7 @@ class PreferencesStore(context: Context) {
             financeSources = preferences.getStringSet(KEY_FINANCE_SOURCES, emptySet()).orEmpty().toSet(),
             themePalette = preferences.getInt(KEY_PALETTE, 0),
             nightMode = preferences.getBoolean(KEY_NIGHT, legacyTheme == 2),
+            followSystemNightMode = preferences.getBoolean(KEY_FOLLOW_SYSTEM_NIGHT, true),
             layoutSize = layoutSize,
             fontSize = fontSize,
             fontStyle = preferences.getInt(KEY_FONT_STYLE, 0),
@@ -114,6 +124,12 @@ class PreferencesStore(context: Context) {
             customEntryTimeEnabled = preferences.getBoolean(KEY_CUSTOM_ENTRY_TIME, false),
             jumpToDailyLedger = preferences.getBoolean(KEY_JUMP_TO_DAILY_LEDGER, false),
             mergeSimilarExpenseKeywords = preferences.getBoolean(KEY_MERGE_SIMILAR_EXPENSE_KEYWORDS, false),
+            mergeSimilarStatistics = preferences.getBoolean(KEY_MERGE_SIMILAR_STATISTICS, false),
+            mergeExcludedEntryIds = preferences
+                .getStringSet(KEY_MERGE_EXCLUDED_ENTRY_IDS, emptySet())
+                .orEmpty()
+                .mapNotNull(String::toLongOrNull)
+                .toSet(),
             hideEntryMarkers = preferences.getBoolean(KEY_HIDE_ENTRY_MARKERS, false),
             expenseCategoryOrder = decodeStringList(preferences.getString(KEY_EXPENSE_CATEGORY_ORDER, null)),
             incomeSourceOrder = decodeStringList(preferences.getString(KEY_INCOME_SOURCE_ORDER, null)),
@@ -128,6 +144,9 @@ class PreferencesStore(context: Context) {
             hiddenMultiExpenseItems = preferences.getStringSet(KEY_HIDDEN_MULTI_EXPENSE_ITEMS, emptySet())
                 .orEmpty().map(::canonicalMultiExpenseCategory).toSet(),
             autoCheckUpdates = preferences.getBoolean(KEY_UPDATES, true),
+            dailyReminderEnabled = preferences.getBoolean(KEY_DAILY_REMINDER_ENABLED, false),
+            dailyReminderHour = preferences.getInt(KEY_DAILY_REMINDER_HOUR, 21).coerceIn(0, 23),
+            dailyReminderMinute = preferences.getInt(KEY_DAILY_REMINDER_MINUTE, 0).coerceIn(0, 59),
             profileName = generatedName,
             profileAvatar = generatedAvatar,
             profileImageUri = preferences.getString(KEY_PROFILE_IMAGE, "").orEmpty()
@@ -143,6 +162,7 @@ class PreferencesStore(context: Context) {
             putStringSet(KEY_FINANCE_SOURCES, value.financeSources)
             putInt(KEY_PALETTE, value.themePalette)
             putBoolean(KEY_NIGHT, value.nightMode)
+            putBoolean(KEY_FOLLOW_SYSTEM_NIGHT, value.followSystemNightMode)
             putFloat(KEY_LAYOUT, value.layoutSize.coerceIn(MIN_SIZE_PERCENT, MAX_SIZE_PERCENT))
             putFloat(KEY_FONT_SIZE, value.fontSize.coerceIn(MIN_SIZE_PERCENT, MAX_SIZE_PERCENT))
             putInt(KEY_SIZE_SCHEMA_VERSION, CONTINUOUS_SIZE_SCHEMA_VERSION)
@@ -158,6 +178,8 @@ class PreferencesStore(context: Context) {
             putBoolean(KEY_CUSTOM_ENTRY_TIME, value.customEntryTimeEnabled)
             putBoolean(KEY_JUMP_TO_DAILY_LEDGER, value.jumpToDailyLedger)
             putBoolean(KEY_MERGE_SIMILAR_EXPENSE_KEYWORDS, value.mergeSimilarExpenseKeywords)
+            putBoolean(KEY_MERGE_SIMILAR_STATISTICS, value.mergeSimilarStatistics)
+            putStringSet(KEY_MERGE_EXCLUDED_ENTRY_IDS, value.mergeExcludedEntryIds.map(Long::toString).toSet())
             putBoolean(KEY_HIDE_ENTRY_MARKERS, value.hideEntryMarkers)
             putString(KEY_EXPENSE_CATEGORY_ORDER, encodeStringList(value.expenseCategoryOrder))
             putString(KEY_INCOME_SOURCE_ORDER, encodeStringList(value.incomeSourceOrder))
@@ -171,6 +193,9 @@ class PreferencesStore(context: Context) {
             putString(KEY_MULTI_EXPENSE_ITEM_ORDER, encodeStringListMap(value.multiExpenseItemOrder))
             putStringSet(KEY_HIDDEN_MULTI_EXPENSE_ITEMS, value.hiddenMultiExpenseItems)
             putBoolean(KEY_UPDATES, value.autoCheckUpdates)
+            putBoolean(KEY_DAILY_REMINDER_ENABLED, value.dailyReminderEnabled)
+            putInt(KEY_DAILY_REMINDER_HOUR, value.dailyReminderHour.coerceIn(0, 23))
+            putInt(KEY_DAILY_REMINDER_MINUTE, value.dailyReminderMinute.coerceIn(0, 59))
             putString(KEY_PROFILE_NAME, value.profileName.trim())
             putInt(KEY_PROFILE_AVATAR, value.profileAvatar)
             putString(KEY_PROFILE_IMAGE, value.profileImageUri)
@@ -206,6 +231,7 @@ class PreferencesStore(context: Context) {
         private const val KEY_LEGACY_THEME = "theme_mode"
         private const val KEY_PALETTE = "theme_palette"
         private const val KEY_NIGHT = "night_mode"
+        private const val KEY_FOLLOW_SYSTEM_NIGHT = "follow_system_night_mode"
         private const val KEY_LAYOUT = "layout_size"
         private const val KEY_FONT_SIZE = "font_size"
         private const val KEY_SIZE_SCHEMA_VERSION = "continuous_size_schema_version"
@@ -221,6 +247,8 @@ class PreferencesStore(context: Context) {
         private const val KEY_CUSTOM_ENTRY_TIME = "custom_entry_time"
         private const val KEY_JUMP_TO_DAILY_LEDGER = "jump_to_daily_ledger"
         private const val KEY_MERGE_SIMILAR_EXPENSE_KEYWORDS = "merge_similar_expense_keywords"
+        private const val KEY_MERGE_SIMILAR_STATISTICS = "merge_similar_statistics"
+        private const val KEY_MERGE_EXCLUDED_ENTRY_IDS = "merge_excluded_entry_ids"
         private const val KEY_HIDE_ENTRY_MARKERS = "hide_entry_markers"
         private const val KEY_EXPENSE_CATEGORY_ORDER = "expense_category_order"
         private const val KEY_INCOME_SOURCE_ORDER = "income_source_order"
@@ -236,6 +264,9 @@ class PreferencesStore(context: Context) {
         private const val KEY_ENTRY_CATEGORY_MIGRATION = "entry_category_migration"
         private const val KEY_MULTI_EXPENSE_AUDIT = "multi_expense_audit"
         private const val KEY_UPDATES = "auto_check_updates"
+        private const val KEY_DAILY_REMINDER_ENABLED = "daily_reminder_enabled"
+        private const val KEY_DAILY_REMINDER_HOUR = "daily_reminder_hour"
+        private const val KEY_DAILY_REMINDER_MINUTE = "daily_reminder_minute"
         private const val KEY_PROFILE_NAME = "profile_name"
         private const val KEY_PROFILE_AVATAR = "profile_avatar"
         private const val KEY_PROFILE_IMAGE = "profile_image_uri"

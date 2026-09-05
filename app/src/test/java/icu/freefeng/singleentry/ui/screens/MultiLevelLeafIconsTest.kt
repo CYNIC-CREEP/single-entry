@@ -18,6 +18,7 @@ class MultiLevelLeafIconsTest {
 
     @Test
     fun criticizedFashionAndStudyItemsUseRealObjectSilhouettes() {
+        assertEquals("fashion_shaving_foam", multiLeafIconKindFor(item("fashion", "剃须泡沫")))
         assertEquals("skirt", multiLeafIconKindFor(item("fashion", "裙子")))
         assertEquals("underwear", multiLeafIconKindFor(item("fashion", "内裤")))
         assertEquals("study_notebook", multiLeafIconKindFor(item("study", "笔记本")))
@@ -73,6 +74,17 @@ class MultiLevelLeafIconsTest {
         val freshKinds = freshLabels.map { multiLeafIconKindFor(item("fresh", it)) }
         assertEquals(freshKinds.size, freshKinds.toSet().size)
         assertTrue(allMultiExpenseItems.none { it.label == "棉柔巾" })
+    }
+
+    @Test
+    fun latestHouseholdFeedbackLabelsUseRecognizableDistinctObjects() {
+        val kinds = listOf("床单", "被套", "坐垫", "桶盆", "伞")
+            .map { multiLeafIconKindFor(item("home_daily", it)) }
+        assertEquals(
+            listOf("home_bedsheet", "home_duvet_cover", "home_cushion", "home_bucket_basin", "home_umbrella"),
+            kinds
+        )
+        assertEquals(kinds.size, kinds.toSet().size)
     }
 
     @Test

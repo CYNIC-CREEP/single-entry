@@ -8,7 +8,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +42,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -69,7 +69,7 @@ import kotlin.math.roundToInt
 fun GlassDialogWindowEffect(nativeDepthBlur: Boolean = false) {
     val view = LocalView.current
     val density = view.resources.displayMetrics.density
-    val darkTheme = isSystemInDarkTheme()
+    val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     DisposableEffect(view, density, nativeDepthBlur, darkTheme) {
         val window = (view.parent as? DialogWindowProvider)?.window
         var depthAnimator: ValueAnimator? = null

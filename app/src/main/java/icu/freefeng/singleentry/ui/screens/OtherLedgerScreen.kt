@@ -1,5 +1,7 @@
 package icu.freefeng.singleentry.ui.screens
 
+import android.graphics.drawable.ColorDrawable
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
@@ -60,6 +62,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -69,13 +72,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import icu.freefeng.singleentry.OtherLedgerViewModel
 import icu.freefeng.singleentry.data.OtherLedgerBook
@@ -99,14 +107,55 @@ fun OtherLedgerDestination(onDismiss: () -> Unit) {
             decorFitsSystemWindows = false
         )
     ) {
+        FullScreenOtherLedgerWindowEffect()
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background
+            // The app-level background role is intentionally transparent so
+            // ordinary destinations reveal the themed canvas. A Dialog lives
+            // in a different window, however, so it needs its own opaque page
+            // paint or the Today screen underneath will show through.
+            color = otherLedgerPageColor()
         ) {
             OtherLedgerScreen(onBack = onDismiss)
         }
     }
 }
+
+/**
+ * `usePlatformDefaultWidth = false` only guarantees the dialog's width on a
+ * few vendor Android builds. Without an explicit window size its height can
+ * still wrap the notebook content, allowing Today's header, FAB and bottom bar
+ * to leak through the supposedly full-screen destination.
+ */
+@Composable
+private fun FullScreenOtherLedgerWindowEffect() {
+    val view = LocalView.current
+    val background = otherLedgerPageColor()
+    val darkTheme = background.luminance() < 0.5f
+    SideEffect {
+        val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+        window.setLayout(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT
+        )
+        window.setBackgroundDrawable(ColorDrawable(background.toArgb()))
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+        window.attributes = window.attributes.apply { dimAmount = 0f }
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowCompat.getInsetsController(window, view).apply {
+            isAppearanceLightStatusBars = !darkTheme
+            isAppearanceLightNavigationBars = !darkTheme
+        }
+    }
+}
+
+@Composable
+private fun otherLedgerPageColor() = lerp(
+    MaterialTheme.colorScheme.surface,
+    MaterialTheme.colorScheme.surfaceVariant,
+    0.08f
+).copy(alpha = 1f)
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -140,7 +189,7 @@ fun OtherLedgerScreen(
         books.getOrNull(pagerState.settledPage)?.let { viewModel.selectBook(it.id) }
     }
 
-    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(modifier.fillMaxSize().background(otherLedgerPageColor())) {
         Column(Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier

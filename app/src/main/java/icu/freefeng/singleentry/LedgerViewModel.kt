@@ -15,6 +15,7 @@ import icu.freefeng.singleentry.data.BillImportPreview
 import icu.freefeng.singleentry.data.ClipboardExpenseParser
 import icu.freefeng.singleentry.data.ClipboardExpenseSuggestion
 import icu.freefeng.singleentry.data.DataTransferManager
+import icu.freefeng.singleentry.data.DailyReminderManager
 import icu.freefeng.singleentry.data.EntryClassifier
 import icu.freefeng.singleentry.data.EntryDuplicateDetector
 import icu.freefeng.singleentry.data.EntryRuleMemory
@@ -330,6 +331,15 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
             withContext(Dispatchers.Main) {
                 entries = initialEntries
             }
+            // The catalog and historical migrations are maintenance, not launch
+            // prerequisites. Let the first navigation gesture and its animation
+            // complete before starting their CPU work on a background-priority
+            // thread. This is especially important on devices with one or two
+            // performance cores.
+            delay(2_500)
+            val originalThreadPriority = android.os.Process.getThreadPriority(android.os.Process.myTid())
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            val maintenanceState = try {
             database.migratePlaceKind(
                 names = PlaceCatalog.entries.filter { it.kind == PlaceKind.TEA_DRINK }.map { it.name },
                 from = PlaceKind.RESTAURANT,
@@ -395,7 +405,11 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 .map { it.id }
                 .toList())
-
+            Triple(loadedEntries, loadedPlaces, loadedRecycleBin)
+            } finally {
+                android.os.Process.setThreadPriority(originalThreadPriority)
+            }
+            val (loadedEntries, loadedPlaces, loadedRecycleBin) = maintenanceState
             withContext(Dispatchers.Main) {
                 entries = loadedEntries
                 places = loadedPlaces
@@ -404,6 +418,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         viewModelScope.launch {
+            delay(5_000)
             val cloudPlaces = withContext(Dispatchers.IO) { PlaceCloudCatalogManager.fetch() }
             cloudPlaces.onSuccess(PlaceCatalog::mergeCustom)
         }
@@ -1108,6 +1123,8 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         val categoryModeChanged = preferences.multiLevelExpenseEnabled != value.multiLevelExpenseEnabled
         preferences = value
         preferencesStore.save(value)
+        DailyReminderManager.sync(getApplication(), value)
+        DailyReminderManager.ensureChannel(getApplication())
         if (categoryModeChanged) {
             database.switchExpenseCategoryMode(value.multiLevelExpenseEnabled)
             entries = database.allEntries()

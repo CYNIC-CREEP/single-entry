@@ -50,7 +50,7 @@ class FormattersTest {
     }
 
     @Test
-    fun dailyLedgerShowsIncomeBeforeExpensesAndKeepsNewestFirstWithinSections() {
+    fun dailyLedgerPinsNoteFirstThenShowsIncomeBeforeExpenses() {
         val entries = listOf(
             LedgerEntry(id = 1, title = "较新支出", amountCents = 300, type = EntryType.EXPENSE, timestamp = 40),
             LedgerEntry(id = 2, title = "较早收入", amountCents = 500, type = EntryType.INCOME, timestamp = 10),
@@ -59,6 +59,6 @@ class FormattersTest {
             LedgerEntry(id = 5, title = "较早支出", amountCents = 200, type = EntryType.EXPENSE, timestamp = 20)
         )
 
-        assertEquals(listOf(4L, 2L, 1L, 5L, 3L), orderDailyLedgerEntries(entries).map { it.id })
+        assertEquals(listOf(3L, 4L, 2L, 1L, 5L), orderDailyLedgerEntries(entries).map { it.id })
     }
 }

@@ -66,6 +66,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -173,7 +175,7 @@ fun PlaceManagerScreen(
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
+            containerColor = Color.Transparent,
             topBar = {
             TopAppBar(
                 title = {
@@ -251,7 +253,7 @@ fun PlaceManagerScreen(
                                         Card(
                                             modifier = Modifier.fillMaxWidth(),
                                             shape = RoundedCornerShape(24.dp),
-                                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                            colors = CardDefaults.cardColors(containerColor = placeCardColor(0.18f))
                                         ) {
                                             Column(
                                                 Modifier.fillMaxWidth().padding(vertical = 32.dp, horizontal = 18.dp),
@@ -273,7 +275,7 @@ fun PlaceManagerScreen(
                                                 .fillMaxWidth()
                                                 .clickable { selectedPlace = place },
                                             shape = RoundedCornerShape(17.dp),
-                                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                            colors = CardDefaults.cardColors(containerColor = placeCardColor())
                                         ) {
                                             Row(
                                                 Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 4.dp),
@@ -449,7 +451,7 @@ private fun PlaceTypeOverview(
                     .clickable { onSelect(index) },
                 shape = RoundedCornerShape(22.dp),
                 color = if (active) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surface,
+                else placeCardColor(0.10f),
                 tonalElevation = 0.dp,
                 shadowElevation = 0.dp
             ) {
@@ -472,6 +474,13 @@ private fun PlaceTypeOverview(
         }
     }
 }
+
+@Composable
+private fun placeCardColor(emphasis: Float = 0.14f): Color = lerp(
+    MaterialTheme.colorScheme.surface,
+    MaterialTheme.colorScheme.primaryContainer,
+    emphasis.coerceIn(0f, 1f)
+)
 
 internal fun sortedPlacesForDisplay(places: List<Place>, alphabetical: Boolean): List<Place> {
     if (!alphabetical) return places.sortedByDescending(Place::createdAt)

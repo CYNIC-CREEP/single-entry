@@ -90,10 +90,18 @@ fun LedgerEntryRow(
     onClick: () -> Unit,
     onMarkerClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
-    onSwipeDelete: (() -> Unit)? = null
+    onSwipeDelete: (() -> Unit)? = null,
+    swipeActionLabel: String = "删除",
+    swipeActionIsDestructive: Boolean = true,
 ) {
     if (entry.type == EntryType.NOTE) {
-        SwipeRevealContainer(modifier, !selectionMode, onSwipeDelete) { swipeModifier, handleModifier ->
+        SwipeRevealContainer(
+            modifier,
+            !selectionMode,
+            onSwipeDelete,
+            swipeActionLabel,
+            swipeActionIsDestructive,
+        ) { swipeModifier, handleModifier ->
             Card(
                 modifier = swipeModifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
                 shape = RoundedCornerShape(19.dp),
@@ -137,7 +145,13 @@ fun LedgerEntryRow(
         routeDetails,
         shortTime(entry.timestamp).takeIf { showSpecificTime }
     ).joinToString(" · ")
-    SwipeRevealContainer(modifier, !selectionMode, onSwipeDelete) { swipeModifier, handleModifier ->
+    SwipeRevealContainer(
+        modifier,
+        !selectionMode,
+        onSwipeDelete,
+        swipeActionLabel,
+        swipeActionIsDestructive,
+    ) { swipeModifier, handleModifier ->
         Card(
             modifier = swipeModifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
             shape = RoundedCornerShape(19.dp),
@@ -206,6 +220,8 @@ internal fun SwipeRevealContainer(
     modifier: Modifier,
     enabled: Boolean,
     onDelete: (() -> Unit)?,
+    actionLabel: String = "删除",
+    destructive: Boolean = true,
     content: @Composable (foregroundModifier: Modifier, handleModifier: Modifier) -> Unit
 ) {
     if (!enabled || onDelete == null) {
@@ -244,14 +260,16 @@ internal fun SwipeRevealContainer(
                     .width(76.dp)
                     .clickable(onClick = onDelete),
                 shape = RoundedCornerShape(17.dp),
-                color = MaterialTheme.colorScheme.errorContainer.copy(
+                color = (if (destructive) MaterialTheme.colorScheme.errorContainer
+                else MaterialTheme.colorScheme.secondaryContainer).copy(
                     alpha = if (offsetPx > 0.5f) 1f else 0f
                 )
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        "删除",
-                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        actionLabel,
+                        color = if (destructive) MaterialTheme.colorScheme.onErrorContainer
+                        else MaterialTheme.colorScheme.onSecondaryContainer,
                         fontWeight = FontWeight.Bold,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )

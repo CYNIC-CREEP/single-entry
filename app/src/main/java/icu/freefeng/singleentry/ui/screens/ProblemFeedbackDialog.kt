@@ -4,6 +4,13 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,8 +24,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.ChangeHistory
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -60,6 +69,7 @@ fun ProblemFeedbackDialog(
     val issues = remember { mutableStateListOf(IssueEditor(1)) }
     var nextId by remember { mutableIntStateOf(2) }
     var imageTargetId by remember { mutableStateOf<Int?>(null) }
+    var showHistory by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5)
     ) { selected ->
@@ -75,9 +85,25 @@ fun ProblemFeedbackDialog(
     GlassAlertDialog(
         onDismissRequest = { if (!uploading) onDismiss() },
         modifier = Modifier.heightIn(max = 760.dp),
-        title = { Text("反馈问题", fontWeight = FontWeight.Bold) },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (showHistory) {
+                    IconButton(onClick = { showHistory = false }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回反馈问题")
+                    }
+                    Text("历史反馈", modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                } else {
+                    Text("反馈问题", modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                    IconButton(enabled = !uploading, onClick = { showHistory = true }) {
+                        Icon(Icons.Rounded.ChangeHistory, "查看历史反馈")
+                    }
+                }
+            }
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (showHistory) {
+                ProblemFeedbackHistoryPage()
+            } else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (state) {
                     is ProblemUploadState.Error -> Text(
                         state.message,
@@ -96,10 +122,25 @@ fun ProblemFeedbackDialog(
                     verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
                     itemsIndexed(issues, key = { _, issue -> issue.id }) { index, issue ->
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        val visibleState = remember(issue.id) {
+                            MutableTransitionState(issue.id == 1).apply { targetState = true }
+                        }
+                        AnimatedVisibility(
+                            visibleState = visibleState,
+                            enter = fadeIn(tween(180)) +
+                                expandVertically(
+                                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                    expandFrom = Alignment.Top,
+                                ) +
+                                slideInVertically(
+                                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                    initialOffsetY = { it / 10 },
+                                ),
                         ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("问题 ${index + 1}", modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                                 if (issues.size > 1) {
@@ -149,6 +190,7 @@ fun ProblemFeedbackDialog(
                                     ) { Icon(Icons.Rounded.Close, "移除图片") }
                                 }
                             }
+                            }
                         }
                     }
                     item {
@@ -181,7 +223,10 @@ fun ProblemFeedbackDialog(
                 }
             }
         },
-        confirmButton = {
+        confirmButton = if (showHistory) {
+            { TextButton(onClick = { showHistory = false }) { Text("返回") } }
+        } else {
+            {
             TextButton(
                 enabled = !uploading,
                 onClick = {
@@ -197,8 +242,9 @@ fun ProblemFeedbackDialog(
                 if (uploading) CircularProgressIndicator(modifier = Modifier.padding(5.dp), strokeWidth = 2.dp)
                 else Text(if (state is ProblemUploadState.Success) "完成" else "上传")
             }
+            }
         },
-        dismissButton = if (uploading) null else {
+        dismissButton = if (showHistory || uploading) null else {
             { TextButton(onClick = onDismiss) { Text("取消") } }
         }
     )

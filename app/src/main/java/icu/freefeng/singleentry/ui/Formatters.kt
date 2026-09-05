@@ -131,17 +131,17 @@ fun timeOnDay(day: Long): Long {
 }
 
 /**
- * Keeps a day's money flow easy to scan: income first, then expenses, with
- * notes after the actual transactions. Entries within the same section keep
+ * Keeps each day's fixed note visible first, followed by income and expenses.
+ * Entries within the same section keep
  * the familiar newest-first ordering.
  */
 fun orderDailyLedgerEntries(entries: List<LedgerEntry>): List<LedgerEntry> =
     entries.sortedWith(
         compareBy<LedgerEntry> {
             when (it.type) {
-                EntryType.INCOME -> 0
-                EntryType.EXPENSE -> 1
-                EntryType.NOTE -> 2
+                EntryType.NOTE -> 0
+                EntryType.INCOME -> 1
+                EntryType.EXPENSE -> 2
             }
         }.thenByDescending { it.timestamp }
     )

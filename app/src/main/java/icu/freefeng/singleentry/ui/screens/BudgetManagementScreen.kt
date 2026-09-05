@@ -17,9 +17,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -27,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -41,8 +44,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import icu.freefeng.singleentry.data.AppPreferences
@@ -149,7 +160,7 @@ fun BudgetManagementScreen(
     }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
                 title = { Text("每月预算", fontWeight = FontWeight.Bold) },
@@ -195,7 +206,7 @@ fun BudgetManagementScreen(
                         },
                     shape = RoundedCornerShape(26.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
+                        containerColor = budgetCardColor(0.46f)
                     ),
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
@@ -319,7 +330,7 @@ private fun BudgetInputCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        colors = CardDefaults.cardColors(containerColor = budgetCardColor(0.38f))
     ) {
         Column(
             Modifier.padding(15.dp),
@@ -345,17 +356,60 @@ private fun BudgetTextField(
     label: String,
     onValueChange: (String) -> Unit
 ) {
+    var editing by rememberSaveable(label) { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(editing) {
+        if (editing) {
+            focusRequester.requestFocus()
+            keyboardController?.show()
+        }
+    }
+
     OutlinedTextField(
         value = value,
         onValueChange = {
-            if (it.matches(Regex("\\d{0,8}(\\.\\d{0,2})?"))) onValueChange(it)
+            if (editing && it.matches(Regex("\\d{0,8}(\\.\\d{0,2})?"))) onValueChange(it)
         },
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(focusRequester)
+            .onFocusChanged { state ->
+                if (!state.isFocused && editing) editing = false
+            },
         label = { Text(label) },
         prefix = { Text("¥ ") },
         singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        shape = RoundedCornerShape(16.dp)
+        readOnly = !editing,
+        trailingIcon = {
+            IconButton(onClick = { editing = true }) {
+                Icon(
+                    Icons.Rounded.Edit,
+                    contentDescription = "修改$label",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        },
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Decimal,
+            imeAction = ImeAction.Done
+        ),
+        keyboardActions = KeyboardActions(
+            onDone = {
+                editing = false
+                keyboardController?.hide()
+                focusManager.clearFocus()
+            }
+        ),
+        shape = RoundedCornerShape(16.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.42f),
+            focusedTrailingIconColor = MaterialTheme.colorScheme.primary,
+            unfocusedTrailingIconColor = MaterialTheme.colorScheme.primary
+        )
     )
 }
 
@@ -393,7 +447,7 @@ private fun BudgetHintCard(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
+        color = budgetCardColor(0.30f),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
@@ -415,6 +469,13 @@ private fun BudgetHintCard(
         }
     }
 }
+
+@Composable
+private fun budgetCardColor(emphasis: Float = 0.36f): Color = lerp(
+    MaterialTheme.colorScheme.surface,
+    MaterialTheme.colorScheme.primaryContainer,
+    emphasis.coerceIn(0f, 1f),
+)
 
 private fun totalsForMonth(entries: List<LedgerEntry>, month: YearMonth): Pair<Long, Long> {
     val zone = ZoneId.systemDefault()

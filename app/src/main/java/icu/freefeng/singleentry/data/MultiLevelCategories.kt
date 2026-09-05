@@ -93,6 +93,7 @@ val defaultMultiExpenseGroups: List<MultiExpenseGroup> = listOf(
         section("炉子"),
         section("拖把", "扫帚", "簸箕", "抹布", "钢丝球", "马桶刷"),
         section("收纳盒", "收纳箱", "衣架", "晾衣架", "挂钩"),
+        section("床单", "被套", "坐垫", "桶盆", "伞"),
         section("螺丝刀", "扳手", "胶带", "剪刀", "美工刀", "手套"),
         section("针线盒", "纽扣", "保护套", "特殊用品", "其他用品", "其他工具")
     )),
@@ -109,7 +110,7 @@ val defaultMultiExpenseGroups: List<MultiExpenseGroup> = listOf(
         section("裤子", "裙子", "睡裙", "睡衣", "鞋子", "拖鞋"),
         section("袜子", "内裤", "秋裤", "打底裤"),
         section("背包", "帽子", "皮带", "围巾", "手套"),
-        section("洗面奶", "水乳", "面霜", "眼霜", "精华"),
+        section("洗面奶", "水乳", "面霜", "眼霜", "精华", "剃须泡沫"),
         section("粉底液", "口红", "香水", "眼影", "指甲油"),
         section("理发", "美甲", "美容", "烫染", "特殊服饰")
     )),
@@ -208,6 +209,12 @@ val defaultMultiExpenseGroups: List<MultiExpenseGroup> = listOf(
 
 private val multiExpenseAliases: Map<String, List<String>> by lazy { mapOf(
     "fashion:指甲油" to listOf("甲油", "甲油胶", "美甲油"),
+    "fashion:剃须泡沫" to listOf("刮胡泡沫", "刮胡膏", "剃须膏", "剃须啫喱"),
+    "home_daily:床单" to listOf("床笠", "床罩", "床上床单"),
+    "home_daily:被套" to listOf("被罩", "被单", "被子套"),
+    "home_daily:坐垫" to listOf("座垫", "椅垫", "椅子垫", "沙发垫"),
+    "home_daily:桶盆" to listOf("水桶", "塑料桶", "脸盆", "盆子", "洗衣盆"),
+    "home_daily:伞" to listOf("雨伞", "折叠伞", "遮阳伞", "太阳伞"),
     "digital:表带" to listOf("手表带", "手环带", "腕带"),
     "盖浇饭" to listOf("猪脚饭", "隆江猪脚饭", "黄焖鸡", "黄焖鸡米饭"),
     "凉皮" to listOf("擀面皮", "秦镇米皮", "陕西凉皮"),

@@ -69,22 +69,32 @@ object PlaceCatalog {
 
     /** Built-ins plus anonymous community additions fetched from OpenList. */
     val entries = mutableStateListOf<CatalogPlace>().apply { addAll(builtInEntries) }
+    private val entryKeys = builtInEntries
+        .mapTo(HashSet(builtInEntries.size * 2)) { canonicalPlaceKey(it.name, it.kind) }
 
-    fun addCustomPlace(place: CatalogPlace) {
-        val cleanName = place.name.trim()
-        if (cleanName.isBlank() || place.kind == PlaceKind.OTHER) return
-        val key = canonicalPlaceKey(cleanName, place.kind)
-        if (entries.none { canonicalPlaceKey(it.name, it.kind) == key }) {
-            entries.add(
-                place.copy(
-                    name = canonicalPlaceName(cleanName, place.kind),
-                    keywords = place.keywords.ifBlank { "用户添加" }
-                )
+    fun addCustomPlace(place: CatalogPlace) = mergeCustom(listOf(place))
+
+    /**
+     * Adds a whole downloaded/user catalog with one snapshot mutation.
+     *
+     * The former implementation searched the complete (large) built-in list for
+     * every place and then emitted one Compose state update per addition. During
+     * cold start this could occupy the main thread for more than a second.
+     */
+    @Synchronized
+    fun mergeCustom(places: Iterable<CatalogPlace>) {
+        val additions = places.mapNotNull { place ->
+            val cleanName = place.name.trim()
+            if (cleanName.isBlank() || place.kind == PlaceKind.OTHER) return@mapNotNull null
+            val key = canonicalPlaceKey(cleanName, place.kind)
+            if (!entryKeys.add(key)) return@mapNotNull null
+            place.copy(
+                name = canonicalPlaceName(cleanName, place.kind),
+                keywords = place.keywords.ifBlank { "用户添加" }
             )
         }
+        if (additions.isNotEmpty()) entries.addAll(additions)
     }
-
-    fun mergeCustom(places: Iterable<CatalogPlace>) = places.forEach(::addCustomPlace)
 
     fun isBuiltIn(name: String, kind: PlaceKind): Boolean = builtInEntries.any {
         canonicalPlaceKey(it.name, it.kind) == canonicalPlaceKey(name, kind)

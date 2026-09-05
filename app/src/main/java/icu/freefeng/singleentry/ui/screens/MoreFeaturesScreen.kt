@@ -1,5 +1,9 @@
 package icu.freefeng.singleentry.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,6 +28,7 @@ import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Label
 import androidx.compose.material.icons.rounded.PinDrop
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -50,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import icu.freefeng.singleentry.MoreFeatureAction
 import icu.freefeng.singleentry.MoreFeatureState
 import icu.freefeng.singleentry.ui.GlassAlertDialog
@@ -74,6 +80,14 @@ fun MoreFeaturesScreen(
     onDismissState: () -> Unit
 ) {
     var showTagManagement by rememberSaveable { mutableStateOf(false) }
+    var showReminderSettings by rememberSaveable { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted && preferences.dailyReminderEnabled) {
+            onPreferencesChanged(preferences.copy(dailyReminderEnabled = false))
+        }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(state) {
         val uploadMessage = when (state) {
@@ -96,10 +110,14 @@ fun MoreFeaturesScreen(
         }
     }
     AnimatedContent(
-        targetState = showTagManagement,
+        targetState = when {
+            showTagManagement -> 1
+            showReminderSettings -> 2
+            else -> 0
+        },
         modifier = Modifier.fillMaxSize(),
         transitionSpec = {
-            if (!targetState) {
+            if (targetState == 0) {
                 (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith
                     (slideOutHorizontally { it / 5 } + fadeOut())
             } else {
@@ -108,14 +126,25 @@ fun MoreFeaturesScreen(
             }
         },
         label = "more_features_tag_management_transition"
-    ) { showingTagManagement ->
-        if (showingTagManagement) {
+    ) { page ->
+        if (page == 1) {
             TagManagementFlow(
                 entries = entries,
                 preferences = preferences,
                 onPreferencesChanged = onPreferencesChanged,
                 onNavigateLedgerDay = onNavigateLedgerDay,
                 onClose = { showTagManagement = false }
+            )
+        } else if (page == 2) {
+            DailyReminderSettingsScreen(
+                preferences = preferences,
+                onPreferencesChanged = { value ->
+                    onPreferencesChanged(value)
+                    if (value.dailyReminderEnabled && Build.VERSION.SDK_INT >= 33) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                },
+                onBack = { showReminderSettings = false }
             )
         } else {
             Scaffold(
@@ -147,6 +176,13 @@ fun MoreFeaturesScreen(
                     contentPadding = PaddingValues(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 120.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    item {
+                        SettingsCard {
+                            SettingsRow(Icons.Rounded.Notifications, "同时提醒", "") {
+                                showReminderSettings = true
+                            }
+                        }
+                    }
                     item { SectionTitle("标签与地点") }
                     item {
                         SettingsCard {

@@ -2,10 +2,13 @@ package icu.freefeng.singleentry.ui
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -60,6 +63,7 @@ import icu.freefeng.singleentry.ui.screens.ProfileScreen
 import icu.freefeng.singleentry.ui.screens.AnalysisScreen
 import icu.freefeng.singleentry.ui.screens.TodayScreen
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 @Composable
 fun SingleEntryApp(viewModel: LedgerViewModel) {
@@ -74,6 +78,10 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
     BackHandler(enabled = pagerState.currentPage != 0) { scope.launch { pagerState.animateScrollToPage(0) } }
 
     LaunchedEffect(Unit) {
+        // Keep the first interactive frame free for navigation. Update checks are
+        // already performed on IO, but starting them after the entrance frame also
+        // avoids competing state changes during cold start.
+        delay(1_200)
         if (viewModel.preferences.autoCheckUpdates) viewModel.checkForUpdates()
     }
 
@@ -86,7 +94,10 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 val clip = clipboard.primaryClip ?: return@runCatching
                 if (clip.itemCount > 0) {
-                    val text = clip.getItemAt(0).coerceToText(context)?.toString() ?: return@runCatching
+                    // coerceToText may synchronously query another app's content
+                    // provider for a URI and freeze every touch for several seconds.
+                    // Automatic bookkeeping only accepts actual text clips.
+                    val text = clip.getItemAt(0).text?.toString() ?: return@runCatching
                     if (text == lastInspectedText) return@runCatching
                     lastInspectedText = text
                     viewModel.considerClipboardText(text)
@@ -103,19 +114,27 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
             }
         }
 
+        val firstInspectionNotBefore = SystemClock.uptimeMillis() + 1_500L
+        val inspectionRunnable = Runnable(::inspectWhenForeground)
+        fun scheduleInspection() {
+            val waitMillis = maxOf(120L, firstInspectionNotBefore - SystemClock.uptimeMillis())
+            view.removeCallbacks(inspectionRunnable)
+            view.postDelayed(inspectionRunnable, waitMillis)
+        }
+
         val observer = LifecycleEventObserver { _, event ->
             // Android 10+ only allows clipboard reads once the app window is actually focused.
             // ON_RESUME can arrive before that, so post once and let the focus listener below
             // perform the reliable read when the window becomes interactive.
-            if (event == Lifecycle.Event.ON_RESUME) view.post(::inspectWhenForeground)
+            if (event == Lifecycle.Event.ON_RESUME) scheduleInspection()
         }
         val focusListener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
-            if (hasFocus) inspectWhenForeground()
+            if (hasFocus) scheduleInspection()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         view.viewTreeObserver.addOnWindowFocusChangeListener(focusListener)
-        view.post(::inspectWhenForeground)
         onDispose {
+            view.removeCallbacks(inspectionRunnable)
             lifecycleOwner.lifecycle.removeObserver(observer)
             if (view.viewTreeObserver.isAlive) {
                 view.viewTreeObserver.removeOnWindowFocusChangeListener(focusListener)
@@ -131,89 +150,109 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize(),
-            beyondViewportPageCount = 1,
+            // Analysis performs several ledger aggregations. Precomposing it on the
+            // first frame used to hold the main thread and made every bottom item
+            // appear unresponsive during a cold start.
+            beyondViewportPageCount = 0,
             key = { it }
         ) { page ->
-            if (page == 0) {
-                TodayScreen(
-                    entries = viewModel.entries,
-                    places = viewModel.places,
-                    preferences = viewModel.preferences,
-                    onSave = viewModel::saveEntry,
-                    onAddPlace = viewModel::addPlaceFromEntry,
-                    onDeleteEntries = viewModel::deleteEntries,
-                    onRestoreEntries = viewModel::restoreEntries,
-                    onClipboardTargetDayChanged = { ledgerManagerClipboardDay = it },
-                    requestedDay = requestedLedgerDay,
-                    onRequestedDayHandled = { requestedLedgerDay = null }
-                )
-            } else if (page == 1) {
-                AnalysisScreen(
-                    entries = viewModel.entries,
-                    preferences = viewModel.preferences,
-                    onNavigateLedgerDay = { timestamp ->
-                        requestedLedgerDay = timestamp
-                        scope.launch { pagerState.scrollToPage(0) }
-                    }
-                )
-            } else {
-                ProfileScreen(
-                    entries = viewModel.entries,
-                    places = viewModel.places,
-                    preferences = viewModel.preferences,
-                    updateState = viewModel.updateState,
-                    dataTransferState = viewModel.dataTransferState,
-                    billImportState = viewModel.billImportState,
-                    sharedBillState = viewModel.sharedBillState,
-                    sharedBillRecords = viewModel.sharedBillRecords,
-                    recycleBinEntries = viewModel.recycleBinEntries,
-                    onSaveEntry = viewModel::saveEntry,
-                    onAddPlaceFromEntry = viewModel::addPlaceFromEntry,
-                    onSavePlace = viewModel::savePlace,
-                    onDeletePlace = viewModel::deletePlace,
-                    onPreferencesChanged = viewModel::updatePreferences,
-                    onNavigateLedgerDay = { timestamp ->
-                        requestedLedgerDay = timestamp
-                        scope.launch { pagerState.scrollToPage(0) }
-                    },
-                    onCheckUpdates = { viewModel.checkForUpdates(showLatest = true) },
-                    onBackup = { viewModel.backupData(context) },
-                    onImportBackup = { viewModel.importData(context, it) },
-                    onPrepareBillFile = { viewModel.prepareBillFile(context, it) },
-                    onPrepareBillText = viewModel::prepareBillText,
-                    onSetBillImportDate = viewModel::setBillImportDate,
-                    onConfirmBillImport = viewModel::confirmBillImport,
-                    onDismissBillImport = viewModel::dismissBillImport,
-                    onExportPdf = { viewModel.exportPdf(context, it) },
-                    onExportExcel = { viewModel.exportExcel(context, it) },
-                    onExportMarkdown = { viewModel.exportMarkdown(context, it) },
-                    onExportText = { viewModel.exportText(context, it) },
-                    onShareBill = viewModel::shareBill,
-                    onUpdateSharedBill = viewModel::updateSharedBill,
-                    onExtendSharedBill = viewModel::extendSharedBill,
-                    onDeleteSharedBill = viewModel::deleteSharedBill,
-                    onReceiveSharedBill = viewModel::receiveSharedBill,
-                    onDismissSharedMessage = viewModel::dismissSharedBillMessage,
-                    onRestoreRecycleBinEntry = viewModel::restoreRecycleBinEntry,
-                    onClearRecycleBin = viewModel::clearRecycleBin,
-                    onClearEntries = viewModel::clearEntries,
-                    onDismissDataMessage = viewModel::dismissDataTransferMessage,
-                    moreFeatureState = viewModel.moreFeatureState,
-                    onPreviewMoreFeature = viewModel::previewMoreFeature,
-                    onDismissMoreFeaturePreviewItem = viewModel::dismissMoreFeaturePreviewItem,
-                    onConfirmMoreFeature = viewModel::confirmMoreFeatureAction,
-                    onCancelMoreFeature = viewModel::cancelMoreFeatureAction,
-                    onDismissMoreFeature = viewModel::dismissMoreFeatureState,
-                    problemUploadState = viewModel.problemUploadState,
-                    onUploadProblems = viewModel::uploadProblems,
-                    onDismissProblemUploadState = viewModel::dismissProblemUploadState
-                )
+            when (page) {
+                0 -> {
+                    TodayScreen(
+                        entries = viewModel.entries,
+                        places = viewModel.places,
+                        preferences = viewModel.preferences,
+                        onPreferencesChanged = viewModel::updatePreferences,
+                        onSave = viewModel::saveEntry,
+                        onAddPlace = viewModel::addPlaceFromEntry,
+                        onDeleteEntries = viewModel::deleteEntries,
+                        onRestoreEntries = viewModel::restoreEntries,
+                        onClipboardTargetDayChanged = { ledgerManagerClipboardDay = it },
+                        requestedDay = requestedLedgerDay,
+                        onRequestedDayHandled = { requestedLedgerDay = null }
+                    )
+                }
+                1 -> {
+                    AnalysisScreen(
+                        entries = viewModel.entries,
+                        preferences = viewModel.preferences,
+                        onNavigateLedgerDay = { timestamp ->
+                            requestedLedgerDay = timestamp
+                            scope.launch { pagerState.scrollToPage(0) }
+                        }
+                    )
+                }
+                else -> {
+                    ProfileScreen(
+                        entries = viewModel.entries,
+                        places = viewModel.places,
+                        preferences = viewModel.preferences,
+                        updateState = viewModel.updateState,
+                        dataTransferState = viewModel.dataTransferState,
+                        billImportState = viewModel.billImportState,
+                        sharedBillState = viewModel.sharedBillState,
+                        sharedBillRecords = viewModel.sharedBillRecords,
+                        recycleBinEntries = viewModel.recycleBinEntries,
+                        onSaveEntry = viewModel::saveEntry,
+                        onAddPlaceFromEntry = viewModel::addPlaceFromEntry,
+                        onSavePlace = viewModel::savePlace,
+                        onDeletePlace = viewModel::deletePlace,
+                        onPreferencesChanged = viewModel::updatePreferences,
+                        onNavigateLedgerDay = { timestamp ->
+                            requestedLedgerDay = timestamp
+                            scope.launch { pagerState.scrollToPage(0) }
+                        },
+                        onCheckUpdates = { viewModel.checkForUpdates(showLatest = true) },
+                        onBackup = { viewModel.backupData(context) },
+                        onImportBackup = { viewModel.importData(context, it) },
+                        onPrepareBillFile = { viewModel.prepareBillFile(context, it) },
+                        onPrepareBillText = viewModel::prepareBillText,
+                        onSetBillImportDate = viewModel::setBillImportDate,
+                        onConfirmBillImport = viewModel::confirmBillImport,
+                        onDismissBillImport = viewModel::dismissBillImport,
+                        onExportPdf = { viewModel.exportPdf(context, it) },
+                        onExportExcel = { viewModel.exportExcel(context, it) },
+                        onExportMarkdown = { viewModel.exportMarkdown(context, it) },
+                        onExportText = { viewModel.exportText(context, it) },
+                        onShareBill = viewModel::shareBill,
+                        onUpdateSharedBill = viewModel::updateSharedBill,
+                        onExtendSharedBill = viewModel::extendSharedBill,
+                        onDeleteSharedBill = viewModel::deleteSharedBill,
+                        onReceiveSharedBill = viewModel::receiveSharedBill,
+                        onDismissSharedMessage = viewModel::dismissSharedBillMessage,
+                        onRestoreRecycleBinEntry = viewModel::restoreRecycleBinEntry,
+                        onClearRecycleBin = viewModel::clearRecycleBin,
+                        onClearEntries = viewModel::clearEntries,
+                        onDismissDataMessage = viewModel::dismissDataTransferMessage,
+                        moreFeatureState = viewModel.moreFeatureState,
+                        onPreviewMoreFeature = viewModel::previewMoreFeature,
+                        onDismissMoreFeaturePreviewItem = viewModel::dismissMoreFeaturePreviewItem,
+                        onConfirmMoreFeature = viewModel::confirmMoreFeatureAction,
+                        onCancelMoreFeature = viewModel::cancelMoreFeatureAction,
+                        onDismissMoreFeature = viewModel::dismissMoreFeatureState,
+                        problemUploadState = viewModel.problemUploadState,
+                        onUploadProblems = viewModel::uploadProblems,
+                        onDismissProblemUploadState = viewModel::dismissProblemUploadState
+                    )
+                }
             }
         }
         CompactBottomBar(
             pagerState = pagerState,
             modifier = Modifier.align(Alignment.BottomCenter),
-            onSelected = { page -> scope.launch { pagerState.animateScrollToPage(page) } }
+            onSelected = { page ->
+                if (page != pagerState.currentPage) {
+                    scope.launch {
+                        pagerState.animateScrollToPage(
+                            page = page,
+                            animationSpec = tween(
+                                durationMillis = 240,
+                                easing = FastOutSlowInEasing
+                            )
+                        )
+                    }
+                }
+            }
         )
     }
 

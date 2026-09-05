@@ -60,7 +60,7 @@ object UserCloudSubmissionManager {
         }
     }
 
-    suspend fun uploadProblems(context: Context, drafts: List<ProblemIssueDraft>): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun uploadProblems(context: Context, drafts: List<ProblemIssueDraft>): Result<ProblemFeedbackHistory> = withContext(Dispatchers.IO) {
         runCatching {
             val issues = drafts.take(MAX_ISSUES).mapIndexedNotNull { index, draft ->
                 val text = draft.text.trim().take(2_000)
@@ -69,9 +69,8 @@ object UserCloudSubmissionManager {
             }
             require(issues.isNotEmpty()) { "请至少填写一个问题或添加一张图片" }
             val uploadId = uploadId()
-            val metadata = JSONArray()
-            issues.forEach { (number, text, imageUris) ->
-                val remoteImages = JSONArray()
+            val historyIssues = issues.map { (number, text, imageUris) ->
+                val remoteImages = mutableListOf<ProblemHistoryImage>()
                 imageUris.forEachIndexed { imageIndex, uri ->
                     val mimeType = context.contentResolver.getType(uri).orEmpty().ifBlank { "image/jpeg" }
                     require(mimeType.startsWith("image/")) { "只能上传图片" }
@@ -81,28 +80,136 @@ object UserCloudSubmissionManager {
                     val remoteName = "problem-$uploadId-${number}-${imageIndex + 1}.$extension"
                     val bytes = readLimited(context, uri)
                     uploadBytes("$FEEDBACK_DIR/$remoteName", bytes, mimeType)
-                    remoteImages.put(JSONObject().apply {
-                        put("file", remoteName)
-                        put("originalName", displayName(context, uri))
-                        put("mimeType", mimeType)
-                    })
+                    remoteImages += ProblemHistoryImage(
+                        file = remoteName,
+                        originalName = displayName(context, uri),
+                        mimeType = mimeType
+                    )
                 }
-                metadata.put(JSONObject().apply {
-                    put("number", number)
-                    put("text", text)
-                    put("images", remoteImages)
-                })
+                ProblemHistoryIssue(number = number, text = text, images = remoteImages)
             }
-            val body = JSONObject().apply {
-                put("schemaVersion", 1)
-                put("kind", "problem-feedback")
-                put("createdAt", System.currentTimeMillis())
-                put("appVersion", BuildConfig.VERSION_NAME)
-                put("appVersionCode", BuildConfig.VERSION_CODE)
-                put("androidSdk", Build.VERSION.SDK_INT)
-                put("issues", metadata)
-            }.toString(2).toByteArray(Charsets.UTF_8)
-            uploadBytes("$FEEDBACK_DIR/problem-$uploadId.json", body, "application/json")
+            val record = ProblemFeedbackHistory(
+                uploadId = uploadId,
+                remoteName = "problem-$uploadId.json",
+                createdAt = System.currentTimeMillis(),
+                appVersion = BuildConfig.VERSION_NAME,
+                issues = historyIssues
+            )
+            uploadProblemRecord(record, overwrite = false)
+            ProblemFeedbackHistoryStore.upsert(context, record)
+            record
+        }
+    }
+
+    fun loadProblemHistory(context: Context): List<ProblemFeedbackHistory> =
+        ProblemFeedbackHistoryStore.load(context)
+
+    suspend fun refreshProblemHistory(context: Context): List<ProblemFeedbackHistory> = withContext(Dispatchers.IO) {
+        ProblemFeedbackHistoryStore.load(context).map { local ->
+            val refreshed = runCatching {
+                val remote = readRemoteProblem(local.remoteName)
+                local.copy(
+                    status = ProblemFeedbackStatus.from(
+                        remote.optString("status").ifBlank {
+                            if (remote.optBoolean("completed", false)) "completed" else "pending"
+                        }
+                    ),
+                    issues = parseIssues(remote.optJSONArray("issues")).ifEmpty { local.issues }
+                )
+            }.getOrDefault(local)
+            ProblemFeedbackHistoryStore.upsert(context, refreshed)
+            refreshed
+        }.sortedByDescending(ProblemFeedbackHistory::createdAt)
+    }
+
+    suspend fun updateProblem(
+        context: Context,
+        uploadId: String,
+        issueTexts: List<String>
+    ): Result<ProblemFeedbackHistory> = withContext(Dispatchers.IO) {
+        runCatching {
+            val current = ProblemFeedbackHistoryStore.load(context).first { it.uploadId == uploadId }
+            require(current.status == ProblemFeedbackStatus.PENDING) { "已完成的问题不能再修改" }
+            val updatedIssues = current.issues.mapIndexed { index, issue ->
+                issue.copy(text = issueTexts.getOrNull(index).orEmpty().trim().take(2_000))
+            }
+            require(updatedIssues.any { it.text.isNotBlank() || it.images.isNotEmpty() }) { "请至少保留一个问题" }
+            val updated = current.copy(issues = updatedIssues)
+            uploadProblemRecord(updated, overwrite = true)
+            ProblemFeedbackHistoryStore.upsert(context, updated)
+            updated
+        }
+    }
+
+    suspend fun deleteProblem(context: Context, uploadId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val current = ProblemFeedbackHistoryStore.load(context).first { it.uploadId == uploadId }
+            require(current.status == ProblemFeedbackStatus.PENDING) { "已完成的问题不能删除" }
+            uploadProblemRecord(current, overwrite = true, status = "deleted")
+            ProblemFeedbackHistoryStore.remove(context, uploadId)
+        }
+    }
+
+    private fun uploadProblemRecord(
+        record: ProblemFeedbackHistory,
+        overwrite: Boolean,
+        status: String = record.status.value
+    ) {
+        val body = JSONObject().apply {
+            put("schemaVersion", 2)
+            put("kind", "problem-feedback")
+            put("uploadId", record.uploadId)
+            put("createdAt", record.createdAt)
+            put("updatedAt", System.currentTimeMillis())
+            put("appVersion", record.appVersion)
+            put("appVersionCode", BuildConfig.VERSION_CODE)
+            put("androidSdk", Build.VERSION.SDK_INT)
+            put("status", status)
+            put("issues", record.issues.toJson())
+        }.toString(2).toByteArray(Charsets.UTF_8)
+        uploadBytes("$FEEDBACK_DIR/${record.remoteName}", body, "application/json", overwrite)
+    }
+
+    private fun readRemoteProblem(remoteName: String): JSONObject {
+        val request = JSONObject().apply {
+            put("path", "$FEEDBACK_DIR/$remoteName")
+            put("password", "")
+        }.toString().toByteArray(Charsets.UTF_8)
+        val metadata = requestJson("$BASE_URL/api/fs/get", request)
+        val rawUrl = metadata.optJSONObject("data")?.optString("raw_url").orEmpty()
+        require(rawUrl.isNotBlank()) { "无法读取历史反馈" }
+        val connection = URL(rawUrl).openConnection() as HttpURLConnection
+        return try {
+            connection.connectTimeout = 12_000
+            connection.readTimeout = 20_000
+            connection.setRequestProperty("User-Agent", "single-entry-android/${BuildConfig.VERSION_NAME}")
+            require(connection.responseCode in 200..299) { "无法读取历史反馈" }
+            JSONObject(connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun requestJson(url: String, body: ByteArray): JSONObject {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        return try {
+            connection.connectTimeout = 12_000
+            connection.readTimeout = 20_000
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setFixedLengthStreamingMode(body.size)
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            connection.setRequestProperty("User-Agent", "single-entry-android/${BuildConfig.VERSION_NAME}")
+            connection.outputStream.use { it.write(body) }
+            val text = (if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val response = JSONObject(text)
+            require(connection.responseCode in 200..299 && response.optInt("code", 500) == 200) {
+                response.optString("message").ifBlank { "无法读取历史反馈" }
+            }
+            response
+        } finally {
+            connection.disconnect()
         }
     }
 
@@ -129,7 +236,7 @@ object UserCloudSubmissionManager {
         }
     }.getOrNull().orEmpty()
 
-    private fun uploadBytes(path: String, bytes: ByteArray, contentType: String) {
+    private fun uploadBytes(path: String, bytes: ByteArray, contentType: String, overwrite: Boolean = false) {
         val connection = (URL("$BASE_URL/api/fs/put").openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 45_000
@@ -138,7 +245,7 @@ object UserCloudSubmissionManager {
             setFixedLengthStreamingMode(bytes.size)
             setRequestProperty("File-Path", encodePath(path))
             setRequestProperty("As-Task", "false")
-            setRequestProperty("Overwrite", "false")
+            setRequestProperty("Overwrite", overwrite.toString())
             setRequestProperty("Content-Type", contentType)
             setRequestProperty("User-Agent", "single-entry-android/${BuildConfig.VERSION_NAME}")
         }

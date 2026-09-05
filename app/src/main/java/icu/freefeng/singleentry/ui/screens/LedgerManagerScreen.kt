@@ -106,6 +106,7 @@ fun LedgerManagerScreen(
     entries: List<LedgerEntry>,
     places: List<Place>,
     preferences: AppPreferences,
+    onPreferencesChanged: (AppPreferences) -> Unit,
     onBack: () -> Unit,
     onSave: (LedgerEntry) -> Unit,
     onAddPlace: (Place) -> Place,
@@ -119,11 +120,13 @@ fun LedgerManagerScreen(
     var selectionMode by rememberSaveable { mutableStateOf(false) }
     var selectedIds by rememberSaveable { mutableStateOf(emptySet<Long>()) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var selectedMergedGroupId by rememberSaveable { mutableStateOf<String?>(null) }
     val closeArchive: () -> Unit = {
         if (initialArchiveMonth != null) onBack() else archiveMonth = null
     }
     BackHandler {
         when {
+            selectedMergedGroupId != null -> selectedMergedGroupId = null
             selectionMode -> { selectionMode = false; selectedIds = emptySet() }
             archiveMonth != null -> closeArchive()
             else -> onBack()
@@ -172,14 +175,71 @@ fun LedgerManagerScreen(
     val dayEntries = remember(entries, selectedDay) {
         orderDailyLedgerEntries(entries.filter { isSameDay(it.timestamp, selectedDay) })
     }
+    val dayDisplayItems = remember(
+        dayEntries,
+        preferences.mergeSimilarStatistics,
+        preferences.mergeExcludedEntryIds,
+    ) {
+        buildMergedLedgerDisplayItems(
+            dayEntries,
+            preferences.mergeSimilarStatistics,
+            preferences.mergeExcludedEntryIds,
+        )
+    }
+    val selectedMergedGroup = remember(dayDisplayItems, selectedMergedGroupId) {
+        dayDisplayItems
+            .filterIsInstance<MergedLedgerDisplayItem.Group>()
+            .firstOrNull { it.value.key == selectedMergedGroupId }
+            ?.value
+    }
     val expense = dayEntries.filter { it.type == EntryType.EXPENSE }.sumOf { it.amountCents }
     val income = dayEntries.filter { it.type == EntryType.INCOME }.sumOf { it.amountCents }
     val haptics = LocalHapticFeedback.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
+    LaunchedEffect(preferences.mergeSimilarStatistics, selectedMergedGroupId, selectedMergedGroup) {
+        if (!preferences.mergeSimilarStatistics ||
+            (selectedMergedGroupId != null && selectedMergedGroup == null)
+        ) {
+            selectedMergedGroupId = null
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
-        Scaffold(
+        if (selectedMergedGroup != null) {
+            MergedExpenseDetailScreen(
+                group = selectedMergedGroup,
+                preferences = preferences,
+                onBack = { selectedMergedGroupId = null },
+                onEntryClick = { entry -> editing = entry; showEditor = true },
+                onMarkerClick = { entry -> markingEntry = entry },
+                onRemoveFromMerge = { entry ->
+                    onPreferencesChanged(
+                        preferences.copy(
+                            mergeExcludedEntryIds = preferences.mergeExcludedEntryIds + entry.id,
+                        )
+                    )
+                },
+                onDeleteSelected = { deleted ->
+                    onDeleteEntries(deleted.mapTo(mutableSetOf()) { it.id })
+                    scope.launch {
+                        val message = if (deleted.size == 1) "已移入回收站" else "已移入回收站 ${deleted.size} 笔"
+                        if (snackbarHostState.showRecycleBinUndo(message)) {
+                            onRestoreEntries(deleted)
+                        }
+                    }
+                },
+            )
+            LedgerSnackbarHost(
+                snackbarHostState,
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(start = 18.dp, end = 18.dp, bottom = 82.dp),
+            )
+        } else {
+            Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
             TopAppBar(
@@ -241,29 +301,34 @@ fun LedgerManagerScreen(
                 selectionMode = selectionMode,
                 showSpecificTime = preferences.showSpecificTime,
                 hideMarkers = preferences.hideEntryMarkers,
+                mergeSimilarStatistics = preferences.mergeSimilarStatistics,
+                mergeExcludedEntryIds = preferences.mergeExcludedEntryIds,
                 onChooseDate = { showDatePicker = true },
                 onEdit = { editing = it; showEditor = true },
+                onOpenMergedGroup = { selectedMergedGroupId = it.key },
                 onMark = { markingEntry = it },
-                onToggle = { entry ->
-                    selectedIds = if (entry.id in selectedIds) selectedIds - entry.id else selectedIds + entry.id
+                onToggle = { toggledEntries ->
+                    val ids = toggledEntries.mapTo(mutableSetOf()) { it.id }
+                    selectedIds = if (ids.all(selectedIds::contains)) selectedIds - ids else selectedIds + ids
                 },
-                onLongClick = { entry ->
+                onLongClick = { longPressedEntries ->
                     if (preferences.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     selectionMode = true
-                    selectedIds = selectedIds + entry.id
+                    selectedIds = selectedIds + longPressedEntries.map { it.id }
                 },
-                onSwipeDelete = { entry ->
-                    onDeleteEntries(setOf(entry.id))
+                onSwipeDelete = { deletedEntries ->
+                    onDeleteEntries(deletedEntries.mapTo(mutableSetOf()) { it.id })
                     scope.launch {
-                        if (snackbarHostState.showRecycleBinUndo("已移入回收站")) {
-                            onRestoreEntries(listOf(entry))
+                        val message = if (deletedEntries.size == 1) "已移入回收站" else "已移入回收站 ${deletedEntries.size} 笔"
+                        if (snackbarHostState.showRecycleBinUndo(message)) {
+                            onRestoreEntries(deletedEntries)
                         }
                     }
                 }
                 )
             }
         }
-        if (!selectionMode) {
+            if (!selectionMode) {
             FloatingActionButton(
                 onClick = { editing = null; showEditor = true },
                 modifier = Modifier
@@ -272,6 +337,7 @@ fun LedgerManagerScreen(
                     .padding(end = 20.dp, bottom = 78.dp),
                 shape = RoundedCornerShape(18.dp)
             ) { Icon(Icons.Rounded.Add, "记一笔") }
+            }
         }
     }
 
@@ -431,15 +497,21 @@ private fun DayLedgerPage(
     selectionMode: Boolean,
     showSpecificTime: Boolean,
     hideMarkers: Boolean,
+    mergeSimilarStatistics: Boolean,
+    mergeExcludedEntryIds: Set<Long>,
     onChooseDate: () -> Unit,
     onEdit: (LedgerEntry) -> Unit,
+    onOpenMergedGroup: (MergedExpenseGroup) -> Unit,
     onMark: (LedgerEntry) -> Unit,
-    onToggle: (LedgerEntry) -> Unit,
-    onLongClick: (LedgerEntry) -> Unit,
-    onSwipeDelete: (LedgerEntry) -> Unit
+    onToggle: (List<LedgerEntry>) -> Unit,
+    onLongClick: (List<LedgerEntry>) -> Unit,
+    onSwipeDelete: (List<LedgerEntry>) -> Unit
 ) {
     val expense = entries.filter { it.type == EntryType.EXPENSE }.sumOf { it.amountCents }
     val income = entries.filter { it.type == EntryType.INCOME }.sumOf { it.amountCents }
+    val displayItems = remember(entries, mergeSimilarStatistics, mergeExcludedEntryIds) {
+        buildMergedLedgerDisplayItems(entries, mergeSimilarStatistics, mergeExcludedEntryIds)
+    }
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -493,22 +565,45 @@ private fun DayLedgerPage(
         if (entries.isEmpty()) {
             item {
                 Box(Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
-                    Text("这一天还没有记录", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("这一天没有记录喔(◦˙▽˙◦)", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         } else {
-            items(entries, key = { it.id }) { entry ->
-                LedgerEntryRow(
-                    entry = entry,
-                    selected = entry.id in selectedIds,
-                    selectionMode = selectionMode,
-                    showSpecificTime = showSpecificTime,
-                    hideMarkers = hideMarkers,
-                    onClick = { if (selectionMode) onToggle(entry) else onEdit(entry) },
-                    onMarkerClick = if (hideMarkers || entry.type == EntryType.NOTE) null else ({ onMark(entry) }),
-                    onLongClick = { onLongClick(entry) },
-                    onSwipeDelete = if (selectionMode) null else ({ onSwipeDelete(entry) })
-                )
+            items(displayItems, key = { it.key }) { item ->
+                when (item) {
+                    is MergedLedgerDisplayItem.Entry -> {
+                        val entry = item.value
+                        LedgerEntryRow(
+                            entry = entry,
+                            selected = entry.id in selectedIds,
+                            selectionMode = selectionMode,
+                            showSpecificTime = showSpecificTime,
+                            hideMarkers = hideMarkers,
+                            onClick = { if (selectionMode) onToggle(listOf(entry)) else onEdit(entry) },
+                            onMarkerClick = if (hideMarkers || entry.type == EntryType.NOTE) null else ({ onMark(entry) }),
+                            onLongClick = { onLongClick(listOf(entry)) },
+                            onSwipeDelete = if (selectionMode) null else ({ onSwipeDelete(listOf(entry)) }),
+                        )
+                    }
+
+                    is MergedLedgerDisplayItem.Group -> {
+                        val groupEntries = item.value.entries
+                        LedgerEntryRow(
+                            entry = item.value.summaryEntry,
+                            selected = groupEntries.all { it.id in selectedIds },
+                            selectionMode = selectionMode,
+                            showSpecificTime = showSpecificTime,
+                            hideMarkers = hideMarkers,
+                            onClick = {
+                                if (selectionMode) onToggle(groupEntries)
+                                else onOpenMergedGroup(item.value)
+                            },
+                            onMarkerClick = null,
+                            onLongClick = { onLongClick(groupEntries) },
+                            onSwipeDelete = if (selectionMode) null else ({ onSwipeDelete(groupEntries) }),
+                        )
+                    }
+                }
             }
         }
     }

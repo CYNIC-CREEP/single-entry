@@ -13,7 +13,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
@@ -49,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -69,8 +76,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import icu.freefeng.singleentry.ui.GlassAlertDialog
+import icu.freefeng.singleentry.ui.GlassDialogWindowEffect
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import icu.freefeng.singleentry.DataTransferState
@@ -486,6 +496,7 @@ private fun ProfileEditorDialog(
     var avatar by remember(preferences.profileAvatar) { mutableStateOf(preferences.profileAvatar) }
     var clearPhoto by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
+    var appeared by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
@@ -499,77 +510,122 @@ private fun ProfileEditorDialog(
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
         scope.launch {
-            delay(120)
+            delay(170)
             action()
         }
     }
 
-    GlassAlertDialog(
+    Dialog(
         onDismissRequest = { finishDialog(onDismiss) },
-        shape = RoundedCornerShape(28.dp),
-        title = { Text("编辑名片") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                Text("内置头像", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                builtInAvatars.chunked(3).forEachIndexed { rowIndex, row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        row.forEachIndexed { columnIndex, drawable ->
-                            val index = rowIndex * 3 + columnIndex
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        GlassDialogWindowEffect(nativeDepthBlur = false)
+        LaunchedEffect(Unit) { appeared = true }
+        val progress by animateFloatAsState(
+            targetValue = if (appeared && !closing) 1f else 0f,
+            animationSpec = tween(
+                durationMillis = if (closing) 160 else 210,
+                easing = FastOutSlowInEasing,
+            ),
+            label = "profile_editor_visibility",
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.13f * progress)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(
+                modifier = Modifier
+                    .padding(horizontal = 22.dp)
+                    .fillMaxWidth()
+                    .widthIn(max = 420.dp)
+                    .graphicsLayer {
+                        alpha = progress
+                        scaleX = 0.975f + 0.025f * progress
+                        scaleY = 0.975f + 0.025f * progress
+                        translationY = (1f - progress) * 10.dp.toPx()
+                    },
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.13f)),
+                shadowElevation = 10.dp,
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("编辑名片", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        "内置头像",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        builtInAvatars.forEachIndexed { index, drawable ->
                             val selected = avatar == index && (clearPhoto || preferences.profileImageUri.isBlank())
                             Surface(
-                                modifier = Modifier.size(62.dp).clickable { avatar = index; clearPhoto = true },
+                                modifier = Modifier.size(45.dp).clickable {
+                                    avatar = index
+                                    clearPhoto = true
+                                },
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(
-                                    if (selected) 3.dp else 1.dp,
+                                    if (selected) 2.5.dp else 1.dp,
                                     if (selected) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)
+                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.16f),
                                 ),
-                                shadowElevation = if (selected) 3.dp else 1.dp
+                                shadowElevation = if (selected) 2.dp else 0.dp,
                             ) {
                                 Image(
                                     painter = painterResource(drawable),
                                     contentDescription = "内置头像 ${index + 1}",
                                     modifier = Modifier.fillMaxSize().clip(CircleShape),
-                                    contentScale = ContentScale.Crop
+                                    contentScale = ContentScale.Crop,
                                 )
                             }
                         }
                     }
-                }
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { if (it.length <= 16) name = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("昵称") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(17.dp)
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = name.isNotBlank() && !closing,
-                onClick = {
-                    finishDialog {
-                        onSave(
-                            preferences.copy(
-                                profileName = name.trim(),
-                                profileAvatar = avatar,
-                                profileImageUri = if (clearPhoto) "" else preferences.profileImageUri
-                            )
-                        )
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { if (it.length <= 16) name = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("昵称") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(17.dp),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(enabled = !closing, onClick = { finishDialog(onDismiss) }) {
+                            Text("取消")
+                        }
+                        TextButton(
+                            enabled = name.isNotBlank() && !closing,
+                            onClick = {
+                                finishDialog {
+                                    onSave(
+                                        preferences.copy(
+                                            profileName = name.trim(),
+                                            profileAvatar = avatar,
+                                            profileImageUri = if (clearPhoto) "" else preferences.profileImageUri,
+                                        )
+                                    )
+                                }
+                            },
+                        ) { Text("保存") }
                     }
                 }
-            ) { Text("保存") }
-        },
-        dismissButton = {
-            TextButton(
-                enabled = !closing,
-                onClick = { finishDialog(onDismiss) }
-            ) { Text("取消") }
+            }
         }
-    )
+    }
 }
 
 @Composable

@@ -113,6 +113,7 @@ object DataTransferManager {
                 }.orEmpty(),
                 themePalette = settings.optInt("themePalette", 0),
                 nightMode = settings.optBoolean("nightMode", false),
+                followSystemNightMode = settings.optBoolean("followSystemNightMode", true),
                 layoutSize = decodeSizePercent(
                     settings.opt("layoutSize").takeUnless { it == null || it == JSONObject.NULL } as? Number,
                     sizeSchemaVersion
@@ -133,6 +134,14 @@ object DataTransferManager {
                 customEntryTimeEnabled = settings.optBoolean("customEntryTimeEnabled", false),
                 jumpToDailyLedger = settings.optBoolean("jumpToDailyLedger", false),
                 mergeSimilarExpenseKeywords = settings.optBoolean("mergeSimilarExpenseKeywords", false),
+                mergeSimilarStatistics = settings.optBoolean("mergeSimilarStatistics", false),
+                mergeExcludedEntryIds = settings.optJSONArray("mergeExcludedEntryIds")?.let { array ->
+                    buildSet {
+                        for (index in 0 until array.length()) {
+                            array.optLong(index).takeIf { it != 0L }?.let(::add)
+                        }
+                    }
+                }.orEmpty(),
                 hideEntryMarkers = settings.optBoolean("hideEntryMarkers", false),
                 expenseCategoryOrder = settings.optJSONArray("expenseCategoryOrder").toStringList(),
                 incomeSourceOrder = settings.optJSONArray("incomeSourceOrder").toStringList(),
@@ -148,6 +157,9 @@ object DataTransferManager {
                 hiddenMultiExpenseItems = settings.optJSONArray("hiddenMultiExpenseItems").toStringList()
                     .map(::canonicalMultiExpenseCategory).toSet(),
                 autoCheckUpdates = settings.optBoolean("autoCheckUpdates", true),
+                dailyReminderEnabled = settings.optBoolean("dailyReminderEnabled", false),
+                dailyReminderHour = settings.optInt("dailyReminderHour", 21).coerceIn(0, 23),
+                dailyReminderMinute = settings.optInt("dailyReminderMinute", 0).coerceIn(0, 59),
                 profileName = settings.optString("profileName", "小橘账主").ifBlank { "小橘账主" },
                 profileAvatar = settings.optInt("profileAvatar", 0),
                 profileImageUri = settings.optString("profileImageUri", "")
@@ -199,6 +211,7 @@ object DataTransferManager {
             put("financeSources", JSONArray(preferences.financeSources.toList()))
             put("themePalette", preferences.themePalette)
             put("nightMode", preferences.nightMode)
+            put("followSystemNightMode", preferences.followSystemNightMode)
             put("layoutSize", preferences.layoutSize)
             put("fontSize", preferences.fontSize)
             put("continuousSizeSchemaVersion", CONTINUOUS_SIZE_SCHEMA_VERSION)
@@ -214,6 +227,8 @@ object DataTransferManager {
             put("customEntryTimeEnabled", preferences.customEntryTimeEnabled)
             put("jumpToDailyLedger", preferences.jumpToDailyLedger)
             put("mergeSimilarExpenseKeywords", preferences.mergeSimilarExpenseKeywords)
+            put("mergeSimilarStatistics", preferences.mergeSimilarStatistics)
+            put("mergeExcludedEntryIds", JSONArray(preferences.mergeExcludedEntryIds.toList()))
             put("hideEntryMarkers", preferences.hideEntryMarkers)
             put("expenseCategoryOrder", JSONArray(preferences.expenseCategoryOrder))
             put("incomeSourceOrder", JSONArray(preferences.incomeSourceOrder))
@@ -227,6 +242,9 @@ object DataTransferManager {
             put("multiExpenseItemOrder", preferences.multiExpenseItemOrder.toStringListJsonObject())
             put("hiddenMultiExpenseItems", JSONArray(preferences.hiddenMultiExpenseItems.toList()))
             put("autoCheckUpdates", preferences.autoCheckUpdates)
+            put("dailyReminderEnabled", preferences.dailyReminderEnabled)
+            put("dailyReminderHour", preferences.dailyReminderHour)
+            put("dailyReminderMinute", preferences.dailyReminderMinute)
             put("profileName", preferences.profileName)
             put("profileAvatar", preferences.profileAvatar)
             put("profileImageUri", preferences.profileImageUri)

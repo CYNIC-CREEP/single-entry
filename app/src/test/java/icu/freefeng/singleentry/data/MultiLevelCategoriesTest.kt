@@ -7,6 +7,24 @@ import org.junit.Test
 
 class MultiLevelCategoriesTest {
     @Test
+    fun recognizesRequestedHouseholdFeedbackLabelsAndDoesNotConfuseBedsheetWithBed() {
+        val labels = requireNotNull(multiExpenseGroupOf("home_daily")).items.map { it.label }
+        assertTrue(labels.containsAll(listOf("床单", "被套", "坐垫", "桶盆", "伞")))
+        assertEquals("multi:home_daily:床单", classifyMultiExpense("买一套床单"))
+        assertEquals("multi:home_daily:被套", classifyMultiExpense("纯棉被罩"))
+        assertEquals("multi:home_daily:坐垫", classifyMultiExpense("椅子坐垫"))
+        assertEquals("multi:home_daily:桶盆", classifyMultiExpense("塑料脸盆"))
+        assertEquals("multi:home_daily:伞", classifyMultiExpense("折叠雨伞"))
+    }
+
+    @Test
+    fun recognizesShavingFoamFeedbackLabelAndAliases() {
+        assertEquals("multi:fashion:剃须泡沫", classifyMultiExpense("剃须泡沫"))
+        assertEquals("multi:fashion:剃须泡沫", classifyMultiExpense("男士剃须膏"))
+        assertTrue(defaultMultiExpenseGroups.first { it.id == "fashion" }.items.any { it.label == "剃须泡沫" })
+    }
+
+    @Test
     fun roundThreeTaxonomyAddsRequestedLeavesAndKeepsLegacyIdsReadable() {
         val expectedLeaves = mapOf(
             "multi:meals:关东煮" to "日式关东煮",

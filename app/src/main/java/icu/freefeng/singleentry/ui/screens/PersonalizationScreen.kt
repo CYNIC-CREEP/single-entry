@@ -3,10 +3,8 @@ package icu.freefeng.singleentry.ui.screens
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -18,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,10 +29,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MergeType
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.EditCalendar
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TextFields
@@ -66,11 +67,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -79,6 +85,7 @@ import icu.freefeng.singleentry.data.DownloadableFontManager
 import icu.freefeng.singleentry.data.MAX_SIZE_PERCENT
 import icu.freefeng.singleentry.data.MIN_SIZE_PERCENT
 import icu.freefeng.singleentry.ui.GlassAlertDialog
+import icu.freefeng.singleentry.ui.GRAPHITE_THEME_PALETTE
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.ui.themePalettes
 import kotlinx.coroutines.launch
@@ -135,11 +142,42 @@ fun PersonalizationScreen(
         } else {
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
-                containerColor = MaterialTheme.colorScheme.background,
+                containerColor = Color.Transparent,
                 topBar = {
                     TopAppBar(
                         title = { Text("个性化", fontWeight = FontWeight.Bold) },
                         navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
+                        actions = {
+                            IconButton(
+                                onClick = {
+                                    onChanged(
+                                        preferences.copy(
+                                            followSystemNightMode = !preferences.followSystemNightMode
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.semantics {
+                                    stateDescription = if (preferences.followSystemNightMode) {
+                                        "跟随系统夜间模式已开启"
+                                    } else {
+                                        "跟随系统夜间模式已关闭，保持日间配色"
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = if (preferences.followSystemNightMode) {
+                                        Icons.Rounded.DarkMode
+                                    } else {
+                                        Icons.Rounded.LightMode
+                                    },
+                                    contentDescription = if (preferences.followSystemNightMode) {
+                                        "关闭跟随系统夜间模式"
+                                    } else {
+                                        "开启跟随系统夜间模式"
+                                    }
+                                )
+                            }
+                        },
                         colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                     scrolledContainerColor = MaterialTheme.colorScheme.background
@@ -172,7 +210,7 @@ fun PersonalizationScreen(
                         Column(Modifier.weight(1f).padding(start = 15.dp)) {
                             Text("把小账本调成喜欢的样子", fontWeight = FontWeight.ExtraBold)
                             Text(
-                                "${themePalettes[preferences.themePalette.coerceIn(themePalettes.indices)].name} · ${if (preferences.nightMode) "夜间" else "日间"}模式",
+                                "${themePalettes[preferences.themePalette.coerceIn(themePalettes.indices)].name} · ${if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) "夜间" else "日间"}模式",
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
                                 style = MaterialTheme.typography.bodySmall
                             )
@@ -186,33 +224,25 @@ fun PersonalizationScreen(
                 }
             }
             item { SectionTitle("主题颜色") }
-            themePalettes.chunked(2).forEachIndexed { rowIndex, row ->
-                item(key = "palette$rowIndex") {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        row.forEachIndexed { column, palette ->
-                            val index = rowIndex * 2 + column
-                            ThemePaletteCard(
-                                name = palette.name,
-                                description = palette.description,
-                                first = palette.primary,
-                                second = palette.secondary,
-                                selected = preferences.themePalette == index,
-                                modifier = Modifier.weight(1f),
-                                onClick = { onChanged(preferences.copy(themePalette = index)) }
-                            )
-                        }
-                    }
-                }
-            }
             item {
-                SettingsCard {
-                    ToggleSetting(
-                        icon = Icons.Rounded.DarkMode,
-                        title = "夜间模式",
-                        subtitle = "使用更柔和的深色背景",
-                        checked = preferences.nightMode,
-                        onChecked = { onChanged(preferences.copy(nightMode = it)) }
-                    )
+                val paletteOrder = remember {
+                    themePalettes.indices.filter { it != GRAPHITE_THEME_PALETTE } + GRAPHITE_THEME_PALETTE
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    paletteOrder.forEach { index ->
+                        val palette = themePalettes[index]
+                        ThemeColorDot(
+                            name = palette.name,
+                            color = palette.primary,
+                            selected = preferences.themePalette == index,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onChanged(preferences.copy(themePalette = index)) }
+                        )
+                    }
                 }
             }
             item { SectionTitle("布局大小") }
@@ -474,7 +504,7 @@ private fun LedgerPreferenceSectionScreen(
 ) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
                 title = { Text(page.title, fontWeight = FontWeight.Bold) },
@@ -519,6 +549,10 @@ private fun LedgerPreferenceSectionScreen(
                                 onChanged(preferences.copy(showIncomeInSummary = it))
                             }
                             SettingsDivider()
+                            ToggleSetting(Icons.AutoMirrored.Rounded.MergeType, "合并同类统计", "同一一级标签下的多笔账单合并显示", preferences.mergeSimilarStatistics) {
+                                onChanged(preferences.copy(mergeSimilarStatistics = it))
+                            }
+                            SettingsDivider()
                             ToggleSetting(Icons.Rounded.VisibilityOff, "关闭标记", "隐藏账单图标和标记文字，使用紧凑列表", preferences.hideEntryMarkers) {
                                 if (it) onRequestHideMarkers() else onChanged(preferences.copy(hideEntryMarkers = false))
                             }
@@ -548,34 +582,40 @@ private fun LedgerPreferenceSectionScreen(
 }
 
 @Composable
-private fun ThemePaletteCard(
+private fun ThemeColorDot(
     name: String,
-    description: String,
-    first: Color,
-    second: Color,
+    color: Color,
     selected: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val container by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-        animationSpec = spring(),
-        label = "palette_container"
-    )
-    Card(
-        modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(19.dp),
-        colors = CardDefaults.cardColors(containerColor = container),
-        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.14f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (selected) 6.dp else 1.dp)
-    ) {
-        Column(Modifier.padding(13.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Surface(Modifier.size(24.dp), shape = CircleShape, color = first) {}
-                Surface(Modifier.size(24.dp), shape = CircleShape, color = second) {}
+    Box(
+        modifier = modifier
+            .height(44.dp)
+            .semantics {
+                contentDescription = name
+                stateDescription = if (selected) "已选择" else "未选择"
             }
-            Text(name, modifier = Modifier.padding(top = 9.dp), fontWeight = FontWeight.Bold)
-            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier.size(if (selected) 36.dp else 32.dp),
+            shape = CircleShape,
+            color = color,
+            border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.onBackground)
+            else null,
+            shadowElevation = 0.dp,
+            tonalElevation = 0.dp
+        ) {
+            if (selected) {
+                Icon(
+                    Icons.Rounded.Check,
+                    contentDescription = null,
+                    modifier = Modifier.padding(8.dp),
+                    tint = Color.White
+                )
+            }
         }
     }
 }
@@ -739,10 +779,15 @@ private fun ToggleSetting(
     title: String,
     subtitle: String,
     checked: Boolean,
+    enabled: Boolean = true,
     onChecked: (Boolean) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable { onChecked(!checked) }.padding(horizontal = 15.dp, vertical = 11.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.78f)
+            .clickable(enabled = enabled) { onChecked(!checked) }
+            .padding(horizontal = 15.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         SettingsIcon(icon)
@@ -750,6 +795,6 @@ private fun ToggleSetting(
             Text(title, fontWeight = FontWeight.SemiBold)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = checked, onCheckedChange = onChecked)
+        Switch(checked = checked, enabled = enabled, onCheckedChange = onChecked)
     }
 }

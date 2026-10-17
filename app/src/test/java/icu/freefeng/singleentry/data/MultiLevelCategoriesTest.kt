@@ -7,6 +7,13 @@ import org.junit.Test
 
 class MultiLevelCategoriesTest {
     @Test
+    fun stickerFeedbackAddsHomeDailyLeafWithoutBreakingExistingLabels() {
+        assertTrue(requireNotNull(multiExpenseGroupOf("home_daily")).items.any { it.label == "贴纸" })
+        listOf("装饰贴纸", "手账贴纸", "卡通贴纸", "不干胶贴纸").forEach {
+            assertEquals("multi:home_daily:贴纸", classifyMultiExpense(it))
+        }
+    }
+    @Test
     fun recognizesRequestedHouseholdFeedbackLabelsAndDoesNotConfuseBedsheetWithBed() {
         val labels = requireNotNull(multiExpenseGroupOf("home_daily")).items.map { it.label }
         assertTrue(labels.containsAll(listOf("床单", "被套", "坐垫", "桶盆", "伞")))
@@ -22,6 +29,28 @@ class MultiLevelCategoriesTest {
         assertEquals("multi:fashion:剃须泡沫", classifyMultiExpense("剃须泡沫"))
         assertEquals("multi:fashion:剃须泡沫", classifyMultiExpense("男士剃须膏"))
         assertTrue(defaultMultiExpenseGroups.first { it.id == "fashion" }.items.any { it.label == "剃须泡沫" })
+    }
+
+    @Test
+    fun recognizesLatestMealAndEyeMaskFeedbackWithoutConfusingFreshFish() {
+        mapOf(
+            "路边锅贴" to "multi:meals:锅贴",
+            "肯德基老北京鸡肉卷" to "multi:meals:鸡肉卷",
+            "夜市淀粉肠" to "multi:meals:烤肠",
+            "火山石烤肠" to "multi:meals:烤肠",
+            "太二酸菜鱼" to "multi:meals:酸菜鱼",
+            "半天妖烤鱼" to "multi:meals:烤鱼",
+            "菜市场买鲈鱼" to "multi:fresh:新鲜鱼",
+            "蒸汽眼罩" to "multi:home_daily:眼罩"
+        ).forEach { (text, expected) ->
+            assertEquals(text, expected, classifyMultiExpense(text))
+        }
+        assertTrue("multi:fresh:新鲜鱼" !in classifyMultiExpenseLeaves("太二酸菜鱼"))
+        assertTrue("multi:fresh:新鲜鱼" !in classifyMultiExpenseLeaves("半天妖烤鱼"))
+        listOf("清蒸鲈鱼", "红烧鲫鱼", "水煮鱼").forEach { text ->
+            assertEquals(text, "multi-group:meals", classifyMultiExpense(text))
+            assertTrue(text, "multi:fresh:新鲜鱼" !in classifyMultiExpenseLeaves(text))
+        }
     }
 
     @Test

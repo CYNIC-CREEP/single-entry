@@ -68,7 +68,8 @@ object EntryClassifier {
         "meal" to listOf(
             "餐", "饭", "面", "凉皮", "米线", "米粉", "螺蛳粉", "麻辣烫", "火锅", "外卖", "食堂", "饭店",
             "老乡鸡", "kfc", "肯德基", "麦当劳", "mcdonald", "必胜客", "pizzahut", "pizza hut", "汉堡王", "德克士", "华莱士", "塔斯汀",
-            "海底捞", "烧烤", "烤肉", "烤鱼", "烤鸭", "鸡腿", "包子", "饺子", "馄饨", "关东煮", "卤菜", "卤味", "卷馍", "格拉条", "粉鸡", "牛肉汤"
+            "海底捞", "烧烤", "烤肉", "烤鱼", "酸菜鱼", "酸汤鱼", "烤鸭", "烤肠", "淀粉肠", "鸡腿", "鸡肉卷", "锅贴", "煎饺",
+            "包子", "饺子", "馄饨", "关东煮", "卤菜", "卤味", "卷馍", "格拉条", "粉鸡", "牛肉汤"
         ),
         "transport" to listOf("公交", "地铁", "打车", "滴滴", "出租车", "高铁", "火车", "机票", "车票", "加油", "停车", "过路费", "共享单车"),
         "express" to listOf("快递", "快递费", "运费", "邮费", "寄件", "邮寄"),
@@ -100,6 +101,7 @@ object EntryClassifier {
     )
 
     fun classifyExpense(text: String): String {
+        if (bareMealMarker(text) != null) return "meal"
         val normalized = text.lowercase()
         if (looksLikeExpressShippingCharge(normalized)) return "express"
         if (looksLikePreparedDish(normalized)) return "meal"

@@ -16,7 +16,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
+import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
+import icu.freefeng.singleentry.ui.plus
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,6 +40,8 @@ import icu.freefeng.singleentry.data.AppPreferences
 @Composable
 internal fun DailyReminderSettingsScreen(
     preferences: AppPreferences,
+    exactAlarmsAvailable: Boolean,
+    onRequestExactAlarms: () -> Unit,
     onPreferencesChanged: (AppPreferences) -> Unit,
     onBack: () -> Unit
 ) {
@@ -47,7 +50,7 @@ internal fun DailyReminderSettingsScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("同时提醒", fontWeight = FontWeight.Bold) },
+                title = { Text("记账提醒", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
                 },
@@ -59,8 +62,8 @@ internal fun DailyReminderSettingsScreen(
         }
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 120.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 120.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -93,6 +96,32 @@ internal fun DailyReminderSettingsScreen(
                             }
                         }
                     }
+                }
+                if (!exactAlarmsAvailable) {
+                    item {
+                        SettingsCard {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text("允许准时提醒", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "未授权时系统仍会安排提醒，但可能因省电策略延迟。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                TextButton(onClick = onRequestExactAlarms) { Text("去开启") }
+                            }
+                        }
+                    }
+                }
+                item {
+                    Text(
+                        "应用启动、手机重启或系统时间变化后都会自动恢复提醒；省电策略可能带来少量延迟。",
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

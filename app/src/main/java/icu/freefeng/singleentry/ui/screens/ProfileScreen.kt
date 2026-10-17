@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -311,7 +312,7 @@ private fun ProfileHome(
             storedUri?.let { onPreferencesChanged(preferences.copy(profileImageUri = it)) }
         }
     }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    icu.freefeng.singleentry.ui.ScrollEdgeLayout(Modifier.fillMaxSize().statusBarsPadding(), topBar = {
         Text(
             text = "我",
             modifier = Modifier.padding(
@@ -323,9 +324,10 @@ private fun ProfileHome(
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.ExtraBold
         )
+    }) { topInset ->
         LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f).elasticVerticalOverscroll(maxTravel = 56.dp),
-            contentPadding = PaddingValues(18.dp * scale, 2.dp * scale, 18.dp * scale, 120.dp),
+            modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(maxTravel = 56.dp),
+            contentPadding = PaddingValues(18.dp * scale, topInset + 2.dp * scale, 18.dp * scale, 120.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp * scale)
         ) {
         item {
@@ -644,7 +646,7 @@ fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 fun SettingsDivider() {
-    HorizontalDivider(Modifier.padding(start = 68.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
+    androidx.compose.foundation.layout.Spacer(Modifier.height(3.dp))
 }
 
 @Composable
@@ -653,7 +655,7 @@ fun SettingsIcon(icon: ImageVector, danger: Boolean = false) {
         modifier = Modifier.size(42.dp),
         shape = RoundedCornerShape(15.dp),
         color = if (danger) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.40f)
-        else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
+        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -661,7 +663,7 @@ fun SettingsIcon(icon: ImageVector, danger: Boolean = false) {
                 null,
                 modifier = Modifier.size(22.dp),
                 tint = if (danger) MaterialTheme.colorScheme.error.copy(alpha = 0.58f)
-                else MaterialTheme.colorScheme.primary.copy(alpha = 0.48f)
+                else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

@@ -30,7 +30,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Scaffold
+import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
+import icu.freefeng.singleentry.ui.plus
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -62,6 +63,7 @@ import icu.freefeng.singleentry.data.LedgerEntry
 import icu.freefeng.singleentry.data.budgetForMonth
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.ui.formatMoney
+import icu.freefeng.singleentry.ui.softCardShadow
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
@@ -179,9 +181,8 @@ fun BudgetManagementScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
                 .elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(18.dp, 4.dp, 18.dp, 120.dp),
+            contentPadding = PaddingValues(18.dp, 4.dp, 18.dp, 120.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -189,6 +190,7 @@ fun BudgetManagementScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .softCardShadow(RoundedCornerShape(26.dp))
                         .pointerInput(selectedMonthKey) {
                             detectHorizontalDragGestures(
                                 onDragStart = { horizontalDistance = 0f },
@@ -328,9 +330,10 @@ private fun BudgetInputCard(
     incomeLabel: String = "收入预算"
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().softCardShadow(RoundedCornerShape(22.dp)),
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = budgetCardColor(0.38f))
+        colors = CardDefaults.cardColors(containerColor = budgetCardColor(0.38f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
             Modifier.padding(15.dp),
@@ -445,7 +448,7 @@ private fun BudgetHintCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier,
+        modifier = modifier.softCardShadow(RoundedCornerShape(18.dp)),
         shape = RoundedCornerShape(18.dp),
         color = budgetCardColor(0.30f),
         tonalElevation = 0.dp,

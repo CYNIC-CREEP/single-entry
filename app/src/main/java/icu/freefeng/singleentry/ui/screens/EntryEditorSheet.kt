@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -43,6 +44,7 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -60,11 +62,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import icu.freefeng.singleentry.data.EntryType
+import icu.freefeng.singleentry.data.InlineTitleAmount
 import icu.freefeng.singleentry.data.LedgerEntry
 import icu.freefeng.singleentry.data.Place
 import icu.freefeng.singleentry.data.PlaceRecognizer
 import icu.freefeng.singleentry.data.canonicalPlaceKey
 import icu.freefeng.singleentry.data.inferPlaceKind
+import icu.freefeng.singleentry.data.findInlineTitleAmount
+import icu.freefeng.singleentry.data.inlineAmountNeedsConfirmation
 import icu.freefeng.singleentry.ui.dateTitle
 import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.GlassDialogWindowEffect
@@ -113,7 +118,25 @@ fun EntryEditorSheet(
     }
     var selectedPlaceTitle by rememberSaveable(editing?.id) { mutableStateOf(editing?.title.orEmpty()) }
     var placePickerOpen by remember { mutableStateOf(false) }
+    var newFrequentPlaceName by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var transferredTitle by rememberSaveable(editing?.id) { mutableStateOf<String?>(null) }
+    var pendingAmountTransfer by remember(editing?.id, entryType, title, amount) {
+        mutableStateOf<InlineTitleAmount?>(null)
+    }
+    val inlineAmount = remember(title, entryType, transferredTitle) {
+        if (entryType != EntryType.NOTE && title != transferredTitle) findInlineTitleAmount(title) else null
+    }
+    fun transferTitleAmount(candidate: InlineTitleAmount) {
+        if (entryType == EntryType.NOTE || title != candidate.sourceTitle) return
+        if (title.trim().equals(selectedPlaceTitle.trim(), ignoreCase = true)) {
+            selectedPlaceTitle = candidate.title
+        }
+        title = candidate.title
+        amount = candidate.amountText
+        transferredTitle = candidate.title
+        pendingAmountTransfer = null
+    }
     val baseTimestamp = editing?.timestamp ?: initialTimestamp
     val initialClock = remember(editing?.id, initialTimestamp) {
         Calendar.getInstance().apply { timeInMillis = baseTimestamp }
@@ -183,6 +206,7 @@ fun EntryEditorSheet(
             quickIncomeSource = null
             selectedPlace = null
             selectedPlaceTitle = ""
+            transferredTitle = null
         }
         entryType = nextType
     }
@@ -249,6 +273,7 @@ fun EntryEditorSheet(
                                         modifier = Modifier
                                             .height(29.dp)
                                             .clickable {
+                                                transferredTitle = null
                                                 title = quick.title
                                                 amount = String.format(Locale.US, "%.2f", quick.amountCents / 100.0)
                                                 quickIncomeSource = if (entryType == EntryType.INCOME) {
@@ -323,11 +348,33 @@ fun EntryEditorSheet(
                     } else {
                         OutlinedTextField(
                             value = title,
-                            onValueChange = { if (it.length <= 30) title = it },
+                            onValueChange = {
+                                if (it.length <= 30 && it != title) {
+                                    transferredTitle = null
+                                    title = it
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth(),
                             label = { Text(if (type == EntryType.INCOME) "收入来源" else "支出项目") },
                             placeholder = { Text(if (type == EntryType.INCOME) "例如：工资" else "例如：扬州炒饭") },
                             singleLine = true,
+                            trailingIcon = inlineAmount?.let { candidate ->
+                                {
+                                    IconButton(onClick = {
+                                        if (inlineAmountNeedsConfirmation(amount, candidate)) {
+                                            pendingAmountTransfer = candidate
+                                        } else {
+                                            transferTitleAmount(candidate)
+                                        }
+                                    }) {
+                                        Icon(
+                                            Icons.Rounded.ArrowDownward,
+                                            contentDescription = "将 " + candidate.amountText + " 元移到金额栏",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            },
                             shape = RoundedCornerShape(18.dp),
                             colors = fieldColors
                         )
@@ -427,14 +474,7 @@ fun EntryEditorSheet(
                                     .padding(top = 8.dp)
                                     .clickable {
                                         val cleanName = title.trim()
-                                        selectedPlace = onAddPlace(
-                                            Place(
-                                                name = cleanName,
-                                                kind = inferPlaceKind(cleanName)
-                                            )
-                                        )
-                                        selectedPlaceTitle = title
-                                        Toast.makeText(context, "已添加到常去地点", Toast.LENGTH_SHORT).show()
+                                        newFrequentPlaceName = cleanName
                                     },
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
                                 shape = RoundedCornerShape(16.dp)
@@ -550,6 +590,19 @@ fun EntryEditorSheet(
         }
     }
 
+    pendingAmountTransfer?.let { candidate ->
+        GlassAlertDialog(
+            onDismissRequest = { pendingAmountTransfer = null },
+            title = { Text("替换已填写的金额？") },
+            text = { Text("金额栏已有 ¥$amount。是否改为 ¥" + candidate.amountText + "，并从项目名称中移除这段金额？") },
+            confirmButton = {
+                TextButton(onClick = { transferTitleAmount(candidate) }) { Text("替换并移下") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingAmountTransfer = null }) { Text("取消") }
+            }
+        )
+    }
     if (confirmDelete && onDelete != null) {
         GlassAlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -557,6 +610,21 @@ fun EntryEditorSheet(
             text = { Text("删除后就找不回来啦。") },
             confirmButton = { TextButton(onClick = onDelete) { Text("删除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } }
+        )
+    }
+    newFrequentPlaceName?.let { name ->
+        PlaceEditorDialog(
+            editing = null,
+            defaultKind = inferPlaceKind(name),
+            existingPlaces = places,
+            initialName = name,
+            onDismiss = { newFrequentPlaceName = null },
+            onSave = { place ->
+                selectedPlace = onAddPlace(place)
+                selectedPlaceTitle = title
+                newFrequentPlaceName = null
+                Toast.makeText(context, "已添加到常去地点", Toast.LENGTH_SHORT).show()
+            }
         )
     }
     if (placePickerOpen) {

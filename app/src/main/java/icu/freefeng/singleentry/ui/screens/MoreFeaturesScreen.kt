@@ -1,7 +1,10 @@
 package icu.freefeng.singleentry.ui.screens
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -29,6 +32,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Label
 import androidx.compose.material.icons.rounded.PinDrop
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -37,7 +41,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
+import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
+import icu.freefeng.singleentry.ui.plus
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -61,6 +66,7 @@ import icu.freefeng.singleentry.MoreFeatureState
 import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.data.AppPreferences
+import icu.freefeng.singleentry.data.DailyReminderManager
 import icu.freefeng.singleentry.data.LedgerEntry
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -79,8 +85,17 @@ fun MoreFeaturesScreen(
     onCancel: () -> Unit,
     onDismissState: () -> Unit
 ) {
+    val context = LocalContext.current
     var showTagManagement by rememberSaveable { mutableStateOf(false) }
     var showReminderSettings by rememberSaveable { mutableStateOf(false) }
+    var showAssistantSettings by rememberSaveable { mutableStateOf(false) }
+    var exactAlarmsAvailable by remember { mutableStateOf(DailyReminderManager.canScheduleExact(context)) }
+    val exactAlarmPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        exactAlarmsAvailable = DailyReminderManager.canScheduleExact(context)
+        DailyReminderManager.sync(context, preferences)
+    }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -113,6 +128,7 @@ fun MoreFeaturesScreen(
         targetState = when {
             showTagManagement -> 1
             showReminderSettings -> 2
+            showAssistantSettings -> 3
             else -> 0
         },
         modifier = Modifier.fillMaxSize(),
@@ -138,6 +154,17 @@ fun MoreFeaturesScreen(
         } else if (page == 2) {
             DailyReminderSettingsScreen(
                 preferences = preferences,
+                exactAlarmsAvailable = exactAlarmsAvailable,
+                onRequestExactAlarms = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val packageUri = Uri.parse("package:${context.packageName}")
+                        val exactAlarmIntent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, packageUri)
+                        val settingsIntent = exactAlarmIntent.takeIf {
+                            it.resolveActivity(context.packageManager) != null
+                        } ?: Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
+                        exactAlarmPermissionLauncher.launch(settingsIntent)
+                    }
+                },
                 onPreferencesChanged = { value ->
                     onPreferencesChanged(value)
                     if (value.dailyReminderEnabled && Build.VERSION.SDK_INT >= 33) {
@@ -146,6 +173,8 @@ fun MoreFeaturesScreen(
                 },
                 onBack = { showReminderSettings = false }
             )
+        } else if (page == 3) {
+            AssistantSettingsScreen { showAssistantSettings = false }
         } else {
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
@@ -172,13 +201,20 @@ fun MoreFeaturesScreen(
                 }
             ) { padding ->
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().padding(padding).elasticVerticalOverscroll(),
-                    contentPadding = PaddingValues(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 120.dp),
+                    modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
+                    contentPadding = PaddingValues(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 120.dp) + padding,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
                         SettingsCard {
-                            SettingsRow(Icons.Rounded.Notifications, "同时提醒", "") {
+                            SettingsRow(Icons.Rounded.AutoAwesome, "智能助手", "模型连接与本机配置") {
+                                showAssistantSettings = true
+                            }
+                        }
+                    }
+                    item {
+                        SettingsCard {
+                            SettingsRow(Icons.Rounded.Notifications, "记账提醒", "每天在设定时间提醒记账") {
                                 showReminderSettings = true
                             }
                         }

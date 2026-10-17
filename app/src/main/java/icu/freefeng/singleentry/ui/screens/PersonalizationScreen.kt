@@ -47,7 +47,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
+import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
+import icu.freefeng.singleentry.ui.plus
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -186,8 +187,8 @@ fun PersonalizationScreen(
         }
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding).elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 120.dp),
+            modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 120.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -514,8 +515,8 @@ private fun LedgerPreferenceSectionScreen(
         }
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding).elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {

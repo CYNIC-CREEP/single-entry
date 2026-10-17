@@ -7,6 +7,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MultiLevelLeafIconsTest {
+    @Test fun stickerHasItsOwnSemanticDrawing() {
+        assertEquals("home_sticker", multiLeafIconKindFor(MultiExpenseItem("home_daily", "贴纸")))
+        assertTrue("home_sticker" in everydaySemanticLeafKinds)
+    }
     private fun item(group: String, label: String) =
         allMultiExpenseItems.first { it.groupId == group && it.label == label }
 
@@ -78,10 +82,10 @@ class MultiLevelLeafIconsTest {
 
     @Test
     fun latestHouseholdFeedbackLabelsUseRecognizableDistinctObjects() {
-        val kinds = listOf("床单", "被套", "坐垫", "桶盆", "伞")
+        val kinds = listOf("床单", "被套", "坐垫", "桶盆", "伞", "眼罩")
             .map { multiLeafIconKindFor(item("home_daily", it)) }
         assertEquals(
-            listOf("home_bedsheet", "home_duvet_cover", "home_cushion", "home_bucket_basin", "home_umbrella"),
+            listOf("home_bedsheet", "home_duvet_cover", "home_cushion", "home_bucket_basin", "home_umbrella", "home_eye_mask"),
             kinds
         )
         assertEquals(kinds.size, kinds.toSet().size)

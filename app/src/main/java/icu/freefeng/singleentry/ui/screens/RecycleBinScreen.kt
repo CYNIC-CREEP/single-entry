@@ -30,7 +30,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
+import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
+import icu.freefeng.singleentry.ui.plus
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.clickable
@@ -100,8 +101,8 @@ fun RecycleBinScreen(
         }
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding).elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(start = 18.dp, top = 4.dp, end = 18.dp, bottom = 120.dp),
+            modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
+            contentPadding = PaddingValues(start = 18.dp, top = 4.dp, end = 18.dp, bottom = 120.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {

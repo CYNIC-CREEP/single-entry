@@ -33,6 +33,7 @@ adb logcat -d -t 300 | Select-String 'AndroidRuntime|singleentry'
 
 ## 发布前检查
 
+0. 检查云端项目反馈及其附件，修复并回归可核验问题；用户忽略/信息不足的反馈记录原因，不标为已完成。更新已核验反馈状态前备份原JSON，只改处理状态与说明，不改正文/附件。每次更新均执行这一步，不创建后台监控。
 1. 确认 `app/build.gradle.kts` 中 `versionCode` 递增、`versionName` 正确。
 2. 运行单元测试和 Release 构建；检查 `git diff --check`、`git status`。
 3. 对 APK 运行：
@@ -42,6 +43,9 @@ Get-FileHash app\build\outputs\apk\release\app-release.apk -Algorithm SHA256
 ```
 
 4. 确认 Release 说明只描述本版本功能，不泄露内部凭据、服务细节或用户数据。
+5. 比较远端正式版本与待发布包；同版本开发修复包尚未正式发布且versionCode高于远端时可直接正式化，不额外递增。验证APK签名与旧正式版证书一致，上传新文件不覆盖旧APK。
+6. 新APK上传并回读校验后才更新原位置version.json；保留旧清单备份。1.3.11起通过内置公开账户myapp免密获取运行时会话，用账户相对路径读取清单/安装包元数据；JSON优先本站代理、下载不传认证头，不改变系统游客根目录或本地账本身份。确认远端旧versionCode小于新versionCode。该机制是启动/手动检查提示更新，不是后台消息推送或强制安装。
+7. 当前游客根目录已受限，旧正式客户端的匿名绝对路径请求会失败；不能靠更新安装包改变旧客户端代码。按用户选择保持游客隔离，1.3.9用户须先手动安装1.3.11一次，后续使用免密会话检查更新。发布时分别验证myapp协议与游客旧协议，不把二者混淆，也不擅自恢复游客根目录为/。
 
 ## GitHub 发布
 

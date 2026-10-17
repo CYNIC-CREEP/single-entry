@@ -21,8 +21,8 @@ internal val everydaySemanticLeafKinds = setOf(
     "meat_pork","meat_beef","meat_lamb","meat_belly","meat_brisket","meat_chop","meat_chicken","meat_duck",
     "groceries_cheese","groceries_rice_bag","groceries_noodle_bundle","groceries_oats","groceries_sesame","groceries_white_vinegar","groceries_tissue_box","groceries_flour","groceries_pot_lid","groceries_food_tongs","groceries_storage_rack","groceries_beer","groceries_bottled_drink","groceries_other_use",
     "home_hair_mask","home_softener","home_laundry_pods","home_utility_knife","home_tape","home_gloves","home_condom","home_special","home_other","home_other_tool",
-    "home_plate","home_dish","home_stove","home_scraper","home_cutlery",
-    "home_mouthwash","home_handsoap","home_facewash","home_makeup_remover","home_laundry_liquid","home_disinfectant","home_collar_cleaner","home_roll_paper","home_tissue","home_kitchen_paper","home_wet_wipe","home_mop","home_broom","home_dustpan","home_cloth","home_steel_wool","home_toilet_brush","home_storage_box","home_storage_bin","home_hanger","home_drying_rack","home_hook","home_screwdriver","home_wrench","home_bedsheet","home_duvet_cover","home_cushion","home_bucket_basin","home_umbrella","home_cutting_board","home_spatula","home_ladle","home_skimmer","home_peeler",
+    "home_plate","home_dish","home_stove","home_scraper","home_cutlery","home_sticker",
+    "home_mouthwash","home_handsoap","home_facewash","home_makeup_remover","home_laundry_liquid","home_disinfectant","home_collar_cleaner","home_roll_paper","home_tissue","home_kitchen_paper","home_wet_wipe","home_mop","home_broom","home_dustpan","home_cloth","home_steel_wool","home_toilet_brush","home_storage_box","home_storage_bin","home_hanger","home_drying_rack","home_hook","home_screwdriver","home_wrench","home_bedsheet","home_duvet_cover","home_cushion","home_bucket_basin","home_umbrella","home_eye_mask","home_cutting_board","home_spatula","home_ladle","home_skimmer","home_peeler",
     "housing_rent","housing_mortgage","housing_heating","housing_property","housing_garbage","housing_other",
     "housing_carpet","housing_light_repair","housing_curtain","housing_screen",
     "fashion_coat","fashion_trench","fashion_sweater","fashion_hoodie","fashion_tshirt","fashion_shirt","fashion_blouse","fashion_nightdress","fashion_vest","fashion_pajamas","fashion_down_coat","fashion_shoes","fashion_haircut","fashion_hairdye","fashion_manicure","fashion_nail_polish","fashion_beauty","fashion_sneaker","fashion_leather_shoe","fashion_sandal","fashion_slipper","fashion_cleanser","fashion_lotion","fashion_cream","fashion_eyecream","fashion_serum","fashion_shaving_foam","fashion_foundation","fashion_eyeshadow","fashion_costume",
@@ -492,6 +492,17 @@ private class EverydayIconPainter(
     }
 
     fun home(kind: String) = when (kind) {
+        "sticker" -> {
+            rect(4f, 3f, 16f, 17f, pale, 3f, true)
+            circle(9f, 9f, .8f, ink); circle(15f, 9f, .8f, ink)
+            arc(15f, 150f, 8f, 10f, 8f, 5f, accent, 1.3f)
+            path(accent.copy(alpha = .4f)) {
+                moveTo(p(14f, 20f).x, p(14f, 20f).y)
+                lineTo(p(20f, 14f).x, p(20f, 14f).y)
+                lineTo(p(14f, 14f).x, p(14f, 14f).y); close()
+            }
+            line(14f, 20f, 14f, 14f); line(14f, 14f, 20f, 14f)
+        }
         "hair_mask" -> { rect(5f,9f,14f,11f,pale,3f,true);rect(4f,6f,16f,5f,accent.copy(alpha=.3f),2f,true);repeat(3){i->arc(180f,180f,7f+i*3f,2f,4f,7f,ink,1f)} }
         "softener" -> { bottleShape();repeat(5){i->val a=Math.toRadians(i*72.0);circle(12f+(kotlin.math.cos(a)*3f).toFloat(),14f+(kotlin.math.sin(a)*3f).toFloat(),1.5f,accent.copy(alpha=.4f))};circle(12f,14f,1.4f,Color(0xFFF8FAFC)) }
         "laundry_pods" -> { repeat(4){i->circle(8f+(i%2)*8f,8f+(i/2)*8f,4.2f,if(i%2==0)accent.copy(alpha=.35f) else Color(0xFF75BFD0).copy(alpha=.35f),true);arc(210f,120f,5f+(i%2)*8f,5f+(i/2)*8f,6f,6f,Color(0xFFF8FAFC),1f)} }
@@ -528,6 +539,7 @@ private class EverydayIconPainter(
         "cushion" -> { rect(4f,5f,16f,15f,accent.copy(alpha=.26f),5f,true);path(Color(0xFFF8FAFC).copy(alpha=.7f)){moveTo(p(12f,7f).x,p(12f,7f).y);cubicTo(p(15f,10f).x,p(15f,10f).y,p(15f,15f).x,p(15f,15f).y,p(12f,18f).x,p(12f,18f).y);cubicTo(p(9f,15f).x,p(9f,15f).y,p(9f,10f).x,p(9f,10f).y,p(12f,7f).x,p(12f,7f).y);close()};circle(12f,12.5f,1f,ink) }
         "bucket_basin" -> { path(accent.copy(alpha=.25f)){moveTo(p(5f,9f).x,p(5f,9f).y);lineTo(p(19f,9f).x,p(19f,9f).y);lineTo(p(17f,21f).x,p(17f,21f).y);lineTo(p(7f,21f).x,p(7f,21f).y);close()};arc(180f,180f,6f,2f,12f,13f,ink,1.5f);arc(0f,180f,2f,13f,20f,7f,accent,1.6f);line(5f,9f,19f,9f,ink,1.2f) }
         "umbrella" -> { arc(180f,180f,3f,4f,18f,14f,accent,1.8f);path(accent.copy(alpha=.22f)){moveTo(p(3f,11f).x,p(3f,11f).y);cubicTo(p(6f,4f).x,p(6f,4f).y,p(18f,4f).x,p(18f,4f).y,p(21f,11f).x,p(21f,11f).y);close()};line(12f,5f,12f,19f,ink,1.6f);arc(0f,180f,8f,16f,8f,6f,ink,1.6f);line(3f,11f,21f,11f,accent,1.2f) }
+        "eye_mask" -> { path(accent.copy(alpha=.25f)){moveTo(p(3f,8f).x,p(3f,8f).y);cubicTo(p(7f,5f).x,p(7f,5f).y,p(10f,7f).x,p(10f,7f).y,p(12f,10f).x,p(12f,10f).y);cubicTo(p(14f,7f).x,p(14f,7f).y,p(17f,5f).x,p(17f,5f).y,p(21f,8f).x,p(21f,8f).y);lineTo(p(19f,17f).x,p(19f,17f).y);cubicTo(p(15f,20f).x,p(15f,20f).y,p(9f,20f).x,p(9f,20f).y,p(5f,17f).x,p(5f,17f).y);close()};arc(15f,150f,5f,9f,6f,6f,ink,1.2f);arc(15f,150f,13f,9f,6f,6f,ink,1.2f);line(3f,10f,1f,8f,accent,1.5f);line(21f,10f,23f,8f,accent,1.5f) }
         "cutting_board" -> { rect(4f,3f,16f,19f,Color(0xFFD7B17B).copy(alpha=.45f),3f,true);circle(12f,6f,1.5f,Color.Transparent,true);line(8f,10f,16f,18f,accent,1.5f) }
         "spatula" -> { line(12f,2f,12f,15f,ink,2f);path {moveTo(p(7f,14f).x,p(7f,14f).y);lineTo(p(17f,14f).x,p(17f,14f).y);lineTo(p(15f,22f).x,p(15f,22f).y);lineTo(p(9f,22f).x,p(9f,22f).y);close()} }
         "ladle" -> { line(15f,2f,10f,16f,ink,2f);circle(8f,18f,5f,pale,true) }

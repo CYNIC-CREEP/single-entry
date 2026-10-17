@@ -17,6 +17,8 @@ class PlaceAlphabetTest {
     @Test
     fun secondaryChineseCharacterUsesVerifiedInitial() {
         assertEquals('X', PlaceAlphabet.initial("禧九诚食"))
+        assertEquals('M', PlaceAlphabet.initial("馬伍旺饮料厂"))
+        assertEquals('M', PlaceAlphabet.initial("马伍旺饮料厂"))
     }
 
     @Test
@@ -28,5 +30,11 @@ class PlaceAlphabetTest {
         )
         assertEquals(listOf("巴黎贝甜", "好利来", "詹记桃酥"), sortedPlacesForDisplay(places, true).map(Place::name))
         assertEquals(listOf("詹记桃酥", "好利来", "巴黎贝甜"), sortedPlacesForDisplay(places, false).map(Place::name))
+    }
+
+    @Test fun traditionalMaParticipatesInTheSameAlphabeticalOrderAsOtherPlaces() {
+        val places = listOf(Place(1, "瑞幸咖啡", PlaceKind.TEA_DRINK), Place(2, "馬伍旺饮料厂", PlaceKind.TEA_DRINK),
+            Place(3, "泡泡茶", PlaceKind.TEA_DRINK))
+        assertEquals(listOf('M', 'P', 'R'), sortedPlacesForDisplay(places, true).map { PlaceAlphabet.initial(it.name) })
     }
 }

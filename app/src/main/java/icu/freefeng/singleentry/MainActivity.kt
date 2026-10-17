@@ -111,8 +111,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        AssistantAppSession.onStart()
+    }
+
+    override fun onStop() {
+        AssistantAppSession.onStop(isChangingConfigurations)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
+        // Returning from notification/exact-alarm settings should immediately
+        // rebuild the pending alarm with the latest permission state.
+        DailyReminderManager.sync(this, viewModel.preferences)
         // Read the global setting now, but let the visible transition begin only
         // after the notification shade or another foreground window has gone away.
         refreshSystemDarkMode(applyNow = window.decorView.hasWindowFocus())

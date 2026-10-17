@@ -1146,14 +1146,12 @@ private fun MonthBookChoiceCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier.aspectRatio(0.86f).clickable(onClick = onClick),
-        shape = RoundedCornerShape(
-            topStart = 9.dp,
-            topEnd = 20.dp,
-            bottomEnd = 20.dp,
-            bottomStart = 9.dp
-        ),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.58f),
+        modifier = modifier.aspectRatio(0.86f),
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.surface,
+            MaterialTheme.colorScheme.primaryContainer, 0.65f),
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         border = BorderStroke(
             1.dp,
             MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
@@ -1168,7 +1166,7 @@ private fun MonthBookChoiceCard(
                     .width(6.dp)
                     .background(
                         MaterialTheme.colorScheme.primary.copy(alpha = 0.055f),
-                        RoundedCornerShape(topStart = 7.dp, bottomStart = 7.dp)
+                        RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp)
                     )
             )
             Text(

@@ -169,7 +169,7 @@ fun markerLabelOf(entry: LedgerEntry): String? = when (entry.type) {
         .filter(::isMultiExpenseCategory)
         .ifEmpty { listOf(entry.category) }
         .distinct()
-        .joinToString("、") { categoryOf(it).label }
+        .joinToString("、") { entryExpenseMarkerLabel(entry, it) }
         .takeUnless { entry.category == "other" }
     EntryType.NOTE -> "备注"
 }

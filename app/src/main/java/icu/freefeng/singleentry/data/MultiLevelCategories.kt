@@ -50,10 +50,10 @@ val defaultMultiExpenseGroups: List<MultiExpenseGroup> = listOf(
     MultiExpenseGroup("meals", "正餐主食", "meal", listOf(
         section("盖浇饭", "煲仔饭", "家常餐", "炒饭", "寿司"),
         section("汤面", "拌面", "炒面", "米粉", "凉皮", "螺蛳粉", "酸辣粉", "花甲粉"),
-        section("麻辣烫", "炸鸡", "烤鸭", "烤肉", "烤鱼", "火锅", "烧烤", "炸串"),
+        section("麻辣烫", "炸鸡", "烤鸭", "烤肉", "烤鱼", "酸菜鱼", "火锅", "烧烤", "炸串", "烤肠"),
         section("汉堡", "披萨", "意面", "薯条"),
-        section("饺子", "馄饨", "包子", "馒头", "小笼包", "关东煮"),
-        section("烤冷面", "卷馍", "手抓饼", "鸡蛋饼", "切饼", "烧饼", "卤菜", "其他餐食")
+        section("饺子", "锅贴", "馄饨", "包子", "馒头", "小笼包", "关东煮", "鸡肉卷"),
+        section("烤冷面", "卷馍", "手抓饼", "鸡蛋饼", "切饼", "烧饼", "卤菜", "凉菜", "其他餐食")
     )),
     MultiExpenseGroup("drinks", "饮品甜品", "drink", listOf(
         section("奶茶", "果茶", "咖啡", "果汁", "酸奶", "柠檬茶"),
@@ -93,8 +93,8 @@ val defaultMultiExpenseGroups: List<MultiExpenseGroup> = listOf(
         section("炉子"),
         section("拖把", "扫帚", "簸箕", "抹布", "钢丝球", "马桶刷"),
         section("收纳盒", "收纳箱", "衣架", "晾衣架", "挂钩"),
-        section("床单", "被套", "坐垫", "桶盆", "伞"),
-        section("螺丝刀", "扳手", "胶带", "剪刀", "美工刀", "手套"),
+        section("床单", "被套", "坐垫", "桶盆", "伞", "眼罩"),
+        section("螺丝刀", "扳手", "胶带", "贴纸", "剪刀", "美工刀", "手套"),
         section("针线盒", "纽扣", "保护套", "特殊用品", "其他用品", "其他工具")
     )),
     MultiExpenseGroup("appliances", "家电家具", "appliance", listOf(
@@ -215,6 +215,8 @@ private val multiExpenseAliases: Map<String, List<String>> by lazy { mapOf(
     "home_daily:坐垫" to listOf("座垫", "椅垫", "椅子垫", "沙发垫"),
     "home_daily:桶盆" to listOf("水桶", "塑料桶", "脸盆", "盆子", "洗衣盆"),
     "home_daily:伞" to listOf("雨伞", "折叠伞", "遮阳伞", "太阳伞"),
+    "home_daily:眼罩" to listOf("蒸汽眼罩", "睡眠眼罩", "遮光眼罩", "热敷眼罩", "一次性眼罩"),
+    "home_daily:贴纸" to listOf("装饰贴纸", "手账贴纸", "卡通贴纸", "不干胶贴纸"),
     "digital:表带" to listOf("手表带", "手环带", "腕带"),
     "盖浇饭" to listOf("猪脚饭", "隆江猪脚饭", "黄焖鸡", "黄焖鸡米饭"),
     "凉皮" to listOf("擀面皮", "秦镇米皮", "陕西凉皮"),
@@ -228,9 +230,14 @@ private val multiExpenseAliases: Map<String, List<String>> by lazy { mapOf(
     "火锅" to listOf("涮锅", "火锅店", "海底捞", "呷哺呷哺", "小龙坎", "巴奴火锅"),
     "烤肉" to listOf("烤肉店", "韩式烤肉", "韩宫宴", "新石器烤肉", "寻江禾烤肉"),
     "烤鱼" to listOf("烤鱼店", "探鱼", "炉鱼", "半天妖烤鱼", "江边城外烤鱼"),
+    "酸菜鱼" to listOf("酸汤鱼", "金汤酸菜鱼", "太二酸菜鱼", "有家酸菜鱼", "姚姚酸菜鱼"),
+    "锅贴" to listOf("煎饺", "锅贴饺"),
+    "鸡肉卷" to listOf("老北京鸡肉卷", "墨西哥鸡肉卷", "嫩牛五方"),
+    "烤肠" to listOf("淀粉肠", "火山石烤肠", "脆皮肠", "热狗肠"),
     "烤鸭" to listOf("北京烤鸭", "全聚德", "便宜坊烤鸭", "大董烤鸭"),
     "家常餐" to listOf("家常菜", "家常餐", "老乡鸡点菜", "老乡鸡家常菜", "几道菜", "几个菜"),
     "meals:其他餐食" to listOf("煎饼果子", "肉夹馍"),
+    "meals:凉菜" to listOf("凉拌菜", "凉拌黄瓜", "拍黄瓜", "凉拌木耳", "凉拌三丝", "凉拌青菜", "凉拌金针菇"),
     "端游" to listOf("网游", "电脑游戏", "PC游戏"),
     "彩票" to listOf("刮刮乐", "即开票"),
     "方便面" to listOf("泡面", "桶面", "杯面", "泡面桶", "红烧牛肉泡面", "牛肉泡面", "牛肉方便面"),
@@ -274,6 +281,7 @@ private val multiExpenseAliases: Map<String, List<String>> by lazy { mapOf(
     "菠萝" to listOf("凤梨", "鲜菠萝"),
     "菠萝蜜" to listOf("波罗蜜", "木菠萝", "菠萝蜜果肉", "波罗蜜果肉"),
     "蘑菇" to listOf("白蘑菇", "口蘑", "双孢菇", "平菇", "杏鲍菇"),
+    "fresh:新鲜鱼" to listOf("鲜鱼", "活鱼", "鱼肉", "鲈鱼", "草鱼", "鲫鱼", "鲤鱼", "黑鱼"),
     "groceries:其他用品" to listOf("其他用", "其他百货"),
     "番茄" to listOf("西红柿", "圣女果"),
     "茄子" to listOf("长茄子", "圆茄子"),
@@ -588,6 +596,7 @@ private fun String.looksLikeExpressShippingCharge(): Boolean =
 fun classifyMultiExpense(text: String): String? {
     val normalized = text.trim().uppercase()
     if (normalized.isBlank()) return null
+    if (bareMealMarker(normalized) != null) return multiExpenseGroupCategory("meals")
     classifyMultiExpenseLeaves(text).firstOrNull()?.let { return it }
 
     if (normalized.looksLikePreparedDish()) return multiExpenseGroupCategory("meals")
@@ -668,7 +677,7 @@ fun classifyMultiExpenseForPlace(text: String, kind: PlaceKind?): String? {
 private val rawIngredientLeafLabels = setOf(
     "大米", "面条", "芝士", "番茄", "茄子", "青菜", "辣椒", "白菜", "生菜", "油麦菜",
     "空心菜", "芹菜", "韭菜", "香菇", "蘑菇", "金针菇", "猪肉", "牛肉", "羊肉",
-    "猪五花", "牛腩", "羊排", "鸡胸肉", "鸭腿"
+    "猪五花", "牛腩", "羊排", "鸡胸肉", "鸭腿", "新鲜鱼"
 )
 
 private fun MultiExpenseItem.isRawIngredientLeaf(): Boolean =
@@ -678,7 +687,7 @@ private fun MultiExpenseItem.isRawIngredientLeaf(): Boolean =
 private fun String.looksLikePreparedDish(): Boolean = listOf(
     "辣椒炒肉", "青椒肉丝", "番茄炒蛋", "西红柿炒蛋", "牛肉面", "鸡蛋面", "番茄面",
     "炒肉", "炒蛋", "炒饭", "炒面", "炒菜", "盖浇饭", "盖饭", "红烧", "黄焖",
-    "水煮", "清蒸", "凉拌", "炖肉", "烤肉", "烧肉", "汤面", "拌面"
+    "水煮", "清蒸", "凉拌", "炖肉", "烤肉", "烧肉", "烤鱼", "酸菜鱼", "酸汤鱼", "汤面", "拌面"
 ).any(::contains)
 
 /** Broad fallback used when a saved single-level choice has no literal leaf keyword. */

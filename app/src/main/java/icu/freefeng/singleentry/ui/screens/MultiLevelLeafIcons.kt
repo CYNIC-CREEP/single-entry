@@ -123,6 +123,12 @@ internal fun MultiLevelLeafIcon(item: MultiExpenseItem, modifier: Modifier = Mod
         }
 
         when (spec.kind) {
+            "cold_dish" -> {
+                drawOval(pale, p(3f, 10f), s(18f, 10f))
+                drawOval(ink, p(3f, 10f), s(18f, 10f), style = Stroke(1.3f * u))
+                repeat(4) { i -> line(6f + i * 3f, 13f, 8f + i * 3f, 16f, Color(0xFF73A76A), 2f) }
+                circle(8f, 11f, 1.1f, accent); circle(16f, 12f, 1.1f, accent)
+            }
             "rice" -> { bowl(); circle(9f,9f,1f,accent); circle(13f,8f,1f,accent); line(16f,7f,18f,5f) }
             "pot" -> { rect(5f,7f,14f,12f,pale,2f,true);line(3f,11f,5f,11f);line(19f,11f,21f,11f);arc(180f,180f,8f,3f,8f,7f,accent);circle(12f,3f,.8f,accent) }
             "wok" -> { arc(0f,180f,3f,7f,15f,12f,accent,1.6f);line(17f,13f,22f,8f,ink,2f);circle(8f,11f,1f,accent);circle(12f,9f,1f,accent) }
@@ -669,7 +675,7 @@ private fun DrawScope.drawApplianceExtensionIcon(kind: String, accent: Color, in
 }
 
 private val detailedLeafKinds = setOf(
-    "rice","pot","wok","sushi","noodles","hotpot","malatang","chicken","skewer","grill",
+    "cold_dish","rice","pot","wok","sushi","noodles","hotpot","malatang","chicken","skewer","grill",
     "roast_duck","roast_meat","grilled_fish","home_meal","deli_plate",
     "burger","pizza","fries","dumpling","baozi","mantou","xiaolongbao","cup","mug","can","bottle","coconut",
     "cake","bread","cookie","icecream","milk_carton","milk_case","yogurt","soy","drink_box","chips","chocolate",
@@ -695,13 +701,14 @@ private fun leafIconSpec(item: MultiExpenseItem): LeafIconSpec {
     val label = item.label
     val kind = when (item.groupId) {
         "meals" -> when (label) {
+            "凉菜" -> "cold_dish"
             "盖浇饭" -> "rice"; "煲仔饭" -> "pot"; "家常餐" -> "home_meal"; "炒饭", "炒面" -> "wok"; "寿司" -> "sushi"
             "汤面", "拌面", "米粉", "凉皮", "螺蛳粉", "酸辣粉", "花甲粉", "意面" -> "noodles"
             "麻辣烫" -> "malatang"; "火锅" -> "hotpot"; "炸鸡" -> "chicken"; "烤鸭" -> "roast_duck"
-            "烤肉" -> "roast_meat"; "烤鱼" -> "grilled_fish"; "炸串" -> "skewer"; "烧烤" -> "grill"
+            "烤肉" -> "roast_meat"; "烤鱼", "酸菜鱼" -> "grilled_fish"; "炸串", "烤肠" -> "skewer"; "烧烤" -> "grill"
             "汉堡" -> "burger"; "披萨" -> "pizza"; "薯条" -> "fries"; "饺子", "馄饨" -> "dumpling"
-            "包子" -> "baozi"; "馒头" -> "mantou"; "小笼包" -> "xiaolongbao"
-            "烤冷面" -> "cold_noodle"; "卷馍" -> "wrap"; "手抓饼" -> "hand_pancake"
+            "包子" -> "baozi"; "馒头" -> "mantou"; "小笼包" -> "xiaolongbao"; "锅贴" -> "dumpling"
+            "烤冷面" -> "cold_noodle"; "卷馍", "鸡肉卷" -> "wrap"; "手抓饼" -> "hand_pancake"
             "鸡蛋饼" -> "egg_pancake"; "切饼" -> "cut_cake"; "烧饼" -> "flatbread"; "关东煮" -> "oden"; "卤菜" -> "deli_plate"
             else -> "rice"
         }
@@ -775,6 +782,7 @@ private fun generalLeafKind(group: String, label: String): String = when (group)
         label == "洗发水" -> "shampoo"; label == "沐浴露" -> "shower_gel"; label == "护发素" -> "conditioner"
         label == "发膜" -> "home_hair_mask"; label == "柔顺剂" -> "home_softener"; label == "洗衣凝珠" -> "home_laundry_pods"
         label == "美工刀" -> "home_utility_knife"; label == "胶带" -> "home_tape"; label == "手套" -> "home_gloves"
+        label == "贴纸" -> "home_sticker"
         label == "保护套" -> "home_condom"; label == "特殊用品" -> "home_special"
         label == "其他用品" -> "home_other"; label == "其他工具" -> "home_other_tool"
         label == "漱口水" -> "home_mouthwash"; label == "洗手液" -> "home_handsoap"; label == "洗面奶" -> "home_facewash"; label == "卸妆水" -> "home_makeup_remover"
@@ -785,7 +793,7 @@ private fun generalLeafKind(group: String, label: String): String = when (group)
         label == "收纳盒" -> "home_storage_box"; label == "收纳箱" -> "home_storage_bin"; label == "衣架" -> "home_hanger"
         label == "晾衣架" -> "home_drying_rack"; label == "挂钩" -> "home_hook"; label == "螺丝刀" -> "home_screwdriver"; label == "扳手" -> "home_wrench"
         label == "床单" -> "home_bedsheet"; label == "被套" -> "home_duvet_cover"; label == "坐垫" -> "home_cushion"
-        label == "桶盆" -> "home_bucket_basin"; label == "伞" -> "home_umbrella"
+        label == "桶盆" -> "home_bucket_basin"; label == "伞" -> "home_umbrella"; label == "眼罩" -> "home_eye_mask"
         label == "砧板" -> "home_cutting_board"; label == "铲子" -> "home_spatula"; label == "汤勺" -> "home_ladle"; label == "漏勺" -> "home_skimmer"; label == "削皮刀" -> "home_peeler"
         label == "牙膏" -> "toothpaste"; label == "牙刷" -> "toothbrush"
         label == "肥皂" -> "square_soap"; label == "香皂" -> "rounded_soap"

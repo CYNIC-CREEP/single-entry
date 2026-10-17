@@ -49,7 +49,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
+import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
+import icu.freefeng.singleentry.ui.plus
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -206,8 +207,8 @@ fun SoftwareDataScreen(
         }
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding).elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 120.dp),
+            modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 120.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item { SectionTitle("共享账单") }
@@ -534,8 +535,8 @@ private fun ExportBillScreen(
         }
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding).elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 80.dp),
+            modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 80.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -696,8 +697,8 @@ private fun SharedBillManagementScreen(
         }
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding).elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (records.isEmpty()) {

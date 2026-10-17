@@ -1,63 +1,191 @@
 # Current Task
 
+## 当前任务：2026-10-17 餐次图标、识别去重、反馈及1.3.11正式发布
+
+- 用户已明确授权本轮上传原OpenList位置、GitHub正式版及更新旧版清单；此前不发布限制仅为之前轮次。本轮计划发布1.3.11 / 25，远端当前正式版实查仍为1.3.9 / 23，main远端8c5b5d8，无v1.3.11标签。无需额外提升版本号。
+- 支出标题仅为早餐/午餐/晚餐/夜宵/食堂时显示早/午/晚/夜或独立餐厅绘图，不加入标签管理；餐食兜底标记改为显示正餐主食，新记泛餐次识别为该组，详细标题和手动其他分类保留。
+- 识别预览过滤仅补齐内部字段、旧ID规范化、重复/顺序变化和无意义兜底互换；多标签增减显示完整层级前后列表，不因同名合并不同账目。
+- 云端已逐条读取15条反馈：13条原已完成，新增一条含凉菜及餐次图标请求（本轮实现并测试），另一条旧两秒提示图下载返回403/405，用户明确要求忽略，保留原状态，不标已修复。
+- 正餐主食增加凉菜标签、常见凉拌菜别名及独立盘菜图标，避免与原料黄瓜等重复识别。未来每轮更新检查反馈的要求写入AGENTS.md与发布流程，不创建定时监控。
+- 发布预检确认游客实际根目录是/baidu/03.工具，旧客户端匿名请求原更新路径返回找不到目录。用户改为要求新版自动使用myapp免密账户；更新检查现复用已有公开会话及相对路径，令牌仅内存，原下载地址不带认证头。不修改游客权限、本地用户资料或账单身份。旧版须手动升级一次，无法用新包给旧代码补上认证。
+- 本轮原229项回归已通过；免密更新新增传输/路径/凭据隔离回归后重新运行测试与正式构建。最初一项测试误把原本不存在的黄瓜标签作为前提，已改用现有青菜原料作对照，没有为通过测试添加无关分类。
+- 相关文件：data/MealEntryPresentation.kt、TagRecognitionChange.kt、Models.kt、EntryClassifier.kt、MultiLevelCategories.kt、LedgerViewModel.kt、ui/screens/CuteMarkerIcons.kt、PassiveMealIcon.kt、MultiLevelLeafIcons.kt及对应测试。
+- 最终JDK17执行 `:app:testDebugUnitTest :app:assembleRelease --no-daemon` 成功：231项测试、0失败，git diff --check通过。包含被动图标/凉菜、有效标签变化及免密更新路径/凭据隔离回归。不做ADB/模拟器/真机复测，不调用真实模型Key。
+- 正式包 `output/single-entry-v1.3.11-build25.apk`，3,126,116字节，SHA-256 `8E623D288610A33ABB6EB8C138F9CD4C7410CCE7779790C8EAB0EB7E8C718AC8`。v2签名验证成功，与GitHub下载的v1.3.9正式包证书一致，APK实际元数据1.3.11 /25。
+- 新APK已上传原OpenList的apk目录（不覆盖旧包），以myapp读取元数据并通过CDN完整下载校验SHA-256一致。桌面默认TLS与CDN握手不兼容，curl指定TLS1.2/IPv4后成功，未关闭证书校验；JSON通过本站签名代理读取成功。最终GitHub发布及版本清单切换待完成。
+- 本轮新反馈已备份并回写completed，回读确认正文/图片不变。备份位于本机忽略目录 `tmp/release-20261017-final/before-problem-1792213546913-d879d95c.json`。目前14条完成，旧两秒提示反馈按用户要求忽略并保留原状态。
+
+---
+
+## 上一轮：2026-10-17 简短问答与全历史收支/标签上下文
+
+- 版本继续保持 `1.3.11 / 25`，不提交/push、不创建Release、不上传APK或更改云端；保留此前全部未提交修改，不做ADB/模拟器/真机复测。
+- 问答之前复用首页月度摘要且沿用固定“结论、依据、预测、建议”的身份，因此全部历史问题无法回答、简单问题也回复过长。现将问答身份与报告身份分离：默认直接用一句或1至3句回答，不固定四段、不主动附长篇建议，明确要求详细分析才展开。
+- 新增主账本全历史问答汇总：全历史收支/结余与笔数、起止日期、全部月份的收支/预算/主分类/收入来源、已保存单级和多级标签，以及完整内置标签目录。没有近三个月或前十标签限制，隐藏标签不剔除已有账目。
+- 总额每笔只计一次，多标签桶各记全额并标注不可相加；单级/多级为同一笔的不同视图，不相加。统计排除备注、回收站和未来记录；独立的“其他账单”仍保持原有隔离，不混入主账本。只发送聚合数据，不发送全部逐笔标题、备注、店铺或个人资料。
+- 首页主动报告仍使用原月度摘要与原报告提示词；12小时加重进应用的缓存规则不变。问答独立指纹跟踪全部历史，旧账修改也会使旧问答失效，但不会触发首页报告自动刷新。
+- 检查发现页面时间基准在同次前台期间可能早于刚保存的账目，旧逻辑会误把新账当未来记录。现在账目/设置/日期触发重算时捕获当前时刻，真正未来记录仍排除；不增加轮询或刷新计时器。新增相关回归。
+- 涉及 `data/LedgerAssistantQuestionFacts.kt`、`LedgerAssistantFacts.kt`、`LedgerAssistantClient.kt`、`LedgerAssistantViewModel.kt`、`ui/screens/AssistantScreens.kt`；新增 `LedgerAssistantQuestionFactsTest.kt` 并扩展 `AssistantWorkflowTest.kt`。
+- JDK17最终执行 `:app:testDebugUnitTest :app:assembleRelease --no-daemon` 成功，219项测试、0失败；新增11项回归覆盖跨年全历史、收支标签独立、隐藏标签、多标签去重、旧格式、全分类/月份无裁剪、隐私字段、空账本、时区预算、刚保存的新账与问答/报告身份隔离。`git diff --check`通过。
+- 交付 `output/single-entry-1.3.11-fix6-20261017.apk`，3,109,735字节；SHA-256：`D452384D5475CCE6906BEA176BE47ECF728C2291AA2A3585855436718BEC9672`。v2签名验证成功，证书与fix5一致；APK实际元数据仍为1.3.11 / 25，已检查新全历史字段与简短身份确实在包中。旧安装包保留；分支main、HEAD仍为8c5b5d8，未暂存/提交。
+- 没有提供真实模型Key，不进行付费模型调用；未做ADB/模拟器/真机复测，具体第三方模型的简短回复效果需用户安装后确认。
+- 同步 `README.md`、`PROJECT_CONTEXT.md`和`DECISIONS.md`；发布流程未变，不改 `RELEASE_PROCESS.md`。
+
+---
+
+## 上一轮：2026-10-17 阴影去重、项目金额下移与预算卡片
+
+- 版本保持 `1.3.11 / 25`，保留此前全部未提交修改；不提交/push、不创建Release、不上传APK或修改云端内容。按用户要求不做ADB/模拟器/真机复测。
+- 分析卡片底角异常的根因是分页/金额动画容器与内部Card重复绘制阴影，内层阴影又被矩形分页边界裁剪。现由外层容器独占一层柔和阴影，关键词、消费去向、消费节奏及金额摘要的内层Card关闭重复阴影；保留内容裁剪、原翻页动画及无描边样式。
+- 记账支出/收入项目名称支持手动下移末尾金额，例如“蛋炒饭9.99”：识别后在名称右侧显示向下箭头，点击才将金额填入金额栏并清理名称，成功后箭头消失。金额栏已有不同金额时先确认替换，取消不改草稿；备注不参与。保留手动选定地点，名称再次编辑才重新提示。
+- 金额识别使用独立纯函数与精确整数分；支持整数、两位以内小数、人民币单位、规范千分位和全角数字。不截取电话/非法小数的一部分，不将明显的英文型号、数量、日期或其他币种当作人民币；不改变已有剪贴板解析、数据库或保存流程。
+- 每月预算页的月度概览、收支提示、本月预算与平均预算容器复用同一柔和外阴影，原输入框细线保留，不叠加原生elevation。
+- 相关文件：`data/InlineTitleAmount.kt`、`ui/AnalysisCardStyle.kt`、`ui/screens/AnalysisScreen.kt`、`BudgetManagementScreen.kt`、`EntryEditorSheet.kt`及 `data/InlineTitleAmountTest.kt`。
+- JDK17执行 `:app:testDebugUnitTest --no-daemon` 与 `:app:testDebugUnitTest :app:assembleRelease --no-daemon` 均成功：208项测试、0失败，新增11项识别及替换保护回归。`git diff --check`通过，未暂存/提交；分支仍为main、HEAD仍为8c5b5d8。
+- 交付 `output/single-entry-1.3.11-fix5-20261017.apk`，3,109,733字节；SHA-256：`E83A84324C213CFCB5425185AE30DB110D1F02242CE05430141E4B2E724C92C5`。v2签名验证通过，证书与fix4一致，APK实际元数据仍为1.3.11 / 25；已核对新金额下移界面文字确实包含在APK中，旧安装包保留。
+- `README.md`、`PROJECT_CONTEXT.md`和`DECISIONS.md`同步本轮行为；发布流程未变，不修改`RELEASE_PROCESS.md`。阴影视觉及手机输入交互尚未做设备验证。
+
+---
+
+## 上一轮：2026-10-17 纯柔影与首页尾部空白修正
+
+- 版本保持 `1.3.11 / 25`；保留此前未提交修改，不提交/push、不发布或上传APK、不修改云端内容。延续用户要求，不做ADB/模拟器/真机复测。
+- 按最新截图澄清，移除分析页Card及关键词小卡的所有新增描边，也移除原生elevation。改用与底栏同类的低透明度分层填充外阴影，不画Stroke；外扩时圆角同步增长。阴影放在金额动画、关键词行与翻页容器裁剪之外，保留原动画和内容裁剪。
+- 首页空白根因是166dp固定底部留白与提示的上下外边距叠加。改由 `HomeOverviewLayout` 一次测量三个固定概览块与提示区，底部只避让系统导航栏+72dp，提示区最小72dp（随布局大小缩放）：短内容填余下空间，长内容紧凑自然滚动，提示上下左右居中；左右对称避让圆形“记”按钮，大字体可换行增高。
+- 不再额外存储异步测量高度；不改完整账单列表、上下翻页阈值、周期卡、提示点击入口、记账/编辑/删除/撤销或AI12小时规则。
+- 相关文件：`ui/AnalysisCardStyle.kt`、`HomeOverviewLayout.kt`、`ui/screens/AnalysisScreen.kt`、`TodayScreen.kt`；回归 `ui/AnalysisCardStyleTest.kt`、`HomeOverviewLayoutTest.kt`。
+- JDK17执行 `:app:testDebugUnitTest :app:assembleRelease --no-daemon` 最终成功，197项测试、0失败。布局回归覆盖短/长内容、代表性手机滚动行程、导航栏与布局缩放下的提示居中、大字体最小高度。代表性布局的额外滚动从旧112dp降为26dp，不代表真机截图验证。`git diff --check`通过。
+- 交付 `output/single-entry-1.3.11-fix4-20261017.apk`，3,109,733字节；SHA-256：`78A16A04E0E9393434DD46FE6D2B6BBEE5AA58109F778010E80D7B2B4E163393`。v2签名验证通过，证书与上一包一致，版本元数据仍为1.3.11 / 25；旧包保留。阴影与滑动手感仍需用户安装后检查，未伪造真机验证结果。
+- `PROJECT_CONTEXT.md`、`DECISIONS.md`同步最新澄清；发布流程未变，`RELEASE_PROCESS.md`不改。
+
+---
+
+## 之前轮次记录（以下不是当前任务）
+
+## 当前任务：2026-10-17 分析层次、设置顶栏与12小时AI刷新
+
+- 版本保持 `1.3.11 / 25`，不改版本号，保留之前未提交修改；不提交/push、不创建Release、不上传APK或修改云端内容，不做ADB/模拟器/真机复测。
+- 分析页所有实际Card统一细边框与轻阴影，关键词内部小卡也加轻边框/阴影。最近/本月/年度结余卡改为协调当前主题的浅棕色，并保留深色模式、收入/支出原有配色。
+- 首页“去看看花了什么”移除额外水平内容内边距，与上方收入、结余左侧对齐；点击范围及账单入口保留。
+- AI自动分析间隔由30分钟改为12小时，仍需重进应用并在助手前台可见时判断；不因翻页、账目变化或持续停留触发请求，不新增定时器。报告区删除“自动更新需同时满足…”常驻说明；手动刷新与过时报告提示保留，配置页同步简短的12小时说明。
+- 设置顶栏统一：地点、预算、个性化及录入/显示/分析三级设置、软件数据及导出/共享管理、回收站、更多功能、提醒、标签管理/排序/统计、关于和相关明细页共用 `SettingsScaffold`，助手配置原本已使用同款渐隐布局。保留所有返回、保存、清空、主题切换、搜索等顶栏动作。
+- 普通列表把测量所得顶栏高度加到滚动内容留白，让内容从顶栏下方滚过；保留地点类型、二级标签等固定筛选区域。共享框架继续裁剪状态栏以内的内容，并保留导航栏安全距离和原消息提示位置。
+- 相关文件：`ui/SettingsScaffold.kt`、`AnalysisCardStyle.kt`、`ui/screens/AnalysisScreen.kt`、`HomeOverviewCards.kt`、`AssistantScreens.kt`及上述设置页，`data/AssistantReport.kt`、`LedgerAssistantViewModel.kt`；新回归为 `ui/AnalysisCardStyleTest.kt`、`SettingsInsetsTest.kt`，并更新AI间隔测试。
+- JDK17执行 `:app:testDebugUnitTest :app:assembleRelease --no-daemon` 最终成功：192项测试、0失败。新增覆盖8套主题明暗色与结余文字对比、夜间切换连续性、设置页留白及RTL合并，并验证12小时边界/不因停留或翻页更新。`git diff --check`通过。
+- 交付 `output/single-entry-1.3.11-fix3-20261017.apk`，3,109,744字节。SHA-256：`15873F2A518D81767EE9BEF28A764831E6E316D5EC2AA026D2765AE1548242D8`。v2签名验证通过，证书与上一交付一致；版本元数据确认为1.3.11 / 25。旧安装包保留，没有上传或发布。
+- `README.md`、`PROJECT_CONTEXT.md`和`DECISIONS.md`已同步；发布流程未变，不修改`RELEASE_PROCESS.md`。未做设备/截图复测，阴影与顶栏在具体手机上的效果仍需安装后检查。
+
+---
+
+## 先前任务记录（本节以后不是当前任务）
+
+## 最新任务：2026-10-17 顶栏与反馈处理闭环
+
+- 版本仍为 `1.3.11 / 25`，不递增；分支 `main`，HEAD / 本地 `origin/main` 为 `8c5b5d8`。保留之前未提交修改，不提交、push或创建Release。按要求不做ADB/模拟器/真机复测。
+- 顶栏问题原因：渐隐覆盖层没有裁剪滚动内容，列表可以越出安全区绘制到系统状态栏。共享 `ScrollEdgeLayout` 现于状态栏留白以内 `clipToBounds`，保留渐隐层，不改成实心白条。
+- “上滑 · 智能助手”增加顶部留白并保持水平居中，相比上轮下移约24dp。
+- 反馈网络原因已查明：游客的账户根目录已变为另一个资料目录，原匿名绝对路径不再指向项目；项目实际目录没有消失。公开提交账户的根目录是 `/lanzou/Myapp`。反馈/纠错日志改为运行时获取公开提交会话、传账户相对路径，令牌仅在内存，过期最多续期一次；管理员凭据绝不进入APK。
+- 历史反馈优先走本站代理读取JSON，避免底层存储CDN偶发不可达；代理/直链下载不带认证头，仅允许HTTPS重定向并限制响应大小。历史刷新返回失败记录，界面明确标注“本地缓存/上次状态”，不再把失败静默当成最新状态。编辑/删除前检查云端是否已完成。
+- 逐条核对发现两项之前并未真正解决：繁体“馬”归M（已补映射及索引/排序回归）；记一笔中的“添加到常去地点”没有类型选择（现复用已有地点编辑弹窗，预填名称，允许手选类型后保存）。
+- 本机密码文件保留原样，已加入本机 `.git/info/exclude`；未改 `.gitignore`，没有输出密码、保存会话到文件或把管理员秘密写入源码/文档。
+
+### 云端核对及授权
+
+- 已读14条历史反馈JSON，确认原来全部为pending或缺省状态；代码修复不会自动改写云端记录。当前截图三条标签问题已经在代码和回归测试中实现，但此前未做云端完成标记，且旧应用同步失败仍显示缓存。
+- 用户明确授权仅更新已核验反馈的处理状态/说明。已完成13条JSON的备份、状态写回及逐条回读比对；正文与图片引用均保留，只增加处理状态、说明、修复版本和完成时间。不删文件、不发布安装包，不改账户/权限/版本清单或APK目录。
+- “提示停留两秒”旧截图未能下载，暂不确认具体提示，不将该条标为完成。撤销提示目前3秒，而上传日志提示是2秒，两者不能混淆。
+- 原始JSON备份（共13条）：`tmp/feedback-status-before-ba197f4120074b1f8cb9b1e048dd4c2c/`、`tmp/feedback-status-before-fc9b9808eb5e4c1ead8b9d81fcdbdaff/`、`tmp/feedback-status-before-f6a34d047ad4405ea06942a6728e47af/`。更新期间一次只读请求遇到EOF，已停止该批并核对尚未处理项后继续；没有盲目重试写入。
+- 13条完成项：眼罩、熟食鱼与生鲜区分、烤肠/淀粉肠、锅贴/鸡肉卷、伞、坐垫、桶盆、今日备注置顶、床单/被套、剃须泡沫、馬字索引、快捷添加地点类型、历史反馈状态流程。
+- 仍待核验：`problem-1786433920928-3fccd177.json`（“提示停留两秒”），原状态不动。已核对另一张云端图片确为馬伍旺排序问题，与新增回归一致。
+
+### 本轮验证及交付
+
+- JDK17执行 `:app:testDebugUnitTest :app:assembleRelease --no-daemon` 成功：186项测试、0失败。包含公开提交会话、相对路径、续期上限、下载不传认证头、非法路径、完成状态合并、旧格式、部分失败及取消、馬字排序回归。
+- 已通过与应用相同的公开账户和相对路径协议实际更新/回读获准反馈，证实此前permission denied的认证/路径问题已经避开；没有用管理员登录信息绕过应用验证。
+- 交付 `output/single-entry-1.3.11-fix2-20261017.apk`，3,109,728字节，SHA-256：`711F1E8B1CDC1C959F2AFA01FB36F54142C09F9025F5C24FD81CBAC3F35E77A7`。Release构建和v2签名验证成功，版本元数据仍为1.3.11 / 25；保留旧安装包。界面安全区与手感未做设备验证，模型接口未做真实Key付费请求。
+- `DECISIONS.md`和`PROJECT_CONTEXT.md`同步认证与状态规则；发布流程没有长期变化，`RELEASE_PROCESS.md`保持不变。
+
+---
+
+## 以下是此前轮次记录（云端结论以本节上方为准）
+
+## 最新进展：2026-10-17 同版本修复（以下为本轮；后文为上一轮记录）
+
+- 版本保持 `1.3.11` / versionCode `25`，本轮没有改版本。分支仍为 `main`、HEAD及本地 `origin/main` 仍为 `8c5b5d8`；保留此前全部未提交修改，没有提交、push、Release或OpenList上传。
+- 四周期都汇总并显示收入与结余，沿用“显示收入”偏好；今日入口改为“去看看花了什么”，周/月/年移除该入口。汇总继续排除备注，按本地自然日、周一、自然月及自然年计算。
+- 上下翻页位置阈值由12%调整到22%，继续使用现有无反弹弹簧；周期卡点击连续滚动（含远端分页，不预跳），选中胶囊随分页位置移动，程序切换遵守系统动画开关。
+- 助手报告不再因账目变化或翻页而失效；本地汇总照常更新，报告保留并标注可能过时。自动刷新要求同时满足：重进应用时距离上次成功报告超过30分钟、应用确实离开前台后重进，且助手页前台可见。首次无报告可生成一次；本次前台会话不循环重试，失败后的新会话也有30分钟冷却；允许手动刷新。只改主动分析开关不清缓存，更换连接才清缓存。
+- 用 `MainActivity.onStart/onStop` 与 `AssistantAppSession` 记录前台会话，页面切换与配置重建不算重进；不在页内启用到期刷新计时器。
+- AI提问按钮与首页“记”统一为60dp圆形、右侧20dp/底部78dp（含导航栏避让）。底栏选中色改取当前主题，不再写死黄色；首页/分析/我/助手及助手配置顶栏改为主题色渐隐覆盖层，让内容从其下方滚过，不是全局背景高斯模糊。
+- 月份本子改成四角18dp统一圆角，卡片与文字跟随主题。新增家居日用“贴纸”、常见别名及独立折角贴纸图标。
+
+### 上一轮云端反馈阻碍（后续已查明账户根目录原因）
+
+- 当时以游客请求旧反馈目录，返回 `object not found`；匿名强制刷新也被拒绝。后续核对发现是游客账户根目录改变，不能据此判断服务器真实目录不存在。
+- 因此无法重新完整读取已上传反馈及其图片；已落实当前聊天截图中的“家居日用增加贴纸”。不能猜测尚未读到的新反馈内容。
+- 截图中的 `permission denied` 是服务端拒绝的表现，不应要求手机存储权限或把管理员凭据嵌入APK。客户端已区分权限拒绝、目录不存在和一般失败，失败不清空当前弹窗输入；没有执行远端写入探测、修改权限或迁移目录。
+- 后续已通过公开项目提交账户核对相对路径，新的处理进展见本文最上方；不再沿用“目录消失”的推断。
+
+### 本轮验证与交付
+
+- 当轮最终JDK17单元测试175项通过，Release构建及v2签名验证成功。旧交付 `output/single-entry-1.3.11-fix-20261017.apk`，3,109,728字节，SHA-256：`DB18FA0561E7E96E9483A7D8B2633CE971CC7BFF97CCE8967D473B6C2E1BB10F`；当前应使用本文最上方的新安装包。
+- 按用户要求，不用ADB/模拟器/真机复测；没有真实API Key，不进行付费模型请求。滑动手感、渐隐效果与真实服务商调用仍需用户安装确认。
+- 新增/主要相关文件：`AssistantAppSession.kt`、`LedgerAssistantViewModel.kt`、`data/AssistantReport.kt`、`HomeOverviewSnapshot.kt`、`CloudSubmissionError.kt`、`UserCloudSubmissionManager.kt`、`ui/ScrollEdgeLayout.kt`、`ui/screens/HomeOverviewCards.kt`、`AssistantScreens.kt`、`TodayScreen.kt`、`LedgerManagerScreen.kt`、`AnalysisScreen.kt`、`ProfileScreen.kt`、`ui/SingleEntryApp.kt`、`SingleEntryTheme.kt`及对应测试。
+- `README.md`、`PROJECT_CONTEXT.md`和`DECISIONS.md`同步新缓存规则；发布流程没有变化，`RELEASE_PROCESS.md`未改。
+
+---
+
+## 上一轮记录：1.3.11 界面与助手升级
+
 ## 当前版本 / 分支
 
-- 版本：`1.3.9`，versionCode `23`
-- 当前分支：`agent/release-1.3.6`
-- 业务代码基线：`523a918`（`Release 1.3.9 with reminders and feedback improvements`）
-- `origin/main` 与该业务代码基线一致；tag `v1.3.9` 已存在
+- 本轮版本：`1.3.11`，versionCode `25`；上一交付安装包为 `1.3.10` / `24`，上一公开发布仍为 `1.3.9`。
+- 当前分支：`main`；HEAD / 本地 `origin/main`：`8c5b5d8`。
+- 目前业务代码与交接文档修改均未提交，包含此前的标签/提醒、首页/助手升级以及本轮截图反馈修复。
 
-## 当前项目状态
+## 本轮要求（2026-10-17）
 
-- 业务代码工作区干净；本轮仅完成并提交 5 个交接文档，未修改业务代码。
-- 使用 JDK 17 运行 `:app:testDebugUnitTest` 成功；有少量 Compose deprecated warning。
-- Release APK 已构建：`app/build/outputs/apk/release/app-release.apk`，约 3.03 MB。
-- 最近 SHA-256：`D676213C88974D16EC2F22D2A1C4C6A2E66539A90C10F25D94078F06EBD32A8E`。
-- 上一轮会话最后一次确认设备 `461QYGFL22429` 可被 ADB 发现。
-- 2026-09-06 当前会话通过 Android SDK 中 `adb.exe` 的绝对路径复核，设备 `461QYGFL22429` 状态为 `device`（已连接并授权）；本会话终端 PATH 未包含 `platform-tools`，未永久修改环境变量，也未重新安装或做 UI 验证。
+- 卡片与背景增加轻微对比，底栏使用浅黄选中背景、低饱和金色图标和柔和外阴影。
+- “上滑 · 智能助手”移至概览内容末尾；“下滑返回概览”固定在助手顶部居中，移除原来的概览/连接设置双按钮。
+- 改善上下切换的阻力和行程，保留首页周期卡左右滑动与完整账单功能。
+- 助手变为主动分析模块页，提问输入框仅在点击侧边组件后以圆角浮层展示。
+- 智能助手配置页使用圆角输入框，预置 DeepSeek、MiMo，并支持自定义中转站及模型识别/选择。
+- 延续用户要求：不做 ADB / 真机复测，只交付安装包；不 push、不创建 Release、不上传 OpenList。
 
-## 最近已经完成
+## 已实现
 
-- 1.3.9 主题/深色模式、系统夜间模式跟随与平滑切换。
-- 首页、分析、我的页面切换和冷启动体验优化。
-- 账单合并、每日账目同步合并、店铺账单合并及移除/长按删除流程。
-- 多级标签、地点识别、家居日用标签和反馈历史管理。
-- “同时提醒”入口、每日提醒开关、时间选择、通知权限和 AlarmManager 定时通知。
-- GitHub `v1.3.9` Release 与 APK 已发布；OpenList APK 和版本清单已更新。
+- 所有浅色主题的页面底色轻微加深，纯色背景和深色模式保留。底栏选中胶囊改为浅黄色，图标低饱和金色，标签保留可读对比；使用分层圆角绘制柔和阴影，避免厂商原生阴影过大的旧问题。
+- 仅移除概览列表在上下 Pager 内的额外边缘回弹，翻页位置阈值设为12%，使用平台无反弹快速弹簧，程序切换遵守系统动画开关；其他账单列表的滚动效果不变。
+- 助手提供本月支出、预算余额、月底估算、记录覆盖、支出结构，以及模型返回的消费观察、预算提醒、月底预测和行动建议。所有数值仍以本地统计为依据；样本不足不编造预测。
+- 只有配置有效、主动分析已开启、助手分页完全可见且应用在前台时，才自动发起模型请求。相同汇总与连接上下文缓存6小时，自动请求至少间隔60秒，失败暂停自动重试；手动刷新可重试。换配置清缓存，旧上下文的分析/问答不会覆盖新账本结果。
+- 提问框收进侧边按钮打开的 Material 3 BottomSheet，默认不可见；配置字段、搜索和提问输入均使用较大圆角。
+- 配置页预置 DeepSeek 官方地址及 `deepseek-flash` / `deepseek-v4-pro`，MiMo 官方按量地址及 `mimo-v2.5` / `mimo-v2.5-pro`；填写对应 Key 后可直接保存，也可识别并选择服务返回的模型。MiMo Token Plan 专属地址使用自定义入口。
+- “识别”按钮位于模型名称左侧，使用 GET models 请求实际列表；无列表/401/404/超时会提示，仍可选择预置或手填，不伪装为检测成功。
+- 切换服务清空未保存的 Key。Key 继续使用 Android Keystore AES-GCM，本机配置及报告缓存所在偏好文件排除在系统备份和迁移之外；JSON账单备份不包含 Key。
+- 继续保留此前标签、记账提醒、正方形周期卡、预算摘要和最近三笔收支预览。
 
-## 当前正在进行
+## 验证
 
-- 跨 Codex 对话的项目交接体系已完成收尾，暂停业务开发并等待新的明确需求。
-- 2026-09-05：根据用户要求，仅更新外部简历中的 single entry 项目描述；未修改业务代码。
-
-## 尚未完成
-
-- 没有本轮新增的业务功能。
-- 未来如继续开发，应先根据新反馈更新本文件，再改代码。
-
-## 已知问题
-
-- 当前没有从最近工作中确认仍未解决的业务 Bug。
-- 默认终端 Java 可能不是 JDK 17；构建前显式设置 `JAVA_HOME`。
+- 使用 JDK 17，显式设置本次构建进程的 JAVA_HOME；未修改系统环境变量。
+- 最终 `:app:testDebugUnitTest :app:assembleRelease --no-daemon` 成功：166项测试、0失败，`git diff --check` 通过。新增测试覆盖 models 请求构造与返回解析、兼容接口输出参数回退、预置/自定义差异、凭据最小化、报告结构、缓存上下文、自动调用间隔与失败不重试。
+- 交付 APK：`output/single-entry-1.3.11.apk`，3,093,341 字节；对应 Gradle 输出 `app/build/outputs/apk/release/app-release.apk`，版本元数据确认 1.3.11 / 25。
+- SHA-256：`8F406291996E293489FA64E653EFD7D6A5CEC1E259C4C8DC1F56EA14BE6904C8`；`apksigner verify --verbose` 验证通过，v2签名有效。
+- DeepSeek 与 MiMo 的预置地址、模型和兼容方式已核对官方文档/官方仓库。未提供真实 API Key，不做付费模型联网测试；测试使用假的 HTTP 传输实现。
+- 按要求未进行 ADB / 模拟器 / 真机复测。手势手感、底栏阴影的厂商渲染差异和真实服务商调用仍由用户安装后检查。
 
 ## 相关文件
 
-- `MainActivity.kt`、`LedgerViewModel.kt`
-- `ui/SingleEntryApp.kt`、`ui/SingleEntryTheme.kt`
-- `ui/screens/TodayScreen.kt`、`AnalysisScreen.kt`、`ProfileScreen.kt`
-- `ui/screens/MoreFeaturesScreen.kt`、`DailyReminderSettingsScreen.kt`
-- `data/PreferencesStore.kt`、`LedgerDatabase.kt`、`DailyReminderManager.kt`
-- `update/UpdateChecker.kt`、`app/build.gradle.kts`
+- 首页与手势：`ui/screens/TodayScreen.kt`、`HomeOverviewCards.kt`、`ui/HomePagerMotion.kt`、`ui/SingleEntryApp.kt`。
+- 主题：`ui/SingleEntryTheme.kt`。
+- 助手状态：`LedgerAssistantViewModel.kt`。
+- 助手数据与网络：`data/AssistantSettingsStore.kt`、`AssistantProviders.kt`、`AssistantReport.kt`、`LedgerAssistantFacts.kt`、`LedgerAssistantClient.kt`。
+- 助手界面：`ui/screens/AssistantScreens.kt`。
+- 新增回归：`app/src/test/java/icu/freefeng/singleentry/data/AssistantWorkflowTest.kt`。
+- 版本：`app/build.gradle.kts`。
 
-## 下一步
+## 历史验证与剩余事项
 
-1. 等待新的明确需求，不要自动继续开发。
-2. 新需求开始前先阅读本目录的 5 个交接文档和相关源码。
-3. 若需发布，按 `RELEASE_PROCESS.md` 执行并更新版本/记录。
-
-## 注意事项
-
-- 不要使用 destructive git 操作覆盖用户工作；当前仓库状态以 `git status` 为准。
-- 不要为解决单个 UI 问题重写导航、主题或数据层；先定位状态流和生命周期。
-- 主题与夜间模式依赖 `MainActivity` 的系统监听及 `SingleEntryTheme` 的动画，改动时要保留平滑过渡。
-- 提醒设置必须同步偏好、通知权限和 `DailyReminderManager.sync`；备份/恢复字段也要保持兼容。
+- 2026-09-18曾在设备 `461QYGFL22429` 上验证1.3.9提醒修复包启动，通知权限已授予，精确闹钟未授权，系统存在按20:00安排的不精确提醒；没有等待真实通知送达，不代表当前设备状态。
+- 2026-10-16中间版曾做模拟器布局检查，其截图不能代表最终1.3.10或本轮1.3.11的UI。
+- 等待用户安装检查本轮界面、上下滑动及模型配置/主动分析；不自动提交或发布。
+- 发布流程未改变，`RELEASE_PROCESS.md` 保持原状。

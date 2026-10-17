@@ -24,6 +24,7 @@ import icu.freefeng.singleentry.data.categoryOf
 import icu.freefeng.singleentry.data.canonicalIncomeSource
 import icu.freefeng.singleentry.data.incomeSourceOf
 import icu.freefeng.singleentry.data.isMultiExpenseCategory
+import icu.freefeng.singleentry.data.passiveMealMarkerOf
 
 internal val LocalMarkerStyle = staticCompositionLocalOf { 1 }
 
@@ -37,6 +38,10 @@ internal fun CuteMarkerIcon(
     markerKey: String,
     modifier: Modifier = Modifier.size(22.dp)
 ) {
+    if (markerKey.startsWith("passive-meal:")) {
+        PassiveMealIcon(markerKey.removePrefix("passive-meal:"), modifier)
+        return
+    }
     val expenseValue = markerKey.takeIf { it.startsWith("expense:") }?.removePrefix("expense:")
     if (expenseValue != null && isMultiExpenseCategory(expenseValue)) {
         MultiLevelMarkerIcon(expenseValue, modifier)
@@ -656,7 +661,7 @@ internal fun CuteMarkerIcon(
 }
 
 internal fun cuteMarkerKey(entry: LedgerEntry): String = when (entry.type) {
-    EntryType.EXPENSE -> "expense:${entry.category}"
+    EntryType.EXPENSE -> passiveMealMarkerOf(entry)?.let { "passive-meal:$it" } ?: "expense:${entry.category}"
     EntryType.INCOME -> "income:${canonicalIncomeSource(entry.incomeSource) ?: "income"}"
     EntryType.NOTE -> "note"
 }

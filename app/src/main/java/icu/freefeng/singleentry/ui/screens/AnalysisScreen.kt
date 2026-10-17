@@ -23,6 +23,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,14 +36,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
+import androidx.compose.material3.Card as MaterialCard
+import androidx.compose.material3.CardColors
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
+import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
+import icu.freefeng.singleentry.ui.plus
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -69,6 +72,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +85,8 @@ import icu.freefeng.singleentry.data.budgetForMonth
 import icu.freefeng.singleentry.data.categoryOf
 import icu.freefeng.singleentry.data.expenseBudgetForYear
 import icu.freefeng.singleentry.ui.LocalLayoutScale
+import icu.freefeng.singleentry.ui.analysisBalanceContainer
+import icu.freefeng.singleentry.ui.softCardShadow
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.ui.formatMoney
 import icu.freefeng.singleentry.ui.formatSignedMoney
@@ -111,6 +117,20 @@ private fun analysisInnerItemColor(): Color {
     // Inner ranking rows are lighter than their parent card, with a restrained
     // primary tint so their hierarchy remains clear in every palette.
     return lerp(colors.surface, colors.primaryContainer, 0.10f)
+}
+
+/** A paging/animation host owns the shadow when its child must be clipped. */
+@Composable
+private fun Card(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(22.dp),
+    colors: CardColors = CardDefaults.cardColors(),
+    drawShadow: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    MaterialCard(modifier = if (drawShadow) modifier.softCardShadow(shape) else modifier,
+        shape = shape, colors = colors,
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp), content = content)
 }
 
 @Composable
@@ -295,12 +315,12 @@ fun AnalysisScreen(
         return
     }
 
-    Column(
+    icu.freefeng.singleentry.ui.ScrollEdgeLayout(
         modifier = modifier
             .fillMaxSize()
             .background(analysisPageBackgroundColor())
-            .statusBarsPadding()
-    ) {
+            .statusBarsPadding(),
+        topBar = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -322,9 +342,10 @@ fun AnalysisScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }) { topInset ->
         LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f).elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(18.dp * scale, 2.dp * scale, 18.dp * scale, 120.dp),
+            modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
+            contentPadding = PaddingValues(18.dp * scale, topInset + 2.dp * scale, 18.dp * scale, 120.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp * scale)
         ) {
         item {
@@ -364,7 +385,6 @@ fun AnalysisScreen(
                     colors = CardDefaults.cardColors(
                         containerColor = analysisMainCardColor()
                     ),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -596,6 +616,7 @@ private fun InteractiveCardPager(
 
     Box(
         modifier
+            .softCardShadow(RoundedCornerShape(22.dp))
             .clipToBounds()
             .onSizeChanged { viewportWidthPx = it.width }
             .pointerInput(safePageCount, viewportWidthPx) {
@@ -778,7 +799,6 @@ private fun KeywordFrequencyPager(
             colors = CardDefaults.cardColors(
                 containerColor = analysisMainCardColor()
             ),
-            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
         ) {
             AnimatedContent(
                 targetState = currentPage,
@@ -821,10 +841,10 @@ private fun KeywordFrequencyCard(
     Card(
         modifier = Modifier.fillMaxSize(),
         shape = RoundedCornerShape(22.dp),
+        drawShadow = false,
         colors = CardDefaults.cardColors(
             containerColor = analysisMainCardColor()
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         KeywordFrequencyPageContent(
             page = page,
@@ -911,7 +931,7 @@ private fun KeywordRankRow(
     val firstItemColor = lerp(itemColor, highlighted.copy(alpha = 1f), 0.22f)
     AnimatedContent(
         targetState = state,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().softCardShadow(RoundedCornerShape(15.dp), strength = 0.6f),
         contentAlignment = Alignment.Center,
         transitionSpec = {
             val delayMillis = synchronizedRankDelay(index).toInt()
@@ -939,7 +959,8 @@ private fun KeywordRankRow(
                 .fillMaxWidth()
                 .clickable { onKeywordClick(animatedState.keyword, animatedState.page == 1) },
             shape = RoundedCornerShape(15.dp),
-            color = if (index == 0) firstItemColor else itemColor
+            color = if (index == 0) firstItemColor else itemColor,
+            shadowElevation = 0.dp
         ) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
@@ -996,7 +1017,6 @@ private fun SpendingDestinationPager(
                 },
             shape = RoundedCornerShape(22.dp),
             colors = CardDefaults.cardColors(containerColor = analysisMainCardColor()),
-            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
         ) {
             AnimatedContent(
                 targetState = currentPage,
@@ -1041,8 +1061,8 @@ private fun SpendingDestinationCard(
     Card(
         modifier = Modifier.fillMaxSize(),
         shape = RoundedCornerShape(22.dp),
+        drawShadow = false,
         colors = CardDefaults.cardColors(containerColor = analysisMainCardColor()),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         SpendingDestinationPageContent(
             page = page,
@@ -1221,9 +1241,8 @@ internal fun KeywordStatisticsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
                 .elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(start = 18.dp, top = 10.dp, end = 18.dp, bottom = 120.dp),
+            contentPadding = PaddingValues(start = 18.dp, top = 10.dp, end = 18.dp, bottom = 120.dp) + innerPadding,
             verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             item {
@@ -1242,7 +1261,6 @@ internal fun KeywordStatisticsScreen(
                             .clickable(enabled = onEntryClick != null) { onEntryClick?.invoke(entry) },
                         shape = RoundedCornerShape(19.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 9.dp),
@@ -1422,6 +1440,7 @@ private fun AnimatedMonthSummaryLine(
 ) {
     AnimatedContent(
         targetState = monthOffset,
+        modifier = Modifier.softCardShadow(RoundedCornerShape(19.dp)),
         transitionSpec = {
             val movingToPast = summaryAnimationPosition(targetState) > summaryAnimationPosition(initialState)
             (slideInHorizontally(tween(280, delayMillis = delayMillis)) { width -> if (movingToPast) -width else width } +
@@ -1453,22 +1472,22 @@ private fun summaryAnimationPosition(offset: Int): Int = when (offset) {
 private fun MonthSummaryLineCard(label: String, value: String, kind: MonthSummaryKind) {
     val surface = MaterialTheme.colorScheme.surface
     val backgroundColor = when (kind) {
-        MonthSummaryKind.BALANCE -> lerp(surface, MaterialTheme.colorScheme.primaryContainer, 0.88f)
+        MonthSummaryKind.BALANCE -> analysisBalanceContainer(MaterialTheme.colorScheme)
         MonthSummaryKind.EXPENSE -> lerp(surface, MaterialTheme.colorScheme.tertiaryContainer, 0.52f)
         MonthSummaryKind.INCOME -> lerp(surface, MaterialTheme.colorScheme.secondaryContainer, 0.52f)
     }
     Card(
         modifier = Modifier.fillMaxWidth().height(56.dp),
         shape = RoundedCornerShape(19.dp),
+        drawShadow = false,
         colors = CardDefaults.cardColors(containerColor = backgroundColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (kind == MonthSummaryKind.BALANCE) 3.dp else 2.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxSize().padding(horizontal = 17.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(label, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
             Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
         }
     }
@@ -1529,6 +1548,7 @@ private fun ExpenseRhythmPager(
         Card(
             modifier = Modifier.fillMaxSize(),
             shape = RoundedCornerShape(22.dp),
+            drawShadow = false,
             colors = CardDefaults.cardColors(containerColor = analysisMainCardColor())
         ) {
             ExpenseRhythmPageContent(

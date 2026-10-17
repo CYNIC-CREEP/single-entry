@@ -244,7 +244,8 @@ object PlaceAlphabet {
     // silently putting them under Z/#. "禧九诚食", for example, belongs to X.
     private val supplementalInitials = mapOf(
         '禧' to 'X',
-        '馥' to 'F'
+        '馥' to 'F',
+        '馬' to 'M'
     )
 
     fun initial(name: String): Char {

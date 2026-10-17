@@ -10,7 +10,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,7 +29,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Today
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +46,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -169,7 +174,8 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
                         onRestoreEntries = viewModel::restoreEntries,
                         onClipboardTargetDayChanged = { ledgerManagerClipboardDay = it },
                         requestedDay = requestedLedgerDay,
-                        onRequestedDayHandled = { requestedLedgerDay = null }
+                        onRequestedDayHandled = { requestedLedgerDay = null },
+                        isActive = pagerState.settledPage == 0 && !pagerState.isScrollInProgress
                     )
                 }
                 1 -> {
@@ -311,6 +317,9 @@ private fun CompactBottomBar(
     modifier: Modifier = Modifier,
     onSelected: (Int) -> Unit
 ) {
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val selectedFill = bottomBarSelectedFill(MaterialTheme.colorScheme)
+    val shadowInk = if (dark) Color.Black else Color(0xFF514A3E)
     Box(
         modifier
             .fillMaxWidth()
@@ -318,15 +327,23 @@ private fun CompactBottomBar(
             .padding(start = 18.dp, top = 3.dp, end = 18.dp)
     ) {
         Surface(
-            modifier = Modifier.fillMaxWidth().height(58.dp),
+            modifier = Modifier.fillMaxWidth().height(58.dp).drawBehind {
+                // Layered capsule shadow avoids the oversized native shadow on some vendor ROMs.
+                for (step in 10 downTo 1) {
+                    val spread = step * 0.55.dp.toPx()
+                    drawRoundRect(
+                        color = shadowInk.copy(alpha = (if (dark) 0.024f else 0.014f) * (11 - step) / 10f),
+                        topLeft = Offset(-spread, 3.dp.toPx() - spread),
+                        size = Size(size.width + spread * 2, size.height + spread * 2),
+                        cornerRadius = CornerRadius(size.height / 2 + spread)
+                    )
+                }
+            },
             color = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(29.dp),
-            // A real elevation shadow becomes an oversized grey veil on a few
-            // vendor renderers. The narrow translucent outline keeps the bar
-            // separated from the page without covering nearby content.
+            // The soft capsule shadow defines the boundary without a hard outline.
             shadowElevation = 0.dp,
-            tonalElevation = 0.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
+            tonalElevation = 0.dp
         ) {
             BoxWithConstraints(
                 modifier = Modifier.fillMaxSize().padding(5.dp)
@@ -337,11 +354,11 @@ private fun CompactBottomBar(
                 Surface(
                     modifier = Modifier.offset(x = indicatorOffset).width(slotWidth).height(48.dp),
                     shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f),
+                    color = selectedFill,
                     shadowElevation = 0.dp
                 ) {}
                 Row(Modifier.fillMaxSize()) {
-                    BottomItem(Icons.Rounded.Today, "今日", pagerState.currentPage == 0, Modifier.weight(1f)) { onSelected(0) }
+                    BottomItem(Icons.Rounded.Home, "首页", pagerState.currentPage == 0, Modifier.weight(1f)) { onSelected(0) }
                     BottomItem(Icons.Rounded.Insights, "分析", pagerState.currentPage == 1, Modifier.weight(1f)) { onSelected(1) }
                     BottomItem(Icons.Rounded.Person, "我", pagerState.currentPage == 2, Modifier.weight(1f)) { onSelected(2) }
                 }
@@ -369,13 +386,13 @@ private fun BottomItem(
                 icon,
                 null,
                 Modifier.size(20.dp).graphicsLayer { scaleX = bounce; scaleY = bounce },
-                tint = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
+                tint = if (selected) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f)
             )
             Text(
                 label,
                 modifier = Modifier.padding(top = 2.dp),
-                color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.86f)
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
                 else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 style = MaterialTheme.typography.labelSmall
@@ -383,6 +400,9 @@ private fun BottomItem(
         }
     }
 }
+
+internal fun bottomBarSelectedFill(colors: androidx.compose.material3.ColorScheme): Color =
+    androidx.compose.ui.graphics.lerp(colors.surface, colors.primaryContainer, 0.78f)
 
 @Composable
 private fun SimpleMessageDialog(title: String, message: String, onDismiss: () -> Unit) {

@@ -55,13 +55,21 @@ internal fun ProblemFeedbackHistoryPage() {
     var editingTexts by remember { mutableStateOf(emptyList<String>()) }
     var deleteCandidate by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    var failedNames by remember { mutableStateOf(emptySet<String>()) }
+    var synchronized by remember { mutableStateOf(false) }
 
     fun refresh() {
         if (refreshing) return
         refreshing = true
+        message = null
         scope.launch {
-            history = UserCloudSubmissionManager.refreshProblemHistory(context)
-            refreshing = false
+            try {
+                val result = UserCloudSubmissionManager.refreshProblemHistory(context)
+                history = result.records
+                failedNames = result.failedRemoteNames
+                synchronized = true
+                if (failedNames.isNotEmpty()) message = "${failedNames.size} 条反馈未能同步，显示本地缓存；暂不能确认最新状态。请稍后刷新。"
+            } finally { refreshing = false }
         }
     }
 
@@ -86,6 +94,12 @@ internal fun ProblemFeedbackHistoryPage() {
         message?.let {
             Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
+        Text(
+            if (refreshing) "正在核对云端处理状态…"
+            else if (synchronized && failedNames.isEmpty()) "状态由作者核验后更新，不会随安装包升级自动改变。"
+            else "当前显示上次保存的状态，待云端核对。",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         if (history.isEmpty()) {
             Column(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp),
@@ -125,7 +139,8 @@ internal fun ProblemFeedbackHistoryPage() {
                                 )
                                 Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                                     Text(
-                                        if (completed) "已完成" else "待处理",
+                                        (if (!synchronized || record.remoteName in failedNames) "上次状态 · " else "") +
+                                            if (completed) "已完成" else "待处理",
                                         fontWeight = FontWeight.Bold,
                                         color = if (completed) CompletedGreen else MaterialTheme.colorScheme.onSurface
                                     )

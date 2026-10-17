@@ -47,7 +47,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
+import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -666,14 +666,15 @@ private fun CatalogKindTab(
 }
 
 @Composable
-private fun PlaceEditorDialog(
+internal fun PlaceEditorDialog(
     editing: Place?,
     defaultKind: PlaceKind,
     existingPlaces: List<Place>,
+    initialName: String = "",
     onDismiss: () -> Unit,
     onSave: (Place) -> Unit
 ) {
-    var name by rememberSaveable(editing?.id) { mutableStateOf(editing?.name.orEmpty()) }
+    var name by rememberSaveable(editing?.id, initialName) { mutableStateOf(editing?.name ?: initialName) }
     var aliasesText by rememberSaveable(editing?.id) { mutableStateOf(editing?.aliases.orEmpty().joinToString("、")) }
     var kind by remember(editing?.id, defaultKind) { mutableStateOf(editing?.kind ?: defaultKind) }
     var pendingConflict by remember { mutableStateOf<PlaceNameConflict?>(null) }

@@ -1,0 +1,43 @@
+package icu.freefeng.singleentry.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/** Scroll content under theme-tinted chrome, with a soft fading edge rather than an opaque strip. */
+@Composable
+internal fun ScrollEdgeLayout(
+    modifier: Modifier = Modifier,
+    topBar: @Composable () -> Unit,
+    content: @Composable (topInset: Dp) -> Unit
+) {
+    // Nested page schemes deliberately expose a transparent background; use the actual root color.
+    val background = LocalPageBackgroundColor.current
+    // Lazy scrolling can draw beyond its main-axis viewport. Clip *inside* the
+    // caller's status-bar padding, so scrolled cards never paint over system icons.
+    SubcomposeLayout(modifier.clipToBounds()) { constraints ->
+        val header = subcompose("header") { Box(Modifier.fillMaxWidth()) { topBar() } }
+            .single().measure(constraints.copy(minHeight = 0))
+        val inset = header.height.toDp()
+        val body = subcompose("body") { content(inset) }.map { it.measure(constraints) }
+        val fade = subcompose("fade") {
+            Box(Modifier.fillMaxWidth().height(inset + 24.dp).background(
+                Brush.verticalGradient(0f to background.copy(alpha = 0.98f),
+                    0.65f to background.copy(alpha = 0.94f), 1f to background.copy(alpha = 0f))
+            ))
+        }.single().measure(constraints.copy(minHeight = 0))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            body.forEach { it.placeRelative(0, 0) }
+            fade.placeRelative(0, 0)
+            header.placeRelative(0, 0)
+        }
+    }
+}

@@ -20,6 +20,7 @@ import icu.freefeng.singleentry.data.EntryClassifier
 import icu.freefeng.singleentry.data.EntryDuplicateDetector
 import icu.freefeng.singleentry.data.EntryRuleMemory
 import icu.freefeng.singleentry.data.EntryType
+import icu.freefeng.singleentry.data.tagRecognitionChangeDetail
 import icu.freefeng.singleentry.data.ExcelBillManager
 import icu.freefeng.singleentry.data.ExportedDocument
 import icu.freefeng.singleentry.data.LedgerDatabase
@@ -833,9 +834,10 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     entry.copy(category = category, singleLevelCategory = category)
                 }
+                val changeDetail = tagRecognitionChangeDetail(entry, proposedCategories, preferences.multiLevelExpenseEnabled)
                 if (
                     category != "other" &&
-                    updated != entry &&
+                    changeDetail != null &&
                     !entryRuleMemory.isTagRecognitionProposalDismissed(
                         entry = entry,
                         multiLevelEnabled = preferences.multiLevelExpenseEnabled,
@@ -846,7 +848,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                     preview += MoreFeaturePreviewItem(
                         entry.id.toString(),
                         entry.title,
-                        "标签：${categoryOf(entry.category).label} → ${categoryOf(category).label}"
+                        changeDetail
                     )
                 }
             }
@@ -1180,6 +1182,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                     places = database.allPlaces()
                     recycleBinEntries = database.allRecycleBinEntries()
                     preferences = backup.preferences
+                    DailyReminderManager.sync(getApplication(), backup.preferences)
                     dataTransferState = DataTransferState.Success("已导入 ${entries.size} 笔记录和 ${places.size} 个地点")
                 },
                 onFailure = { dataTransferState = DataTransferState.Error(it.message ?: "导入失败") }

@@ -11,21 +11,15 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
 import java.util.UUID
 
 data class ProblemIssueDraft(val text: String, val imageUris: List<Uri>)
 
-/** Anonymous, upload-only channel for recognition corrections and user reports. */
+/** Project-scoped public submission channel; administrative credentials never enter the app. */
 object UserCloudSubmissionManager {
-    private const val BASE_URL = "https://pan.freefeng.icu"
-    // The cloud directory is intentionally configured as OpenList's anonymous
-    // write-only drop area. Keeping credentials out of the APK prevents user
-    // reports from exposing the administrator account on a rooted device.
-    private const val LOG_DIR = "/lanzou/Myapp/single entry/cloud/日志"
-    private const val FEEDBACK_DIR = "/lanzou/Myapp/single entry/cloud/反馈"
+    private const val LOG_DIR = CLOUD_LOG_DIR
+    private const val FEEDBACK_DIR = CLOUD_FEEDBACK_DIR
+    private val client = CloudSubmissionClient()
     private const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
     private const val MAX_IMAGES_PER_ISSUE = 5
     private const val MAX_ISSUES = 20
@@ -104,22 +98,10 @@ object UserCloudSubmissionManager {
     fun loadProblemHistory(context: Context): List<ProblemFeedbackHistory> =
         ProblemFeedbackHistoryStore.load(context)
 
-    suspend fun refreshProblemHistory(context: Context): List<ProblemFeedbackHistory> = withContext(Dispatchers.IO) {
-        ProblemFeedbackHistoryStore.load(context).map { local ->
-            val refreshed = runCatching {
-                val remote = readRemoteProblem(local.remoteName)
-                local.copy(
-                    status = ProblemFeedbackStatus.from(
-                        remote.optString("status").ifBlank {
-                            if (remote.optBoolean("completed", false)) "completed" else "pending"
-                        }
-                    ),
-                    issues = parseIssues(remote.optJSONArray("issues")).ifEmpty { local.issues }
-                )
-            }.getOrDefault(local)
-            ProblemFeedbackHistoryStore.upsert(context, refreshed)
-            refreshed
-        }.sortedByDescending(ProblemFeedbackHistory::createdAt)
+    suspend fun refreshProblemHistory(context: Context): ProblemHistoryRefreshResult = withContext(Dispatchers.IO) {
+        refreshProblemRecords(ProblemFeedbackHistoryStore.load(context), client::readProblem) {
+            ProblemFeedbackHistoryStore.upsert(context, it)
+        }
     }
 
     suspend fun updateProblem(
@@ -130,6 +112,9 @@ object UserCloudSubmissionManager {
         runCatching {
             val current = ProblemFeedbackHistoryStore.load(context).first { it.uploadId == uploadId }
             require(current.status == ProblemFeedbackStatus.PENDING) { "已完成的问题不能再修改" }
+            require(mergeRemoteProblem(current, client.readProblem(current.remoteName)).status == ProblemFeedbackStatus.PENDING) {
+                "云端已完成此反馈，请刷新状态；不能再修改"
+            }
             val updatedIssues = current.issues.mapIndexed { index, issue ->
                 issue.copy(text = issueTexts.getOrNull(index).orEmpty().trim().take(2_000))
             }
@@ -145,6 +130,9 @@ object UserCloudSubmissionManager {
         runCatching {
             val current = ProblemFeedbackHistoryStore.load(context).first { it.uploadId == uploadId }
             require(current.status == ProblemFeedbackStatus.PENDING) { "已完成的问题不能删除" }
+            require(mergeRemoteProblem(current, client.readProblem(current.remoteName)).status == ProblemFeedbackStatus.PENDING) {
+                "云端已完成此反馈，请刷新状态；不能再删除"
+            }
             uploadProblemRecord(current, overwrite = true, status = "deleted")
             ProblemFeedbackHistoryStore.remove(context, uploadId)
         }
@@ -168,49 +156,6 @@ object UserCloudSubmissionManager {
             put("issues", record.issues.toJson())
         }.toString(2).toByteArray(Charsets.UTF_8)
         uploadBytes("$FEEDBACK_DIR/${record.remoteName}", body, "application/json", overwrite)
-    }
-
-    private fun readRemoteProblem(remoteName: String): JSONObject {
-        val request = JSONObject().apply {
-            put("path", "$FEEDBACK_DIR/$remoteName")
-            put("password", "")
-        }.toString().toByteArray(Charsets.UTF_8)
-        val metadata = requestJson("$BASE_URL/api/fs/get", request)
-        val rawUrl = metadata.optJSONObject("data")?.optString("raw_url").orEmpty()
-        require(rawUrl.isNotBlank()) { "无法读取历史反馈" }
-        val connection = URL(rawUrl).openConnection() as HttpURLConnection
-        return try {
-            connection.connectTimeout = 12_000
-            connection.readTimeout = 20_000
-            connection.setRequestProperty("User-Agent", "single-entry-android/${BuildConfig.VERSION_NAME}")
-            require(connection.responseCode in 200..299) { "无法读取历史反馈" }
-            JSONObject(connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    private fun requestJson(url: String, body: ByteArray): JSONObject {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        return try {
-            connection.connectTimeout = 12_000
-            connection.readTimeout = 20_000
-            connection.requestMethod = "POST"
-            connection.doOutput = true
-            connection.setFixedLengthStreamingMode(body.size)
-            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            connection.setRequestProperty("User-Agent", "single-entry-android/${BuildConfig.VERSION_NAME}")
-            connection.outputStream.use { it.write(body) }
-            val text = (if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream)
-                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            val response = JSONObject(text)
-            require(connection.responseCode in 200..299 && response.optInt("code", 500) == 200) {
-                response.optString("message").ifBlank { "无法读取历史反馈" }
-            }
-            response
-        } finally {
-            connection.disconnect()
-        }
     }
 
     private fun readLimited(context: Context, uri: Uri): ByteArray {
@@ -237,33 +182,8 @@ object UserCloudSubmissionManager {
     }.getOrNull().orEmpty()
 
     private fun uploadBytes(path: String, bytes: ByteArray, contentType: String, overwrite: Boolean = false) {
-        val connection = (URL("$BASE_URL/api/fs/put").openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 45_000
-            requestMethod = "PUT"
-            doOutput = true
-            setFixedLengthStreamingMode(bytes.size)
-            setRequestProperty("File-Path", encodePath(path))
-            setRequestProperty("As-Task", "false")
-            setRequestProperty("Overwrite", overwrite.toString())
-            setRequestProperty("Content-Type", contentType)
-            setRequestProperty("User-Agent", "single-entry-android/${BuildConfig.VERSION_NAME}")
-        }
-        try {
-            connection.outputStream.use { it.write(bytes) }
-            val responseBody = (if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream)
-                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            val response = runCatching { JSONObject(responseBody) }.getOrNull()
-            if (connection.responseCode !in 200..299 || response?.optInt("code", 500) != 200) {
-                error(response?.optString("message").orEmpty().ifBlank { "云端暂时无法保存，请稍后重试" })
-            }
-        } finally {
-            connection.disconnect()
-        }
+        client.upload(path, bytes, contentType, overwrite)
     }
-
-    private fun encodePath(path: String): String = URLEncoder.encode(path, "UTF-8")
-        .replace("+", "%20").replace("%2F", "/", ignoreCase = true)
 
     private fun uploadId(): String = "${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}"
 }

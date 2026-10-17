@@ -20,8 +20,8 @@ android {
         applicationId = "icu.freefeng.singleentry"
         minSdk = 26
         targetSdk = 36
-        versionCode = 23
-        versionName = "1.3.9"
+        versionCode = 25
+        versionName = "1.3.11"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -84,6 +84,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     debugImplementation("androidx.compose.ui:ui-tooling:1.8.3")
     debugImplementation("androidx.compose.ui:ui-test-manifest:1.8.3")
 }

@@ -47,7 +47,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
+import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
+import icu.freefeng.singleentry.ui.plus
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -251,8 +252,8 @@ private fun SimpleSettingsPage(
         topBar = { TagTopBar(title, onBack) }
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding).elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(18.dp, 8.dp, 18.dp, 120.dp),
+            modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
+            contentPadding = PaddingValues(18.dp, 8.dp, 18.dp, 120.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(12.dp),
             content = content
         )
@@ -286,8 +287,8 @@ private fun TagOrderPage(
 ) {
     Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = { TagTopBar(title, onBack) }) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding).elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(18.dp, 4.dp, 18.dp, 120.dp),
+            modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
+            contentPadding = PaddingValues(18.dp, 4.dp, 18.dp, 120.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item { Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp, 2.dp, 4.dp, 7.dp)) }
@@ -510,7 +511,7 @@ private fun TagStatisticsScreen(
     val trendMax = trend.maxOfOrNull { it.second }?.coerceAtLeast(1L) ?: 1L
     Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = { TagTopBar("$label · 标签分析", onBack) }) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding).elasticVerticalOverscroll()
+            modifier = Modifier.fillMaxSize().elasticVerticalOverscroll()
                 .pointerInput(monthOffset, annual) {
                     detectHorizontalDragGestures(
                         onDragStart = { drag = 0f },
@@ -527,7 +528,7 @@ private fun TagStatisticsScreen(
                         }
                     )
                 },
-            contentPadding = PaddingValues(18.dp, 5.dp, 18.dp, 120.dp),
+            contentPadding = PaddingValues(18.dp, 5.dp, 18.dp, 120.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {

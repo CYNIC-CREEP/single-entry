@@ -1,10 +1,8 @@
 package icu.freefeng.singleentry.ui
 
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ColorScheme
@@ -24,17 +22,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.dp
 import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.DEFAULT_SIZE_PERCENT
 import icu.freefeng.singleentry.data.DownloadableFontManager
@@ -51,7 +43,8 @@ data class ThemePaletteInfo(
 const val GRAPHITE_THEME_PALETTE = 6
 
 val themePalettes = listOf(
-    ThemePaletteInfo("蜜桃奶油", "温暖柔软", Color(0xFFD94F62), Color(0xFFA85F73)),
+    // Keep slot 0 stable so existing defaults and backups adopt the new brand palette.
+    ThemePaletteInfo("暖米白", "简约清晰", Color(0xFFB9B2A3), Color(0xFF9C988E)),
     ThemePaletteInfo("青瓷薄荷", "清爽克制", Color(0xFF4F8F80), Color(0xFF86A59D)),
     ThemePaletteInfo("雾霭香芋", "安静柔和", Color(0xFF766AA6), Color(0xFFA08FAE)),
     ThemePaletteInfo("燕麦焦糖", "自然沉稳", Color(0xFF9A6B3E), Color(0xFFAA9277)),
@@ -62,6 +55,7 @@ val themePalettes = listOf(
 )
 
 val LocalLayoutScale = staticCompositionLocalOf { 1f }
+internal val LocalPageBackgroundColor = staticCompositionLocalOf { Color(0xFFF5F3ED) }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,15 +67,13 @@ fun SingleEntryTheme(
     val context = LocalContext.current
     val palette = preferences.themePalette.coerceIn(themePalettes.indices)
     val targetColors = remember(palette, darkTheme) {
-        if (darkTheme) darkScheme(palette) else lightScheme(palette)
+        themeColorScheme(palette, darkTheme)
     }
     val colors = animateColorScheme(
         target = targetColors,
         transitionKey = palette to darkTheme
     )
-    // Full-page components use the background role for an opaque paint layer.
-    // Keep that role transparent so every destination reveals the themed canvas
-    // below; cards, dialogs and sheets continue to use their surface colors.
+    // Overlay destinations reveal the root's animated, solid background.
     val pageColors = colors.copy(background = Color.Transparent)
     // Size sliders are intentionally applied directly: while the thumb is moving the
     // preview follows it without the old three-stop snap or a trailing animation.
@@ -103,19 +95,9 @@ fun SingleEntryTheme(
             contentColor = colors.onBackground
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                Crossfade(
-                    targetState = palette,
-                    animationSpec = tween(650, easing = FastOutSlowInEasing),
-                    label = "theme_pattern_crossfade"
-                ) { patternPalette ->
-                    ThemePatternBackground(
-                        palette = patternPalette,
-                        darkTheme = darkTheme,
-                        colors = colors
-                    )
-                }
                 CompositionLocalProvider(
                     LocalLayoutScale provides layoutScale,
+                    LocalPageBackgroundColor provides colors.background,
                     LocalRippleConfiguration provides null,
                     content = content
                 )
@@ -124,111 +106,9 @@ fun SingleEntryTheme(
     }
 }
 
-@Composable
-private fun ThemePatternBackground(
-    palette: Int,
-    darkTheme: Boolean,
-    colors: ColorScheme
-) {
-    // Alpha stays constant while the palette itself interpolates. Jumping this
-    // value at the day/night boundary produced a visible one-frame pattern flash.
-    val ink = colors.primary.copy(alpha = 0.11f)
-    val faintInk = colors.secondary.copy(alpha = 0.078f)
-    Canvas(Modifier.fillMaxSize()) {
-        val w = size.width
-        val h = size.height
-        val shortSide = size.minDimension
-        val fineLine = 2.dp.toPx()
-        when (palette) {
-            0 -> {
-                // Blush: large overlapping petals drift in from three edges.
-                drawCircle(ink, shortSide * 0.38f, Offset(w * 0.02f, h * 0.13f))
-                drawCircle(faintInk, shortSide * 0.34f, Offset(w * 1.02f, h * 0.40f))
-                drawCircle(ink.copy(alpha = ink.alpha * 0.7f), shortSide * 0.25f, Offset(w * 0.18f, h * 0.90f))
-            }
-            1 -> {
-                // Mint: two oversized leaves with a clear diagonal direction.
-                val upperLeaf = Path().apply {
-                    moveTo(-w * 0.08f, h * 0.08f)
-                    cubicTo(w * 0.30f, h * 0.01f, w * 0.48f, h * 0.18f, w * 0.12f, h * 0.36f)
-                    cubicTo(-w * 0.02f, h * 0.30f, -w * 0.10f, h * 0.19f, -w * 0.08f, h * 0.08f)
-                    close()
-                }
-                val lowerLeaf = Path().apply {
-                    moveTo(w * 1.07f, h * 0.63f)
-                    cubicTo(w * 0.66f, h * 0.62f, w * 0.58f, h * 0.86f, w * 0.94f, h * 0.98f)
-                    cubicTo(w * 1.05f, h * 0.91f, w * 1.10f, h * 0.77f, w * 1.07f, h * 0.63f)
-                    close()
-                }
-                drawPath(upperLeaf, ink)
-                drawPath(lowerLeaf, faintInk)
-            }
-            2 -> {
-                // Lavender: broad concentric halos, not a repeated dot texture.
-                val top = Offset(w * 0.92f, h * 0.18f)
-                drawCircle(faintInk, shortSide * 0.36f, top)
-                drawCircle(ink, shortSide * 0.29f, top, style = Stroke(22.dp.toPx()))
-                val bottom = Offset(w * 0.05f, h * 0.78f)
-                drawCircle(ink.copy(alpha = ink.alpha * 0.72f), shortSide * 0.30f, bottom, style = Stroke(16.dp.toPx()))
-            }
-            3 -> {
-                // Oat: calm horizontal ribbons with deliberately uneven lengths.
-                val radius = CornerRadius(42.dp.toPx(), 42.dp.toPx())
-                drawRoundRect(ink, Offset(-w * 0.15f, h * 0.10f), Size(w * 0.82f, h * 0.12f), radius)
-                drawRoundRect(faintInk, Offset(w * 0.38f, h * 0.44f), Size(w * 0.80f, h * 0.14f), radius)
-                drawRoundRect(ink.copy(alpha = ink.alpha * 0.65f), Offset(-w * 0.26f, h * 0.82f), Size(w * 0.72f, h * 0.10f), radius)
-            }
-            4 -> {
-                // Honey: one unmistakable sunrise and a smaller reflected glow.
-                val sun = Offset(w * 0.90f, h * 0.16f)
-                drawCircle(ink, shortSide * 0.31f, sun)
-                repeat(8) { ray ->
-                    val angle = Math.toRadians((ray * 45.0)).toFloat()
-                    val inner = shortSide * 0.36f
-                    val outer = shortSide * 0.48f
-                    drawLine(
-                        faintInk,
-                        Offset(sun.x + kotlin.math.cos(angle) * inner, sun.y + kotlin.math.sin(angle) * inner),
-                        Offset(sun.x + kotlin.math.cos(angle) * outer, sun.y + kotlin.math.sin(angle) * outer),
-                        7.dp.toPx()
-                    )
-                }
-                drawCircle(faintInk, shortSide * 0.24f, Offset(w * 0.05f, h * 0.84f))
-            }
-            5 -> {
-                // Sky: large cloud banks built from overlapping soft circles.
-                drawCircle(ink, shortSide * 0.24f, Offset(w * 0.10f, h * 0.18f))
-                drawCircle(ink, shortSide * 0.31f, Offset(w * 0.36f, h * 0.14f))
-                drawCircle(faintInk, shortSide * 0.25f, Offset(w * 0.58f, h * 0.20f))
-                drawCircle(faintInk, shortSide * 0.27f, Offset(w * 0.82f, h * 0.82f))
-                drawCircle(ink.copy(alpha = ink.alpha * 0.62f), shortSide * 0.20f, Offset(w * 1.03f, h * 0.76f))
-            }
-            GRAPHITE_THEME_PALETTE -> {
-                // Graphite: restrained but visible broad diagonal bands.
-                var x = -h
-                while (x < w) {
-                    drawLine(faintInk, Offset(x, 0f), Offset(x + h, h), 34.dp.toPx())
-                    x += shortSide * 0.34f
-                }
-            }
-            else -> {
-                // Amber: two large faceted diamonds anchored to opposite corners.
-                fun diamond(center: Offset, radius: Float, color: Color) {
-                    val path = Path().apply {
-                        moveTo(center.x, center.y - radius)
-                        lineTo(center.x + radius, center.y)
-                        lineTo(center.x, center.y + radius)
-                        lineTo(center.x - radius, center.y)
-                        close()
-                    }
-                    drawPath(path, color)
-                }
-                diamond(Offset(w * 0.08f, h * 0.18f), shortSide * 0.38f, ink)
-                diamond(Offset(w * 0.92f, h * 0.76f), shortSide * 0.34f, faintInk)
-                diamond(Offset(w * 0.52f, h * 0.48f), shortSide * 0.12f, ink.copy(alpha = ink.alpha * 0.58f))
-            }
-        }
-    }
+internal fun themeColorScheme(palette: Int, darkTheme: Boolean): ColorScheme {
+    val scheme = if (darkTheme) darkScheme(palette) else lightScheme(palette)
+    return if (darkTheme) scheme else scheme.copy(background = lerp(scheme.background, scheme.onBackground, 0.035f))
 }
 
 internal fun continuousScale(percent: Float, minimum: Float, maximum: Float): Float {
@@ -404,16 +284,16 @@ private fun lightScheme(palette: Int) = when (palette) {
         outline = Color(0xFF8B756A), outlineVariant = Color(0xFFE0C6B8)
     )
     else -> lightColorScheme(
-        primary = Color(0xFFD64A5E), onPrimary = Color.White,
-        primaryContainer = Color(0xFFFFD9DE), onPrimaryContainer = Color(0xFF49131E),
-        secondary = Color(0xFF9B5365), onSecondary = Color.White,
-        secondaryContainer = Color(0xFFFFD9E1), onSecondaryContainer = Color(0xFF3F1520),
-        tertiary = Color(0xFFA66A55), onTertiary = Color.White,
-        tertiaryContainer = Color(0xFFFFDACD), onTertiaryContainer = Color(0xFF3C1C13),
-        background = Color(0xFFFFF8F8), surface = Color(0xFFFFFBFB),
-        surfaceVariant = Color(0xFFF5E3E6), onBackground = Color(0xFF2D2022),
-        onSurface = Color(0xFF2D2022), onSurfaceVariant = Color(0xFF66575A),
-        outline = Color(0xFF897276), outlineVariant = Color(0xFFDEC2C8)
+        primary = Color(0xFF625E54), onPrimary = Color(0xFFFFFEFA),
+        primaryContainer = Color(0xFFEEEAE1), onPrimaryContainer = Color(0xFF363B40),
+        secondary = Color(0xFF716E65), onSecondary = Color.White,
+        secondaryContainer = Color(0xFFEDEBE5), onSecondaryContainer = Color(0xFF464540),
+        tertiary = Color(0xFF62765A), onTertiary = Color.White,
+        tertiaryContainer = Color(0xFFE7EFDF), onTertiaryContainer = Color(0xFF33422D),
+        background = Color(0xFFF7F6F2), surface = Color(0xFFFFFEFB),
+        surfaceVariant = Color(0xFFEDEBE5), onBackground = Color(0xFF363B40),
+        onSurface = Color(0xFF363B40), onSurfaceVariant = Color(0xFF72716D),
+        outline = Color(0xFF8D8981), outlineVariant = Color(0xFFE2DFD7)
     )
 }
 
@@ -506,16 +386,16 @@ private fun darkScheme(palette: Int) = when (palette) {
         outline = Color(0xFFA38D81), outlineVariant = Color(0xFF5B473C)
     )
     else -> darkColorScheme(
-        primary = Color(0xFFFFB2BE), onPrimary = Color(0xFF650026),
-        primaryContainer = Color(0xFF8C1938), onPrimaryContainer = Color(0xFFFFD9DE),
-        secondary = Color(0xFFFFB0C2), onSecondary = Color(0xFF5D102B),
-        secondaryContainer = Color(0xFF7C2942), onSecondaryContainer = Color(0xFFFFD9E1),
-        tertiary = Color(0xFFFFB59C), onTertiary = Color(0xFF5C180B),
-        tertiaryContainer = Color(0xFF7B3B29), onTertiaryContainer = Color(0xFFFFDACD),
-        background = Color(0xFF1C1215), surface = Color(0xFF26191D),
-        surfaceVariant = Color(0xFF503C42), onBackground = Color(0xFFF2DEE2),
-        onSurface = Color(0xFFF2DEE2), onSurfaceVariant = Color(0xFFD8C1C6),
-        outline = Color(0xFFA98B92), outlineVariant = Color(0xFF59434A)
+        primary = Color(0xFFD3CDBF), onPrimary = Color(0xFF302E29),
+        primaryContainer = Color(0xFF3B3933), onPrimaryContainer = Color(0xFFF0ECE4),
+        secondary = Color(0xFFD3C4A4), onSecondary = Color(0xFF372F20),
+        secondaryContainer = Color(0xFF484132), onSecondaryContainer = Color(0xFFF2E8D3),
+        tertiary = Color(0xFFB4C9A8), onTertiary = Color(0xFF25351F),
+        tertiaryContainer = Color(0xFF3D4E35), onTertiaryContainer = Color(0xFFE7EFDF),
+        background = Color(0xFF181714), surface = Color(0xFF23221E),
+        surfaceVariant = Color(0xFF454239), onBackground = Color(0xFFECE8DF),
+        onSurface = Color(0xFFECE8DF), onSurfaceVariant = Color(0xFFCBC5B8),
+        outline = Color(0xFF999183), outlineVariant = Color(0xFF4E493E)
     )
 }
 

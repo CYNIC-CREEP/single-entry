@@ -76,4 +76,6 @@ GitHub 仓库和默认分支应以 `git remote -v` / GitHub 当前状态为准�
 
 ## 当前发布状态
 
-`v1.3.9` 已发布并附带 APK；当前文档只记录流程，不执行新的发布操作。
+`v1.3.11`（versionCode 25）于2026-10-17正式发布并附带APK；Release源码提交为 `1d60705`。GitHub地址：[single entry 1.3.11](https://github.com/CYNIC-CREEP/single-entry/releases/tag/v1.3.11)。原OpenList的apk目录已新增 `single-entry-v1.3.11-build25.apk`，原version.json已切到1.3.11 /25，旧APK保留。
+
+正式APK 3,126,116字节；SHA-256：`8E623D288610A33ABB6EB8C138F9CD4C7410CCE7779790C8EAB0EB7E8C718AC8`。GitHub和OpenList完整下载回读均一致，v2签名与旧v1.3.9正式包一致。更新采用myapp免密会话，不放开游客目录；旧版需手动升级一次。桌面核验底层CDN如遇默认TLS握手失败，可使用curl的TLS1.2和IPv4选项，不能关闭证书校验。

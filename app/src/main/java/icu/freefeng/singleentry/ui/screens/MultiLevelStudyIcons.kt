@@ -7,7 +7,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 
@@ -25,7 +24,7 @@ internal val studySemanticLeafKinds = setOf(
     "study_online_class", "study_training_school", "study_driving_school", "study_hobby_class",
     "study_registration_fee", "study_material_fee", "study_guidance_fee", "study_printing", "study_binding",
     "study_stationery_box"
-)
+) + latestLeafIconKinds.filter { it.startsWith("study_") }
 
 internal fun DrawScope.drawStudySemanticLeafIcon(kind: String, accent: Color, ink: Color) {
     StudyIconPainter(this, accent, ink).draw(kind.removePrefix("study_"))
@@ -36,24 +35,24 @@ private class StudyIconPainter(
     private val accent: Color,
     private val ink: Color
 ) {
-    private val pale = accent.copy(alpha = .18f)
+    private val pale = accent.copy(alpha = .30f)
     private val u = scope.size.minDimension / 24f
     private val ox = (scope.size.width - scope.size.minDimension) / 2f
     private val oy = (scope.size.height - scope.size.minDimension) / 2f
     private fun p(x: Float, y: Float) = Offset(ox + x * u, oy + y * u)
     private fun s(w: Float, h: Float) = Size(w * u, h * u)
-    private fun line(x1: Float, y1: Float, x2: Float, y2: Float, color: Color = ink, width: Float = 1.35f) =
+    private fun line(x1: Float, y1: Float, x2: Float, y2: Float, color: Color = ink, width: Float = 1.48f) =
         scope.drawLine(color, p(x1, y1), p(x2, y2), width * u, StrokeCap.Round)
     private fun circle(x: Float, y: Float, r: Float, color: Color = accent, stroke: Boolean = false) =
-        scope.drawCircle(color, r * u, p(x, y), style = if (stroke) Stroke(1.25f * u) else Fill)
+        scope.drawMarkerDisc(color, r * u, p(x, y), ink, if (stroke) categoryMarkerStroke(u) else null)
     private fun rect(x: Float, y: Float, w: Float, h: Float, color: Color = pale, radius: Float = 1.3f, stroke: Boolean = false) =
-        scope.drawRoundRect(color, p(x, y), s(w, h), CornerRadius(radius * u), style = if (stroke) Stroke(1.25f * u) else Fill)
+        scope.drawMarkerTile(color, p(x, y), s(w, h), CornerRadius(radius * u), ink, if (stroke) categoryMarkerStroke(u) else null)
     private fun arc(start: Float, sweep: Float, x: Float, y: Float, w: Float, h: Float, color: Color = ink, width: Float = 1.3f) =
         scope.drawArc(color, start, sweep, false, p(x, y), s(w, h), style = Stroke(width * u, cap = StrokeCap.Round))
     private fun path(fill: Color = pale, block: Path.() -> Unit) {
         val value = Path().apply(block)
         scope.drawPath(value, fill)
-        scope.drawPath(value, ink, style = Stroke(1.15f * u, cap = StrokeCap.Round))
+        scope.drawPath(value, ink, style = categoryMarkerStroke(u))
     }
 
     fun draw(kind: String) = when (kind) {

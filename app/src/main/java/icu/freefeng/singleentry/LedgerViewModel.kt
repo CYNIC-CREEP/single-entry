@@ -54,6 +54,7 @@ import icu.freefeng.singleentry.data.multiExpenseGroupCategory
 import icu.freefeng.singleentry.data.canonicalPlaceKey
 import icu.freefeng.singleentry.update.UpdateChecker
 import icu.freefeng.singleentry.update.UpdateInfo
+import icu.freefeng.singleentry.update.unreadReleaseHighlights
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -302,6 +303,10 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var updateState by mutableStateOf<UpdateState>(UpdateState.Idle)
         private set
+    internal var releaseHighlights by mutableStateOf(
+        unreadReleaseHighlights(BuildConfig.VERSION_NAME, preferencesStore.acknowledgedReleaseVersion())
+    )
+        private set
     var dataTransferState by mutableStateOf<DataTransferState>(DataTransferState.Idle)
         private set
     var billImportState by mutableStateOf<BillImportState>(BillImportState.Idle)
@@ -425,7 +430,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun saveEntry(entry: LedgerEntry) {
+    fun saveEntry(entry: LedgerEntry): Long {
         val previous = entries.firstOrNull { it.id == entry.id && entry.id != 0L }
         if (previous != null && previous.type == entry.type) {
             when (entry.type) {
@@ -563,6 +568,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
             entryRuleMemory.markManualPlace(savedId)
         }
         entries = database.allEntries()
+        return savedId
     }
 
     fun considerClipboardText(text: String) {
@@ -1474,6 +1480,12 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun dismissUpdateMessage() {
         updateState = UpdateState.Idle
+    }
+
+    internal fun dismissReleaseHighlights() {
+        if (releaseHighlights == null) return
+        preferencesStore.acknowledgeRelease(BuildConfig.VERSION_NAME)
+        releaseHighlights = null
     }
 
     override fun onCleared() {

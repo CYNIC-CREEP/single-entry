@@ -3,16 +3,9 @@ package icu.freefeng.singleentry.ui.screens
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -24,18 +17,25 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -75,11 +75,14 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
+import icu.freefeng.singleentry.ui.LedgerControlShape
+import icu.freefeng.singleentry.ui.LedgerPanelCorner
 import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.GlassDialogWindowEffect
 import androidx.lifecycle.LifecycleEventObserver
@@ -99,7 +102,10 @@ import icu.freefeng.singleentry.data.ProblemIssueDraft
 import icu.freefeng.singleentry.data.RecycleBinEntry
 import icu.freefeng.singleentry.data.SharedBillRecord
 import icu.freefeng.singleentry.ui.LocalLayoutScale
+import icu.freefeng.singleentry.ui.SubpageBackHandler
+import icu.freefeng.singleentry.ui.SubpageTransitionHost
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
+import icu.freefeng.singleentry.ui.subpageOrigin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -169,26 +175,26 @@ fun ProfileScreen(
     problemUploadState: ProblemUploadState,
     onUploadProblems: (List<ProblemIssueDraft>) -> Unit,
     onDismissProblemUploadState: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isActive: Boolean = true
 ) {
     var page by rememberSaveable { mutableStateOf(ProfilePage.HOME) }
     val backHome = { page = ProfilePage.HOME }
     val goBack = {
         page = if (page == ProfilePage.RECYCLE_BIN) ProfilePage.DATA else ProfilePage.HOME
     }
-    BackHandler(enabled = page != ProfilePage.HOME, onBack = goBack)
-
-    AnimatedContent(
-        targetState = page,
-        modifier = modifier.fillMaxSize(),
-        transitionSpec = {
-            if (targetState == ProfilePage.HOME) {
-                (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { it / 5 } + fadeOut())
-            } else {
-                (slideInHorizontally { it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { -it / 5 } + fadeOut())
+    SubpageBackHandler(enabled = isActive && page != ProfilePage.HOME, onBack = goBack)
+    SubpageTransitionHost(
+        route = page,
+        parentOf = { destination ->
+            when (destination) {
+                ProfilePage.HOME -> null
+                ProfilePage.RECYCLE_BIN -> ProfilePage.DATA
+                else -> ProfilePage.HOME
             }
         },
-        label = "profile_page_transition"
+        modifier = modifier,
+        isActive = isActive
     ) { current ->
         when (current) {
             ProfilePage.HOME -> ProfileHome(
@@ -254,6 +260,9 @@ fun ProfileScreen(
                 onDismissSharedMessage = onDismissSharedMessage,
                 recycleBinCount = recycleBinEntries.size,
                 onOpenRecycleBin = { page = ProfilePage.RECYCLE_BIN },
+                recycleBinOrigin = Modifier.subpageOrigin(
+                    ProfilePage.RECYCLE_BIN, MaterialTheme.colorScheme.surface, LedgerPanelCorner
+                ),
                 onClearEntries = onClearEntries,
                 onDismissMessage = onDismissDataMessage
             )
@@ -295,11 +304,19 @@ private fun ProfileHome(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     var editProfile by remember { mutableStateOf(false) }
-    var financeQuote by remember { mutableStateOf(financeQuotes.random()) }
+    var financeQuote by rememberSaveable { mutableStateOf(financeQuotes.random()) }
     DisposableEffect(lifecycleOwner) {
+        // An observer added to a started owner immediately replays ON_START.
+        // Keep the same quote when the parent is recomposed for a return.
+        var wasStopped = !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_START) {
-                financeQuote = financeQuotes.filterNot { it == financeQuote }.random()
+            when (event) {
+                Lifecycle.Event.ON_STOP -> wasStopped = true
+                Lifecycle.Event.ON_START -> if (wasStopped) {
+                    wasStopped = false
+                    financeQuote = financeQuotes.filterNot { it == financeQuote }.random()
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -333,7 +350,7 @@ private fun ProfileHome(
         item {
             Card(
                 modifier = Modifier.fillMaxWidth().clickable { editProfile = true },
-                shape = RoundedCornerShape(24.dp),
+                shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
             ) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 16.dp)) {
@@ -371,30 +388,30 @@ private fun ProfileHome(
         item { SectionTitle("账本") }
         item {
             SettingsCard {
-                SettingsRow(Icons.Rounded.PinDrop, "常去地点", "", onOpenPlaces)
+                SettingsSubpageRow(ProfilePage.PLACES, Icons.Rounded.PinDrop, "常去地点", onClick = onOpenPlaces)
                 SettingsDivider()
-                SettingsRow(
+                SettingsSubpageRow(
+                    ProfilePage.BUDGET,
                     Icons.Rounded.AccountBalanceWallet,
                     "每月预算",
-                    "",
-                    onOpenBudget
+                    onClick = onOpenBudget
                 )
                 SettingsDivider()
-                SettingsRow(Icons.Rounded.Style, "个性化", "", onOpenPersonalization)
+                SettingsSubpageRow(ProfilePage.PERSONALIZATION, Icons.Rounded.Style, "个性化", onClick = onOpenPersonalization)
             }
         }
         item { SectionTitle("应用") }
         item {
             SettingsCard {
-                SettingsRow(Icons.Rounded.CloudSync, "软件数据", "", onOpenData)
+                SettingsSubpageRow(ProfilePage.DATA, Icons.Rounded.CloudSync, "软件数据", onClick = onOpenData)
                 SettingsDivider()
-                SettingsRow(Icons.Rounded.Star, "更多功能", "", onOpenMore)
+                SettingsSubpageRow(ProfilePage.MORE, Icons.Rounded.Star, "更多功能", onClick = onOpenMore)
             }
         }
         item { SectionTitle("关于") }
         item {
             SettingsCard {
-                SettingsRow(Icons.Rounded.Info, "关于 single entry", "", onOpenAbout)
+                SettingsSubpageRow(ProfilePage.ABOUT, Icons.Rounded.Info, "关于 single entry", onClick = onOpenAbout)
             }
         }
         item {
@@ -488,6 +505,7 @@ private fun rememberProfileBitmap(uriText: String): androidx.compose.runtime.Sta
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProfileEditorDialog(
     preferences: AppPreferences,
@@ -519,7 +537,7 @@ private fun ProfileEditorDialog(
 
     Dialog(
         onDismissRequest = { finishDialog(onDismiss) },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         GlassDialogWindowEffect(nativeDepthBlur = false)
         LaunchedEffect(Unit) { appeared = true }
@@ -534,7 +552,11 @@ private fun ProfileEditorDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.13f * progress)),
+                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.13f * progress))
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(vertical = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
             Surface(
@@ -548,13 +570,14 @@ private fun ProfileEditorDialog(
                         scaleY = 0.975f + 0.025f * progress
                         translationY = (1f - progress) * 10.dp.toPx()
                     },
-                shape = RoundedCornerShape(28.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.13f)),
                 shadowElevation = 10.dp,
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text("编辑名片", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -563,18 +586,23 @@ private fun ProfileEditorDialog(
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         builtInAvatars.forEachIndexed { index, drawable ->
                             val selected = avatar == index && (clearPhoto || preferences.profileImageUri.isBlank())
                             Surface(
-                                modifier = Modifier.size(45.dp).clickable {
-                                    avatar = index
-                                    clearPhoto = true
-                                },
+                                modifier = Modifier.size(48.dp).selectable(
+                                    selected = selected,
+                                    enabled = !closing,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        avatar = index
+                                        clearPhoto = true
+                                    }
+                                ),
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(
@@ -599,7 +627,7 @@ private fun ProfileEditorDialog(
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("昵称") },
                         singleLine = true,
-                        shape = RoundedCornerShape(17.dp),
+                        shape = LedgerControlShape,
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -639,7 +667,7 @@ fun SectionTitle(text: String) {
 fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) { Column(content = content) }
 }
@@ -653,7 +681,7 @@ fun SettingsDivider() {
 fun SettingsIcon(icon: ImageVector, danger: Boolean = false) {
     Surface(
         modifier = Modifier.size(42.dp),
-        shape = RoundedCornerShape(15.dp),
+        shape = MaterialTheme.shapes.small,
         color = if (danger) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.40f)
         else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
     ) {
@@ -670,9 +698,27 @@ fun SettingsIcon(icon: ImageVector, danger: Boolean = false) {
 }
 
 @Composable
-fun SettingsRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
+fun SettingsRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) =
+    SettingsRowContent(icon, title, subtitle, Modifier, onClick)
+
+@Composable
+internal fun SettingsSubpageRow(
+    destination: Any,
+    icon: ImageVector,
+    title: String,
+    subtitle: String = "",
+    radius: androidx.compose.ui.unit.Dp = 0.dp,
+    onClick: () -> Unit
+) = SettingsRowContent(
+    icon, title, subtitle,
+    Modifier.subpageOrigin(destination, MaterialTheme.colorScheme.surface, radius),
+    onClick
+)
+
+@Composable
+private fun SettingsRowContent(icon: ImageVector, title: String, subtitle: String, modifier: Modifier, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 15.dp, vertical = 13.dp),
+        modifier = modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 15.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         SettingsIcon(icon)

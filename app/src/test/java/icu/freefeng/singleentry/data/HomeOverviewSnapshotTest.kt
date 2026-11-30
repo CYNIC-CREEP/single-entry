@@ -116,14 +116,14 @@ class HomeOverviewSnapshotTest {
     }
 
     @Test
-    fun previewPinsNotesAndIncludesOnlyThreeNewestIndividualTransactions() {
-        val entries = (1L..6L).map { id ->
+    fun previewPinsNotesAndIncludesSixNewestIndividualTransactions() {
+        val entries = (1L..8L).map { id ->
             LedgerEntry(id, "交易$id", id * 100, if (id % 2L == 0L) EntryType.INCOME else EntryType.EXPENSE,
                 timestamp = time("2026-10-16") + id)
         } + LedgerEntry(10, "今日备注", 0, EntryType.NOTE, timestamp = time("2026-10-16", 0))
         val result = buildHomeOverviewSnapshot(entries, time("2026-10-16"), zone)
-        assertEquals(listOf(10L, 6L, 5L, 4L), result.previewEntries.map { it.id })
-        assertEquals(6, result.transactionCount)
+        assertEquals(listOf(10L, 8L, 7L, 6L, 5L, 4L, 3L), result.previewEntries.map { it.id })
+        assertEquals(8, result.transactionCount)
     }
 
     @Test

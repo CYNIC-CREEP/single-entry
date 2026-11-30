@@ -61,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -90,6 +91,9 @@ import icu.freefeng.singleentry.data.OtherLedgerBook
 import icu.freefeng.singleentry.data.OtherLedgerEntry
 import icu.freefeng.singleentry.data.OtherLedgerEntryType
 import icu.freefeng.singleentry.ui.GlassAlertDialog
+import icu.freefeng.singleentry.ui.LedgerControlShape
+import icu.freefeng.singleentry.ui.LedgerPanelCorner
+import icu.freefeng.singleentry.ui.LocalLedgerDockHeight
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.ui.formatMoney
 import java.math.RoundingMode
@@ -116,7 +120,9 @@ fun OtherLedgerDestination(onDismiss: () -> Unit) {
             // paint or the Today screen underneath will show through.
             color = otherLedgerPageColor()
         ) {
-            OtherLedgerScreen(onBack = onDismiss)
+            CompositionLocalProvider(LocalLedgerDockHeight provides null) {
+                OtherLedgerScreen(onBack = onDismiss)
+            }
         }
     }
 }
@@ -171,6 +177,7 @@ fun OtherLedgerScreen(
         pageCount = { books.size + 1 }
     )
     var editingEntry by remember { mutableStateOf<OtherLedgerEntry?>(null) }
+    val arrival = rememberLedgerRowArrival()
     var addingToBook by remember { mutableStateOf<Long?>(null) }
     var editingBook by remember { mutableStateOf<OtherLedgerBook?>(null) }
     var deletingBook by remember { mutableStateOf<OtherLedgerBook?>(null) }
@@ -224,6 +231,7 @@ fun OtherLedgerScreen(
             ) { page ->
                 books.getOrNull(page)?.let { book ->
                         OtherLedgerPage(
+                            newEntryId = arrival.id,
                             book = book,
                             entries = viewModel.entriesByBook[book.id].orEmpty(),
                             onEditBook = { editingBook = book },
@@ -268,7 +276,7 @@ fun OtherLedgerScreen(
                     .align(Alignment.CenterStart)
                     .width(railWidth)
                     .height(158.dp),
-                shape = RoundedCornerShape(topEnd = 32.dp, bottomEnd = 32.dp),
+                shape = RoundedCornerShape(topEnd = LedgerPanelCorner, bottomEnd = LedgerPanelCorner),
                 color = MaterialTheme.colorScheme.primaryContainer,
                 shadowElevation = 5.dp
             ) {
@@ -306,7 +314,8 @@ fun OtherLedgerScreen(
                 addingToBook = null
             },
             onSave = {
-                viewModel.saveEntry(it)
+                val savedId = viewModel.saveEntry(it)
+                if (entry == null) arrival.mark(savedId)
                 editingEntry = null
                 addingToBook = null
             },
@@ -339,7 +348,7 @@ fun OtherLedgerScreen(
             // frosted backdrop is offset by the status-bar inset and makes the
             // whole "其他账单" page appear to jump downward.
             properties = DialogProperties(decorFitsSystemWindows = false),
-            shape = RoundedCornerShape(26.dp),
+            shape = MaterialTheme.shapes.extraLarge,
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
             textButtonSpacing = 8.dp,
             title = {
@@ -430,6 +439,7 @@ private fun OtherLedgerCreatePage(onCreate: () -> Long) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun OtherLedgerPage(
+    newEntryId: Long?,
     book: OtherLedgerBook,
     entries: List<OtherLedgerEntry>,
     onEditBook: () -> Unit,
@@ -441,16 +451,15 @@ private fun OtherLedgerPage(
     val expense = entries.filter { it.type == OtherLedgerEntryType.EXPENSE }.sumOf { it.amountCents }
     val income = entries.filter { it.type == OtherLedgerEntryType.INCOME }.sumOf { it.amountCents }
 
-    Box(
+    LedgerActionViewport(
         modifier = Modifier
             .fillMaxSize()
-            .combinedClickable(onClick = {}, onLongClick = onDeleteBook)
-    ) {
+            .combinedClickable(onClick = {}, onLongClick = onDeleteBook),
+        action = { LedgerRecordAction(onClick = onAddEntry) }
+    ) { viewport, bottomClearance ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(start = 18.dp, top = 4.dp, end = 18.dp, bottom = 126.dp),
+            modifier = viewport.elasticVerticalOverscroll(),
+            contentPadding = PaddingValues(start = 18.dp, top = 4.dp, end = 18.dp, bottom = bottomClearance + 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item(key = "summary-${book.id}") {
@@ -481,6 +490,7 @@ private fun OtherLedgerPage(
                 items(entries, key = { it.id }) { entry ->
                     OtEntryRow(
                         entry = entry,
+                        modifier = Modifier.ledgerRowEntrance(entry.id == newEntryId),
                         onClick = { onEditEntry(entry) },
                         onDelete = { onDeleteEntry(entry.id) }
                     )
@@ -488,17 +498,6 @@ private fun OtherLedgerPage(
             }
         }
 
-        FloatingActionButton(
-            onClick = onAddEntry,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(end = 22.dp, bottom = 22.dp),
-            shape = RoundedCornerShape(22.dp),
-            containerColor = MaterialTheme.colorScheme.primaryContainer
-        ) {
-            Icon(Icons.Rounded.Add, contentDescription = "添加记录")
-        }
     }
 }
 
@@ -512,7 +511,7 @@ private fun OtSummaryCard(
     val balance = income - expense
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
             containerColor = lerp(
                 MaterialTheme.colorScheme.surface,
@@ -557,7 +556,7 @@ private fun OtStatLine(label: String, value: String) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.76f),
-        shape = RoundedCornerShape(16.dp)
+        shape = MaterialTheme.shapes.medium
     ) {
         Row(
             Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
@@ -570,9 +569,9 @@ private fun OtStatLine(label: String, value: String) {
 }
 
 @Composable
-private fun OtEntryRow(entry: OtherLedgerEntry, onClick: () -> Unit, onDelete: () -> Unit) {
+private fun OtEntryRow(entry: OtherLedgerEntry, modifier: Modifier = Modifier, onClick: () -> Unit, onDelete: () -> Unit) {
     SwipeRevealContainer(
-        modifier = Modifier,
+        modifier = modifier,
         enabled = true,
         onDelete = onDelete
     ) { foregroundModifier, handleModifier ->
@@ -580,7 +579,7 @@ private fun OtEntryRow(entry: OtherLedgerEntry, onClick: () -> Unit, onDelete: (
             modifier = foregroundModifier
                 .fillMaxWidth()
                 .combinedClickable(onClick = onClick, onLongClick = onClick),
-            shape = RoundedCornerShape(20.dp),
+            shape = MaterialTheme.shapes.medium,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
         ) {
@@ -590,7 +589,7 @@ private fun OtEntryRow(entry: OtherLedgerEntry, onClick: () -> Unit, onDelete: (
             ) {
                 Surface(
                     modifier = handleModifier.size(42.dp),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.56f)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -651,7 +650,7 @@ private fun OtherEntryEditorSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
+        shape = RoundedCornerShape(topStart = LedgerPanelCorner, topEnd = LedgerPanelCorner)
     ) {
         Column(
             Modifier
@@ -676,7 +675,7 @@ private fun OtherEntryEditorSheet(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(LedgerControlShape)
                             .clickable { type = choice },
                         color = if (type == choice) {
                             MaterialTheme.colorScheme.primaryContainer
@@ -703,7 +702,7 @@ private fun OtherEntryEditorSheet(
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text(if (type == OtherLedgerEntryType.NOTE) "备注标题" else "项目") },
                 singleLine = true,
-                shape = RoundedCornerShape(18.dp)
+                shape = LedgerControlShape
             )
             AnimatedVisibility(
                 visible = type != OtherLedgerEntryType.NOTE,
@@ -717,7 +716,7 @@ private fun OtherEntryEditorSheet(
                     label = { Text("金额") },
                     prefix = { Text("￥") },
                     singleLine = true,
-                    shape = RoundedCornerShape(18.dp)
+                    shape = LedgerControlShape
                 )
             }
             OutlinedTextField(
@@ -727,7 +726,7 @@ private fun OtherEntryEditorSheet(
                 label = { Text("补充说明（可不填）") },
                 minLines = 1,
                 maxLines = 2,
-                shape = RoundedCornerShape(18.dp)
+                shape = MaterialTheme.shapes.large
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 onDelete?.let {
@@ -781,7 +780,7 @@ private fun EditOtherBookDialog(
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("账本名称") },
                     singleLine = true,
-                    shape = RoundedCornerShape(18.dp)
+                    shape = LedgerControlShape
                 )
                 OutlinedTextField(
                     value = note,
@@ -790,7 +789,7 @@ private fun EditOtherBookDialog(
                     label = { Text("账本备注（可不填）") },
                     minLines = 2,
                     maxLines = 4,
-                    shape = RoundedCornerShape(18.dp)
+                    shape = MaterialTheme.shapes.large
                 )
             }
         },
@@ -813,7 +812,7 @@ private fun EditOtherBookDialog(
                     disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                     disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                 ),
-                shape = RoundedCornerShape(16.dp)
+                shape = LedgerControlShape
             ) {
                 Text("保存", fontWeight = FontWeight.Bold)
             }

@@ -11,12 +11,10 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -29,12 +27,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card as MaterialCard
 import androidx.compose.material3.CardColors
@@ -55,16 +57,18 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -74,9 +78,8 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.EntryType
@@ -85,6 +88,7 @@ import icu.freefeng.singleentry.data.budgetForMonth
 import icu.freefeng.singleentry.data.categoryOf
 import icu.freefeng.singleentry.data.expenseBudgetForYear
 import icu.freefeng.singleentry.ui.LocalLayoutScale
+import icu.freefeng.singleentry.ui.HomePageSettleSpec
 import icu.freefeng.singleentry.ui.analysisBalanceContainer
 import icu.freefeng.singleentry.ui.softCardShadow
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
@@ -95,7 +99,7 @@ import icu.freefeng.singleentry.ui.monthKey
 import icu.freefeng.singleentry.ui.monthTitle
 import java.util.Calendar
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -108,7 +112,7 @@ private fun analysisMainCardColor(): Color {
     // Keep analysis cards one visible step above the page while inheriting the
     // active palette. The previous fixed warm beige stayed behind after a theme
     // switch and made mint/purple palettes look mixed together.
-    return lerp(colors.surface, colors.surfaceVariant, 0.68f)
+    return colors.surfaceContainerLow
 }
 
 @Composable
@@ -116,14 +120,14 @@ private fun analysisInnerItemColor(): Color {
     val colors = MaterialTheme.colorScheme
     // Inner ranking rows are lighter than their parent card, with a restrained
     // primary tint so their hierarchy remains clear in every palette.
-    return lerp(colors.surface, colors.primaryContainer, 0.10f)
+    return lerp(colors.surfaceContainerHigh, colors.primaryContainer, 0.12f)
 }
 
 /** A paging/animation host owns the shadow when its child must be clipped. */
 @Composable
 private fun Card(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(22.dp),
+    shape: Shape = MaterialTheme.shapes.large,
     colors: CardColors = CardDefaults.cardColors(),
     drawShadow: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
@@ -138,12 +142,16 @@ fun AnalysisScreen(
     entries: List<LedgerEntry>,
     preferences: AppPreferences,
     onNavigateLedgerDay: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    isActive: Boolean = true,
+    onOpenAssistantChat: (() -> Unit)? = null
 ) {
     val currentMonthStart = remember { startOfMonth(System.currentTimeMillis()) }
-    var monthOffset by remember(preferences.recent30DaysAnalysisEnabled) {
-        mutableIntStateOf(if (preferences.recent30DaysAnalysisEnabled) RECENT_30_DAYS_OFFSET else 0)
+    val periodPager = key("analysis-period-pages", preferences.recent30DaysAnalysisEnabled) {
+        rememberPagerState(initialPage = 1, pageCount = { AnalysisPeriodPageCount })
     }
+    val monthOffset = analysisPeriodOffset(periodPager.settledPage, preferences.recent30DaysAnalysisEnabled)
     val isAnnual = monthOffset == ANNUAL_SUMMARY_OFFSET
     val isRecent30Days = monthOffset == RECENT_30_DAYS_OFFSET
     val selectedMonth = remember(monthOffset, currentMonthStart) {
@@ -160,21 +168,24 @@ fun AnalysisScreen(
     val periodLabel = when {
         isAnnual -> "本年度"
         isRecent30Days -> "最近30天"
-        else -> "本月"
+        monthOffset == 0 -> "本月"
+        else -> monthBookLabel(key)
     }
-    val periodEntries = remember(entries, key, isAnnual, isRecent30Days, selectedYear, recent30Start, referenceTime) {
+    val periodEntries = remember(entries, selectedMonth, isAnnual, isRecent30Days, selectedYear, recent30Start, referenceTime) {
         if (isAnnual) {
-            entries.filter { calendarYear(it.timestamp) == selectedYear }
+            val window = localYearWindow(selectedYear)
+            entries.filter { it.timestamp in window }
         } else if (isRecent30Days) {
             entries.filter { it.timestamp in recent30Start..referenceTime }
         } else {
-            entries.filter { monthKey(it.timestamp) == key }
+            val window = localMonthWindow(selectedMonth)
+            entries.filter { it.timestamp in window }
         }
     }
-    val expenses = periodEntries.filter { it.type == EntryType.EXPENSE }
-    val incomes = periodEntries.filter { it.type == EntryType.INCOME }
-    val expense = expenses.sumOf { it.amountCents }
-    val income = incomes.sumOf { it.amountCents }
+    val expenses = remember(periodEntries) { periodEntries.filter { it.type == EntryType.EXPENSE } }
+    val incomes = remember(periodEntries) { periodEntries.filter { it.type == EntryType.INCOME } }
+    val expense = remember(expenses) { expenses.sumOf { it.amountCents } }
+    val income = remember(incomes) { incomes.sumOf { it.amountCents } }
     val balance = income - expense
     val calendar = Calendar.getInstance().apply { timeInMillis = selectedMonth }
     val currentMonth = calendar.get(Calendar.YEAR) == now.get(Calendar.YEAR) && calendar.get(Calendar.MONTH) == now.get(Calendar.MONTH)
@@ -216,32 +227,31 @@ fun AnalysisScreen(
                 CategoryRhythmSeries(category, (1..observedUnits).map { totals[it] ?: 0L })
             }
     }
-    val categoryTotals = expenses.groupBy { it.category }.mapValues { (_, list) -> list.sumOf { it.amountCents } }
-        .toList().sortedByDescending { it.second }.take(5)
-    val placeTotals = expenses
-        .mapNotNull { entry -> entry.placeName?.trim()?.takeIf(String::isNotEmpty)?.let { it to entry.amountCents } }
-        .groupBy({ it.first }, { it.second })
-        .mapValues { (_, amounts) -> amounts.sum() }
-        .toList()
-        .sortedWith(compareByDescending<Pair<String, Long>> { it.second }.thenBy { it.first })
-        .take(5)
+    val categoryTotals = remember(expenses) {
+        expenses.groupBy { it.category }.mapValues { (_, list) -> list.sumOf { it.amountCents } }
+            .toList().sortedByDescending { it.second }.take(5)
+    }
+    val placeTotals = remember(expenses) {
+        expenses.mapNotNull { entry -> entry.placeName?.trim()?.takeIf(String::isNotEmpty)?.let { it to entry.amountCents } }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, amounts) -> amounts.sum() }
+            .toList()
+            .sortedWith(compareByDescending<Pair<String, Long>> { it.second }.thenBy { it.first })
+            .take(5)
+    }
     val expenseFrequent = remember(expenses, preferences.mergeSimilarExpenseKeywords) {
         keywordFrequency(expenses, mergeSimilarExpenses = preferences.mergeSimilarExpenseKeywords)
     }
     val incomeFrequent = remember(incomes) { keywordFrequency(incomes, mergeSimilarExpenses = false) }
-    val previousKey = monthKey(moveMonth(selectedMonth, -1))
-    val previousExpense = if (isAnnual) {
-        entries.filter {
-            it.type == EntryType.EXPENSE &&
-                isInYearThroughMonthDay(it.timestamp, selectedYear - 1, now.get(Calendar.MONTH), now.get(Calendar.DAY_OF_MONTH))
-        }.sumOf { it.amountCents }
-    } else if (isRecent30Days) {
-        val previousStart = recent30Start - 30L * DAY_MILLIS
-        entries.filter {
-            it.type == EntryType.EXPENSE && it.timestamp >= previousStart && it.timestamp < recent30Start
-        }.sumOf { it.amountCents }
-    } else {
-        entries.filter { it.type == EntryType.EXPENSE && monthKey(it.timestamp) == previousKey }.sumOf { it.amountCents }
+    val todayMonth = now.get(Calendar.MONTH)
+    val todayDay = now.get(Calendar.DAY_OF_MONTH)
+    val previousExpense = remember(entries, isAnnual, isRecent30Days, selectedYear, selectedMonth, recent30Start, todayMonth, todayDay) {
+        val window = when {
+            isAnnual -> localYearWindow(selectedYear - 1, todayMonth, todayDay)
+            isRecent30Days -> (recent30Start - 30L * DAY_MILLIS) until recent30Start
+            else -> localMonthWindow(moveMonth(selectedMonth, -1))
+        }
+        entries.sumOf { if (it.type == EntryType.EXPENSE && it.timestamp in window) it.amountCents else 0L }
     }
     val changePercent = if (previousExpense > 0) ((expense - previousExpense) * 100.0 / previousExpense) else null
     val budgetCents = (
@@ -258,7 +268,7 @@ fun AnalysisScreen(
     var selectedDestinationPage by rememberSaveable { mutableIntStateOf(-1) }
     var selectedDestinationValue by rememberSaveable { mutableStateOf<String?>(null) }
 
-    BackHandler(enabled = selectedKeyword != null || selectedDestinationValue != null) {
+    BackHandler(enabled = isActive && (selectedKeyword != null || selectedDestinationValue != null)) {
         selectedKeyword = null
         selectedDestinationPage = -1
         selectedDestinationValue = null
@@ -315,47 +325,53 @@ fun AnalysisScreen(
         return
     }
 
-    icu.freefeng.singleentry.ui.ScrollEdgeLayout(
-        modifier = modifier
-            .fillMaxSize()
-            .background(analysisPageBackgroundColor())
-            .statusBarsPadding(),
+    val assistantAction: (@Composable () -> Unit)? = if (onOpenAssistantChat == null) null
+    else { { LedgerTextAction("问", "问小橘", onOpenAssistantChat) } }
+    LedgerActionViewport(modifier = modifier.fillMaxSize().graphicsLayer(), action = assistantAction) { viewport, bottomClearance ->
+      icu.freefeng.singleentry.ui.ScrollEdgeLayout(
+        modifier = viewport.background(analysisPageBackgroundColor()).statusBarsPadding(),
         topBar = {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
-                    start = 18.dp * scale,
+                    start = 10.dp * scale,
                     top = 16.dp * scale,
                     end = 18.dp * scale,
                     bottom = 10.dp * scale
-                )
+                ),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("账本分析", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
-            Text(
-                text = when {
-                    isAnnual -> "从记录里看见 ${selectedYear}年 的生活节奏"
-                    isRecent30Days -> "从最近30天里看见生活节奏"
-                    else -> "从记录里看见 ${monthTitle(key)} 的生活节奏"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回首页")
+            }
+            Column(Modifier.weight(1f)) {
+                Text("账单分析", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
+                Text(
+                    text = when {
+                        isAnnual -> "从记录里看见 ${selectedYear}年 的生活节奏"
+                        isRecent30Days -> "从最近30天里看见生活节奏"
+                        else -> "从记录里看见 ${monthTitle(key)} 的生活节奏"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }) { topInset ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(18.dp * scale, topInset + 2.dp * scale, 18.dp * scale, 120.dp),
+            overscrollEffect = null,
+            contentPadding = PaddingValues(18.dp * scale, topInset + 2.dp * scale, 18.dp * scale, bottomClearance + 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp * scale)
         ) {
         item {
             MonthSummaryCards(
                 entries = entries,
                 currentMonthStart = currentMonthStart,
-                monthOffset = monthOffset,
+                state = periodPager,
                 recent30DaysEnabled = preferences.recent30DaysAnalysisEnabled,
-                referenceTime = referenceTime,
-                onMonthOffsetChanged = { monthOffset = it }
+                referenceTime = referenceTime
             )
         }
         if (expenseFrequent.isNotEmpty() || incomeFrequent.isNotEmpty()) {
@@ -381,7 +397,7 @@ fun AnalysisScreen(
                 SectionTitle("预算与趋势")
                 Card(
                     Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
+                    shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(
                         containerColor = analysisMainCardColor()
                     ),
@@ -454,6 +470,7 @@ fun AnalysisScreen(
             }
         }
         }
+      }
     }
 }
 
@@ -576,160 +593,27 @@ private fun Modifier.localPagerSwipe(
     }
 }
 
-private data class LocalPagerGestureResult(
-    val ownsGesture: Boolean,
-    val startPage: Int,
-    val horizontalDistance: Float
-)
-
-/**
- * A small pager whose content follows the finger. Only directions with a
- * neighbouring local page are consumed; edge swipes remain available to the
- * app's 今日 / 分析 / 我 pager.
- */
+/** Let Compose own touch, velocity, clipping and cancellation of the settle. */
 @Composable
 private fun InteractiveCardPager(
     currentPage: Int,
     pageCount: Int,
     onPageChanged: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    content: @Composable (page: Int, incomingAnimationKey: Int?) -> Unit
+    content: @Composable (page: Int) -> Unit
 ) {
-    val safePageCount = pageCount.coerceAtLeast(1)
-    var visualPage by remember { mutableIntStateOf(currentPage.coerceIn(0, safePageCount - 1)) }
-    var dragOffsetPx by remember { mutableStateOf(0f) }
-    var viewportWidthPx by remember { mutableIntStateOf(0) }
-    var localGestureInProgress by remember { mutableStateOf(false) }
-    var incomingPage by remember { mutableStateOf<Int?>(null) }
-    var transitionSerial by remember { mutableIntStateOf(0) }
-    val latestCurrentPage by rememberUpdatedState(currentPage)
+    val state = rememberPagerState(initialPage = currentPage, pageCount = { pageCount })
     val latestOnPageChanged by rememberUpdatedState(onPageChanged)
-
-    // A local page may also be changed by restored state. Do not snap while a
-    // finger is driving the card, otherwise the page can jump under the drag.
-    LaunchedEffect(currentPage, safePageCount, localGestureInProgress) {
-        if (!localGestureInProgress) {
-            visualPage = currentPage.coerceIn(0, safePageCount - 1)
-            dragOffsetPx = 0f
-        }
+    LaunchedEffect(state) {
+        snapshotFlow { state.settledPage }.collect { latestOnPageChanged(it) }
     }
-
-    Box(
-        modifier
-            .softCardShadow(RoundedCornerShape(22.dp))
-            .clipToBounds()
-            .onSizeChanged { viewportWidthPx = it.width }
-            .pointerInput(safePageCount, viewportWidthPx) {
-                if (viewportWidthPx <= 0 || safePageCount <= 1) return@pointerInput
-                while (true) {
-                    val gesture = awaitPointerEventScope {
-                        // Main pass visits the child before the surrounding app
-                        // pager. We consume only after direction lock *and* only
-                        // when that direction has a neighbouring local page.
-                        // At either edge nothing is consumed, so the exact same
-                        // gesture continues into Today / Analysis / Profile.
-                        val down = awaitFirstDown(
-                            requireUnconsumed = false,
-                            pass = PointerEventPass.Main
-                        )
-                        val startPage = visualPage.coerceIn(0, safePageCount - 1)
-                        var horizontalDistance = 0f
-                        var verticalDistance = 0f
-                        var ownsGesture: Boolean? = null
-                        var stillPressed = true
-
-                        do {
-                            val event = awaitPointerEvent(PointerEventPass.Main)
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                                ?: event.changes.firstOrNull()
-                            if (change == null) {
-                                stillPressed = false
-                            } else {
-                                val delta = change.positionChange()
-                                horizontalDistance += delta.x
-                                verticalDistance += delta.y
-
-                                if (ownsGesture == null &&
-                                    (abs(horizontalDistance) > viewConfiguration.touchSlop ||
-                                        abs(verticalDistance) > viewConfiguration.touchSlop)
-                                ) {
-                                    val horizontal = abs(horizontalDistance) > abs(verticalDistance)
-                                    val hasLocalPage =
-                                        (horizontalDistance < 0f && startPage < safePageCount - 1) ||
-                                            (horizontalDistance > 0f && startPage > 0)
-                                    ownsGesture = horizontal && hasLocalPage
-                                    localGestureInProgress = ownsGesture == true
-                                    if (ownsGesture == true) {
-                                        incomingPage = if (horizontalDistance < 0f) {
-                                            startPage + 1
-                                        } else {
-                                            startPage - 1
-                                        }
-                                        transitionSerial += 1
-                                    }
-                                }
-
-                                if (ownsGesture == true) {
-                                    change.consume()
-                                    dragOffsetPx = horizontalDistance.coerceIn(
-                                        -viewportWidthPx.toFloat(),
-                                        viewportWidthPx.toFloat()
-                                    )
-                                }
-                                stillPressed = change.pressed
-                            }
-                        } while (stillPressed)
-                        LocalPagerGestureResult(
-                            ownsGesture = ownsGesture == true,
-                            startPage = startPage,
-                            horizontalDistance = horizontalDistance
-                        )
-                    }
-
-                    if (gesture.ownsGesture) {
-                        val width = viewportWidthPx.toFloat()
-                        val commitDistance = (width * 0.18f).coerceAtLeast(42.dp.toPx())
-                        val targetPage = when {
-                            gesture.horizontalDistance <= -commitDistance -> gesture.startPage + 1
-                            gesture.horizontalDistance >= commitDistance -> gesture.startPage - 1
-                            else -> gesture.startPage
-                        }.coerceIn(0, safePageCount - 1)
-                        val targetOffset = when {
-                            targetPage > gesture.startPage -> -width
-                            targetPage < gesture.startPage -> width
-                            else -> 0f
-                        }
-                        val animation = Animatable(dragOffsetPx)
-                        animation.animateTo(targetOffset, tween(240)) {
-                            dragOffsetPx = value
-                        }
-
-                        // Update the page and offset together before the next
-                        // frame. This avoids a one-frame flash of the old card.
-                        visualPage = targetPage
-                        dragOffsetPx = 0f
-                        localGestureInProgress = false
-                        if (targetPage != latestCurrentPage) latestOnPageChanged(targetPage)
-                    } else {
-                        localGestureInProgress = false
-                        incomingPage = null
-                        dragOffsetPx = 0f
-                    }
-                }
-            }
-    ) {
-        val width = viewportWidthPx.toFloat()
-        repeat(safePageCount) { page ->
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        translationX = (page - visualPage) * width + dragOffsetPx
-                    }
-            ) {
-                content(page, transitionSerial.takeIf { page == incomingPage })
-            }
-        }
+    HorizontalPager(
+        state = state,
+        modifier = modifier.softCardShadow(MaterialTheme.shapes.large),
+        overscrollEffect = null,
+        flingBehavior = PagerDefaults.flingBehavior(state = state, snapAnimationSpec = HomePageSettleSpec),
+    ) { page ->
+        content(page)
     }
 }
 
@@ -774,15 +658,15 @@ private fun KeywordFrequencyPager(
             pageCount = 2,
             onPageChanged = { currentPage = it },
             modifier = Modifier.fillMaxWidth().height(pagerHeight)
-        ) { page, incomingAnimationKey ->
+        ) { page ->
             KeywordFrequencyCard(
                 page = page,
                 expenseItems = expenseItems,
                 incomeItems = incomeItems,
                 periodLabel = periodLabel,
                 periodOffset = periodOffset,
-                animateIncomingRows = incomingAnimationKey != null,
-                incomingAnimationKey = incomingAnimationKey,
+                animateIncomingRows = false,
+                incomingAnimationKey = null,
                 onKeywordClick = onKeywordClick
             )
         }
@@ -795,7 +679,7 @@ private fun KeywordFrequencyPager(
                     currentPage = it
                     fadeTransitionSerial += 1
                 },
-            shape = RoundedCornerShape(22.dp),
+            shape = MaterialTheme.shapes.large,
             colors = CardDefaults.cardColors(
                 containerColor = analysisMainCardColor()
             ),
@@ -840,7 +724,7 @@ private fun KeywordFrequencyCard(
 ) {
     Card(
         modifier = Modifier.fillMaxSize(),
-        shape = RoundedCornerShape(22.dp),
+        shape = MaterialTheme.shapes.large,
         drawShadow = false,
         colors = CardDefaults.cardColors(
             containerColor = analysisMainCardColor()
@@ -931,7 +815,7 @@ private fun KeywordRankRow(
     val firstItemColor = lerp(itemColor, highlighted.copy(alpha = 1f), 0.22f)
     AnimatedContent(
         targetState = state,
-        modifier = Modifier.fillMaxWidth().softCardShadow(RoundedCornerShape(15.dp), strength = 0.6f),
+        modifier = Modifier.fillMaxWidth().softCardShadow(MaterialTheme.shapes.medium, strength = 0.6f),
         contentAlignment = Alignment.Center,
         transitionSpec = {
             val delayMillis = synchronizedRankDelay(index).toInt()
@@ -940,8 +824,8 @@ private fun KeywordRankRow(
                 fadeIn(tween(180, delayMillis = delayMillis)) togetherWith
                     fadeOut(tween(120, delayMillis = delayMillis))
             } else {
-                val movingToPast = summaryAnimationPosition(targetState.periodOffset) >
-                    summaryAnimationPosition(initialState.periodOffset)
+                val movingToPast = analysisPeriodPage(targetState.periodOffset) >
+                    analysisPeriodPage(initialState.periodOffset)
                 (slideInHorizontally(tween(240, delayMillis = delayMillis)) { width ->
                     if (movingToPast) -width / 4 else width / 4
                 } +
@@ -958,7 +842,7 @@ private fun KeywordRankRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { onKeywordClick(animatedState.keyword, animatedState.page == 1) },
-            shape = RoundedCornerShape(15.dp),
+            shape = MaterialTheme.shapes.medium,
             color = if (index == 0) firstItemColor else itemColor,
             shadowElevation = 0.dp
         ) {
@@ -993,7 +877,7 @@ private fun SpendingDestinationPager(
             pageCount = 3,
             onPageChanged = { currentPage = it },
             modifier = Modifier.fillMaxWidth().height(pagerHeight)
-        ) { page, incomingAnimationKey ->
+        ) { page ->
             SpendingDestinationCard(
                 page = page,
                 categoryTotals = categoryTotals,
@@ -1001,8 +885,8 @@ private fun SpendingDestinationPager(
                 placeTotals = placeTotals,
                 periodLabel = periodLabel,
                 periodOffset = periodOffset,
-                animateIncomingRows = incomingAnimationKey != null,
-                incomingAnimationKey = incomingAnimationKey,
+                animateIncomingRows = false,
+                incomingAnimationKey = null,
                 onRankClick = onRankClick
             )
         }
@@ -1015,7 +899,7 @@ private fun SpendingDestinationPager(
                     currentPage = it
                     fadeTransitionSerial += 1
                 },
-            shape = RoundedCornerShape(22.dp),
+            shape = MaterialTheme.shapes.large,
             colors = CardDefaults.cardColors(containerColor = analysisMainCardColor()),
         ) {
             AnimatedContent(
@@ -1060,7 +944,7 @@ private fun SpendingDestinationCard(
 ) {
     Card(
         modifier = Modifier.fillMaxSize(),
-        shape = RoundedCornerShape(22.dp),
+        shape = MaterialTheme.shapes.large,
         drawShadow = false,
         colors = CardDefaults.cardColors(containerColor = analysisMainCardColor()),
     ) {
@@ -1182,8 +1066,8 @@ private fun SpendingDestinationRankRow(
                 fadeIn(tween(180, delayMillis = delayMillis)) togetherWith
                     fadeOut(tween(120, delayMillis = delayMillis))
             } else {
-                val movingForward = summaryAnimationPosition(targetState.periodOffset) >
-                    summaryAnimationPosition(initialState.periodOffset)
+                val movingForward = analysisPeriodPage(targetState.periodOffset) >
+                    analysisPeriodPage(initialState.periodOffset)
                 (slideInVertically(tween(240, delayMillis = delayMillis)) { height ->
                     if (movingForward) height / 8 else -height / 8
                 } + fadeIn(tween(190, delayMillis = delayMillis))) togetherWith
@@ -1259,7 +1143,7 @@ internal fun KeywordStatisticsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(enabled = onEntryClick != null) { onEntryClick?.invoke(entry) },
-                        shape = RoundedCornerShape(19.dp),
+                        shape = MaterialTheme.shapes.large,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     ) {
                         Row(
@@ -1327,7 +1211,7 @@ internal fun keywordFrequency(
     .take(5)
 
 internal fun normalizedExpenseKeyword(rawTitle: String): String {
-    val title = rawTitle.trim().replace(Regex("\\s+"), " ")
+    val title = rawTitle.trim().replace(keywordWhitespace, " ")
     val lower = title.lowercase()
     return when {
         "api" in lower -> "API"
@@ -1348,6 +1232,7 @@ private val NOODLE_KEYWORDS = listOf(
 )
 
 private val TAXI_KEYWORDS = listOf("打车", "滴滴", "出租车", "网约车")
+private val keywordWhitespace = Regex("\\s+")
 
 private enum class MonthSummaryKind { BALANCE, EXPENSE, INCOME }
 
@@ -1364,131 +1249,82 @@ private fun startOfLocalDay(timestamp: Long): Long = Calendar.getInstance().run 
     timeInMillis
 }
 
-internal fun summaryOffsetAfterSwipe(
-    currentOffset: Int,
-    swipeRight: Boolean,
-    recent30DaysEnabled: Boolean = false
-): Int = when {
-    swipeRight && currentOffset == ANNUAL_SUMMARY_OFFSET -> if (recent30DaysEnabled) RECENT_30_DAYS_OFFSET else 0
-    swipeRight && currentOffset == RECENT_30_DAYS_OFFSET -> 1
-    swipeRight -> (currentOffset + 1).coerceAtMost(119)
-    currentOffset > 1 -> currentOffset - 1
-    currentOffset == 1 -> if (recent30DaysEnabled) RECENT_30_DAYS_OFFSET else 0
-    currentOffset == 0 -> if (recent30DaysEnabled) RECENT_30_DAYS_OFFSET else ANNUAL_SUMMARY_OFFSET
-    currentOffset == RECENT_30_DAYS_OFFSET -> ANNUAL_SUMMARY_OFFSET
-    else -> ANNUAL_SUMMARY_OFFSET
+private const val OldestAnalysisMonthOffset = 119
+private const val AnalysisPeriodPageCount = OldestAnalysisMonthOffset + 2
+
+private fun analysisPeriodPage(offset: Int): Int = when (offset) {
+    ANNUAL_SUMMARY_OFFSET -> 0
+    RECENT_30_DAYS_OFFSET -> 1
+    else -> offset + 1
+}
+
+internal fun analysisPeriodOffset(page: Int, recent30DaysEnabled: Boolean): Int {
+    val boundedPage = page.coerceIn(0, AnalysisPeriodPageCount - 1)
+    return when (boundedPage) {
+        0 -> ANNUAL_SUMMARY_OFFSET
+        1 -> if (recent30DaysEnabled) RECENT_30_DAYS_OFFSET else 0
+        else -> boundedPage - 1
+    }
 }
 
 @Composable
 private fun MonthSummaryCards(
     entries: List<LedgerEntry>,
     currentMonthStart: Long,
-    monthOffset: Int,
+    state: PagerState,
     recent30DaysEnabled: Boolean,
-    referenceTime: Long,
-    onMonthOffsetChanged: (Int) -> Unit
+    referenceTime: Long
 ) {
-    var monthAnimationLocked by remember { mutableStateOf(false) }
-    LaunchedEffect(monthOffset) {
-        if (monthAnimationLocked) {
-            delay(480)
-            monthAnimationLocked = false
+    HorizontalPager(
+        state = state,
+        modifier = Modifier.fillMaxWidth(),
+        // Pull right for older periods, as in the previous analysis UI.
+        reverseLayout = true,
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 7.dp),
+        pageSpacing = 18.dp,
+        overscrollEffect = null,
+        flingBehavior = PagerDefaults.flingBehavior(state = state, snapAnimationSpec = HomePageSettleSpec)
+    ) { page ->
+        val offset = analysisPeriodOffset(page, recent30DaysEnabled)
+        val summary = remember(entries, currentMonthStart, offset, referenceTime) {
+            buildPeriodSummary(entries, currentMonthStart, offset, referenceTime)
+        }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            MonthSummaryLineCard(summary.label, formatSignedMoney(summary.balance), MonthSummaryKind.BALANCE)
+            MonthSummaryLineCard("支出", "￥-${formatMoney(summary.expense)}", MonthSummaryKind.EXPENSE)
+            MonthSummaryLineCard("收入", "￥+${formatMoney(summary.income)}", MonthSummaryKind.INCOME)
         }
     }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .pointerInput(monthOffset, monthAnimationLocked) {
-                var horizontalDistance = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = { horizontalDistance = 0f },
-                    onDragCancel = { horizontalDistance = 0f },
-                    onDragEnd = {
-                        if (!monthAnimationLocked) {
-                            when {
-                                horizontalDistance > 48.dp.toPx() -> {
-                                    monthAnimationLocked = true
-                                    onMonthOffsetChanged(summaryOffsetAfterSwipe(monthOffset, swipeRight = true, recent30DaysEnabled = recent30DaysEnabled))
-                                }
-                                horizontalDistance < -48.dp.toPx() && monthOffset != ANNUAL_SUMMARY_OFFSET -> {
-                                    monthAnimationLocked = true
-                                    onMonthOffsetChanged(summaryOffsetAfterSwipe(monthOffset, swipeRight = false, recent30DaysEnabled = recent30DaysEnabled))
-                                }
-                            }
-                        }
-                        horizontalDistance = 0f
-                    },
-                    onHorizontalDrag = { _, dragAmount -> horizontalDistance += dragAmount }
-                )
-            },
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        AnimatedMonthSummaryLine(entries, currentMonthStart, monthOffset, referenceTime, MonthSummaryKind.BALANCE, delayMillis = 0)
-        AnimatedMonthSummaryLine(entries, currentMonthStart, monthOffset, referenceTime, MonthSummaryKind.EXPENSE, delayMillis = 85)
-        AnimatedMonthSummaryLine(entries, currentMonthStart, monthOffset, referenceTime, MonthSummaryKind.INCOME, delayMillis = 170)
-    }
-}
-
-@Composable
-private fun AnimatedMonthSummaryLine(
-    entries: List<LedgerEntry>,
-    currentMonthStart: Long,
-    monthOffset: Int,
-    referenceTime: Long,
-    kind: MonthSummaryKind,
-    delayMillis: Int
-) {
-    AnimatedContent(
-        targetState = monthOffset,
-        modifier = Modifier.softCardShadow(RoundedCornerShape(19.dp)),
-        transitionSpec = {
-            val movingToPast = summaryAnimationPosition(targetState) > summaryAnimationPosition(initialState)
-            (slideInHorizontally(tween(280, delayMillis = delayMillis)) { width -> if (movingToPast) -width else width } +
-                fadeIn(tween(180, delayMillis = delayMillis))) togetherWith
-                (slideOutHorizontally(tween(220, delayMillis = delayMillis)) { width -> if (movingToPast) width else -width } +
-                    fadeOut(tween(140, delayMillis = delayMillis)))
-        },
-        label = "month_summary_${kind.name.lowercase()}"
-    ) { targetOffset ->
-        val summary = remember(entries, currentMonthStart, targetOffset, referenceTime) {
-            buildPeriodSummary(entries, currentMonthStart, targetOffset, referenceTime)
-        }
-        val (label, value) = when (kind) {
-            MonthSummaryKind.BALANCE -> summary.label to formatSignedMoney(summary.balance)
-            MonthSummaryKind.EXPENSE -> "支出" to "￥-${formatMoney(summary.expense)}"
-            MonthSummaryKind.INCOME -> "收入" to "￥+${formatMoney(summary.income)}"
-        }
-        MonthSummaryLineCard(label = label, value = value, kind = kind)
-    }
-}
-
-private fun summaryAnimationPosition(offset: Int): Int = when (offset) {
-    ANNUAL_SUMMARY_OFFSET -> 0
-    RECENT_30_DAYS_OFFSET, 0 -> 1
-    else -> offset + 1
 }
 
 @Composable
 private fun MonthSummaryLineCard(label: String, value: String, kind: MonthSummaryKind) {
     val surface = MaterialTheme.colorScheme.surface
+    val shape = MaterialTheme.shapes.large
     val backgroundColor = when (kind) {
         MonthSummaryKind.BALANCE -> analysisBalanceContainer(MaterialTheme.colorScheme)
         MonthSummaryKind.EXPENSE -> lerp(surface, MaterialTheme.colorScheme.tertiaryContainer, 0.52f)
         MonthSummaryKind.INCOME -> lerp(surface, MaterialTheme.colorScheme.secondaryContainer, 0.52f)
     }
     Card(
-        modifier = Modifier.fillMaxWidth().height(56.dp),
-        shape = RoundedCornerShape(19.dp),
+        modifier = Modifier.fillMaxWidth().softCardShadow(shape, strength = 0.68f),
+        shape = shape,
         drawShadow = false,
         colors = CardDefaults.cardColors(containerColor = backgroundColor),
     ) {
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 17.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 17.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+            Text(label, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                value,
+                Modifier.weight(1.35f),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.End
+            )
         }
     }
 }
@@ -1501,17 +1337,22 @@ internal fun buildPeriodSummary(
 ): PeriodSummary {
     val timestamp = if (offset < 0) currentMonthStart else moveMonth(currentMonthStart, -offset)
     val key = monthKey(timestamp)
-    val year = calendarYear(timestamp)
-    val periodEntries = when (offset) {
-        ANNUAL_SUMMARY_OFFSET -> entries.filter { calendarYear(it.timestamp) == year }
-        RECENT_30_DAYS_OFFSET -> {
-            val start = startOfLocalDay(referenceTime) - 29L * DAY_MILLIS
-            entries.filter { it.timestamp in start..referenceTime }
-        }
-        else -> entries.filter { monthKey(it.timestamp) == key }
+    val window = when (offset) {
+        ANNUAL_SUMMARY_OFFSET -> localYearWindow(calendarYear(timestamp))
+        RECENT_30_DAYS_OFFSET -> (startOfLocalDay(referenceTime) - 29L * DAY_MILLIS)..referenceTime
+        else -> localMonthWindow(timestamp)
     }
-    val expense = periodEntries.filter { it.type == EntryType.EXPENSE }.sumOf { it.amountCents }
-    val income = periodEntries.filter { it.type == EntryType.INCOME }.sumOf { it.amountCents }
+    var expense = 0L
+    var income = 0L
+    entries.forEach { entry ->
+        if (entry.timestamp in window) {
+            when (entry.type) {
+                EntryType.EXPENSE -> expense += entry.amountCents
+                EntryType.INCOME -> income += entry.amountCents
+                EntryType.NOTE -> Unit
+            }
+        }
+    }
     return PeriodSummary(
         label = when (offset) {
             ANNUAL_SUMMARY_OFFSET -> "本年度结余"
@@ -1544,10 +1385,10 @@ private fun ExpenseRhythmPager(
         pageCount = 2,
         onPageChanged = { currentPage = it },
         modifier = Modifier.fillMaxWidth().height(276.dp)
-    ) { page, _ ->
+    ) { page ->
         Card(
             modifier = Modifier.fillMaxSize(),
-            shape = RoundedCornerShape(22.dp),
+            shape = MaterialTheme.shapes.large,
             drawShadow = false,
             colors = CardDefaults.cardColors(containerColor = analysisMainCardColor())
         ) {
@@ -1757,14 +1598,21 @@ private fun calendarYear(timestamp: Long): Int = Calendar.getInstance().run {
     get(Calendar.YEAR)
 }
 
-private fun isInYearThroughMonthDay(timestamp: Long, year: Int, throughMonth: Int, throughDay: Int): Boolean =
-    Calendar.getInstance().run {
-        timeInMillis = timestamp
-        get(Calendar.YEAR) == year && (
-            get(Calendar.MONTH) < throughMonth ||
-                (get(Calendar.MONTH) == throughMonth && get(Calendar.DAY_OF_MONTH) <= throughDay)
-            )
-    }
+private fun localMonthWindow(timestamp: Long): LongRange {
+    val month = startOfMonth(timestamp)
+    return startOfLocalDay(month) until startOfLocalDay(moveMonth(month, 1))
+}
+
+private fun localYearWindow(year: Int, throughMonth: Int = Calendar.DECEMBER, throughDay: Int = 31): LongRange {
+    val boundary = Calendar.getInstance()
+    boundary.clear()
+    boundary.set(year, Calendar.JANUARY, 1, 12, 0)
+    val start = startOfLocalDay(boundary.timeInMillis)
+    boundary.set(Calendar.MONTH, throughMonth)
+    boundary.set(Calendar.DAY_OF_MONTH, throughDay.coerceAtMost(boundary.getActualMaximum(Calendar.DAY_OF_MONTH)))
+    boundary.add(Calendar.DAY_OF_MONTH, 1)
+    return start until startOfLocalDay(boundary.timeInMillis)
+}
 
 private fun moveMonth(timestamp: Long, amount: Int): Long = Calendar.getInstance().run {
     timeInMillis = timestamp

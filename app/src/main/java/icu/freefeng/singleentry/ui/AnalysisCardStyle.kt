@@ -55,6 +55,9 @@ internal fun Modifier.softCardShadow(shape: Shape, strength: Float = 1f): Modifi
 
 /** A pale brown balance card, with enough of the selected palette left to coordinate. */
 internal fun analysisBalanceContainer(colors: ColorScheme): Color {
+    if (colors.secondary.red == colors.secondary.green && colors.secondary.green == colors.secondary.blue) {
+        return lerp(colors.surface, colors.secondaryContainer, 0.68f)
+    }
     // Follow the already animated scheme continuously instead of switching at a luminance threshold.
     val brown = lerp(Color(0xFFD8B99C), Color(0xFF98785F), analysisDarkness(colors))
     return lerp(colors.surface, lerp(colors.secondaryContainer, brown, 0.65f), 0.55f)

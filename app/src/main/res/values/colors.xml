@@ -1,3 +1,4 @@
 <resources>
-    <color name="cream">#FFF8ED</color>
+    <color name="cream">#F6F6F6</color>
+    <color name="warm_dark_paper">#141414</color>
 </resources>

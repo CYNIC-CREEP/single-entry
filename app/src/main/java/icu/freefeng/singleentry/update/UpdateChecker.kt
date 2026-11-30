@@ -5,6 +5,10 @@ import kotlinx.coroutines.withContext
 import icu.freefeng.singleentry.data.CloudSubmissionClient
 import java.net.URI
 
+private val stableUpdateVersionPattern = Regex("""\d+\.\d+\.\d+""")
+
+internal fun isStableUpdateVersion(name: String): Boolean = stableUpdateVersionPattern.matches(name)
+
 data class UpdateInfo(
     val versionCode: Int,
     val versionName: String,
@@ -22,6 +26,8 @@ object UpdateChecker {
             // or change the local ledger/profile when accessing the project drive.
             val client = CloudSubmissionClient()
             val json = client.readUpdateManifest()
+            val versionName = json.getString("versionName")
+            require(isStableUpdateVersion(versionName)) { "正式更新渠道暂不可用，请稍后再试" }
             val apkUrl = if (json.has("apkPath")) {
                 client.resolveReleaseDownloadUrl(json.getString("apkPath"))
             } else {
@@ -32,7 +38,7 @@ object UpdateChecker {
             }
             UpdateInfo(
                 versionCode = json.getInt("versionCode"),
-                versionName = json.getString("versionName"),
+                versionName = versionName,
                 apkUrl = apkUrl,
                 notes = json.optString("notes", "有一个更可爱的新版等你来用。"),
                 publishedAt = json.optString("publishedAt", "")

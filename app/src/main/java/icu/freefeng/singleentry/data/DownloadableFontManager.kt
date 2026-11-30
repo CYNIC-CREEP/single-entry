@@ -28,13 +28,6 @@ data class DownloadableFontSpec(
 object DownloadableFontManager {
     val fonts: List<DownloadableFontSpec> = listOf(
         DownloadableFontSpec(
-            styleIndex = 2,
-            name = "小赖手写",
-            url = "https://pan.freefeng.icu/lanzou/Myapp/eat%20record/fonts/Xiaolai-Regular.ttf",
-            fileName = "Xiaolai-Regular.ttf",
-            openListPath = "/lanzou/Myapp/eat record/fonts/Xiaolai-Regular.ttf"
-        ),
-        DownloadableFontSpec(
             styleIndex = 3,
             name = "悠哉手写",
             url = "https://pan.freefeng.icu/lanzou/Myapp/eat%20record/fonts/Yozai-Regular.ttf",

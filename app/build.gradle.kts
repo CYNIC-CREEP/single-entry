@@ -12,6 +12,11 @@ val keystoreProperties = Properties().apply {
     if (propertiesFile.exists()) propertiesFile.inputStream().use(::load)
 }
 
+val releaseVersion = "1.5.0"
+val betaIteration: Int? = null
+val apkVersionCode = 42
+check(betaIteration == null || betaIteration > 0)
+
 android {
     namespace = "icu.freefeng.singleentry"
     compileSdk = 36
@@ -20,8 +25,8 @@ android {
         applicationId = "icu.freefeng.singleentry"
         minSdk = 26
         targetSdk = 36
-        versionCode = 25
-        versionName = "1.3.11"
+        versionCode = apkVersionCode
+        versionName = betaIteration?.let { "${releaseVersion}beta$it" } ?: releaseVersion
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

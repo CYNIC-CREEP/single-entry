@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
@@ -49,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.ProblemUploadState
 import icu.freefeng.singleentry.data.ProblemIssueDraft
 import icu.freefeng.singleentry.ui.GlassAlertDialog
@@ -64,9 +64,10 @@ fun ProblemFeedbackDialog(
     state: ProblemUploadState,
     onUpload: (List<ProblemIssueDraft>) -> Unit,
     onDismissState: () -> Unit,
+    initialText: String = "",
     onDismiss: () -> Unit
 ) {
-    val issues = remember { mutableStateListOf(IssueEditor(1)) }
+    val issues = remember { mutableStateListOf(IssueEditor(1, text = initialText.take(2_000))) }
     var nextId by remember { mutableIntStateOf(2) }
     var imageTargetId by remember { mutableStateOf<Int?>(null) }
     var showHistory by remember { mutableStateOf(false) }
@@ -159,7 +160,7 @@ fun ProblemFeedbackDialog(
                                     placeholder = { Text("请描述问题") },
                                     minLines = 3,
                                     maxLines = 7,
-                                    shape = RoundedCornerShape(14.dp)
+                                    shape = MaterialTheme.shapes.medium
                                 )
                                 IconButton(
                                     modifier = Modifier.align(Alignment.BottomEnd).padding(3.dp),
@@ -205,7 +206,7 @@ fun ProblemFeedbackDialog(
                                     1.dp,
                                     MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
                                 ),
-                                shape = RoundedCornerShape(50),
+                                shape = LedgerControlShape,
                                 onClick = {
                                     issues += IssueEditor(nextId)
                                     nextId++

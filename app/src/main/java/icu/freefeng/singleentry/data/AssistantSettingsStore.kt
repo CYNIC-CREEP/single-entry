@@ -5,8 +5,11 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.core.content.edit
+import org.json.JSONArray
+import org.json.JSONObject
 import java.net.URI
 import java.security.KeyStore
+import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -15,7 +18,8 @@ import javax.crypto.spec.GCMParameterSpec
 // Deliberately not a data class: generated toString/copy output must never print a key.
 internal class AssistantConfig(
     val endpoint: String = "", val model: String = "", val apiKey: String = "",
-    val autoAnalysisEnabled: Boolean = true
+    val autoAnalysisEnabled: Boolean = true,
+    val thinking: AssistantThinking = AssistantThinking.DEFAULT
 ) {
     val isConfigured: Boolean get() = endpoint.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank()
 }
@@ -25,40 +29,112 @@ internal fun assistantCompletionEndpoint(input: String): String {
     val uri = runCatching { URI(value) }.getOrElse { throw IllegalArgumentException("请填写有效的 HTTPS 接口地址") }
     require(uri.scheme.equals("https", true) && !uri.host.isNullOrBlank()) { "接口地址必须使用 HTTPS" }
     require(uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null) { "地址中不能包含密码、查询参数或片段" }
-    return if (uri.path.endsWith("/chat/completions")) value else "$value/chat/completions"
+    val host = uri.host.lowercase(Locale.ROOT)
+    val port = if (uri.port == -1 || uri.port == 443) "" else ":${uri.port}"
+    val path = uri.normalize().rawPath.orEmpty().trimEnd('/')
+    val suffix = if (path.endsWith("/chat/completions")) "" else "/chat/completions"
+    return "https://$host$port$path$suffix"
 }
+
+internal fun assistantSettingsDraft(input: AssistantConfig, previous: AssistantConfig): AssistantConfig {
+    val oldEndpoint = runCatching { assistantCompletionEndpoint(previous.endpoint) }.getOrNull()
+    val newEndpoint = runCatching { assistantCompletionEndpoint(input.endpoint) }.getOrNull()
+    val carriedKey = input.apiKey.trim().isNotEmpty() && input.apiKey.trim() == previous.apiKey.trim()
+    val apiKey = if (oldEndpoint != null && oldEndpoint != newEndpoint && carriedKey) "" else input.apiKey
+    return AssistantConfig(input.endpoint, input.model, apiKey, input.autoAnalysisEnabled, input.thinking)
+}
+
+internal fun assistantPersistableSettings(draft: AssistantConfig): AssistantConfig {
+    val endpoint = runCatching { assistantCompletionEndpoint(draft.endpoint) }.getOrDefault("")
+    val model = draft.model.trim().takeIf { it.length <= 120 && it.none(Char::isISOControl) }.orEmpty()
+    val key = draft.apiKey.trim().takeIf {
+        endpoint.isNotEmpty() && it.length <= 4096 && draft.apiKey.none(Char::isISOControl)
+    }.orEmpty()
+    val safeThinking = draft.thinking.takeIf { it in draft.thinkingOptions() } ?: AssistantThinking.DEFAULT
+    return AssistantConfig(endpoint, model, key, draft.autoAnalysisEnabled, safeThinking)
+}
+
+internal fun AssistantConfig.matchesSettings(other: AssistantConfig): Boolean =
+    endpoint == other.endpoint && model == other.model && apiKey == other.apiKey &&
+        autoAnalysisEnabled == other.autoAnalysisEnabled && thinking == other.thinking
+
+internal class LoadedAssistantModels(val library: AssistantModelLibrary, val legacyDraft: AssistantConfig?)
 
 /** Separate from normal preferences and excluded from Android and JSON backups. */
 internal class AssistantSettingsStore(context: Context) {
     private val preferences = context.getSharedPreferences("assistant_settings", Context.MODE_PRIVATE)
 
-    fun load(): AssistantConfig {
+    private fun loadLegacy(): AssistantConfig {
         val key = runCatching {
             val encrypted = preferences.getString("key_cipher", null) ?: return@runCatching ""
             val iv = preferences.getString("key_iv", null) ?: return@runCatching ""
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
-            String(cipher.doFinal(Base64.decode(encrypted, Base64.NO_WRAP)), Charsets.UTF_8)
+            decrypt(encrypted, iv, null)
         }.getOrDefault("")
         return AssistantConfig(preferences.getString("endpoint", "").orEmpty(), preferences.getString("model", "").orEmpty(), key,
             preferences.getBoolean("auto_analysis", true))
     }
 
-    fun save(config: AssistantConfig) {
-        val endpoint = assistantCompletionEndpoint(config.endpoint)
-        require(config.model.isNotBlank() && config.model.length <= 120) { "请填写模型名称" }
-        require(config.apiKey.isNotBlank() && !config.apiKey.contains('\n') && !config.apiKey.contains('\r')) { "请填写有效的 API Key" }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
-        val encrypted = cipher.doFinal(config.apiKey.trim().toByteArray(Charsets.UTF_8))
-        preferences.edit {
-            putString("endpoint", endpoint)
-            putString("model", config.model.trim())
-            putString("key_iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-            putString("key_cipher", Base64.encodeToString(encrypted, Base64.NO_WRAP))
-            putBoolean("auto_analysis", config.autoAnalysisEnabled)
+    fun loadModels(): LoadedAssistantModels {
+        val serialized = preferences.getString("model_library_v1", null)
+        if (serialized != null) {
+            val objectValue = JSONObject(serialized)
+            val encoded = objectValue.getJSONArray("models")
+            val models = List(encoded.length()) { index ->
+                val item = encoded.getJSONObject(index)
+                val id = item.getString("id")
+                val endpoint = item.getString("endpoint")
+                val model = item.getString("model")
+                val thinking = AssistantThinking.entries.find { it.name == item.optString("thinking") } ?: AssistantThinking.DEFAULT
+                val key = decrypt(item.getString("cipher"), item.getString("iv"), binding(id, endpoint, model))
+                val config = assistantPersistableSettings(AssistantConfig(endpoint, model, key, false, thinking))
+                require(config.isConfigured)
+                AssistantStoredModel(id, config)
+            }
+            val selection = objectValue.optString("selected").takeIf { id -> models.any { it.id == id } }
+            return LoadedAssistantModels(AssistantModelLibrary(models, selection), null)
         }
+        val legacy = assistantPersistableSettings(loadLegacy())
+        if (!legacy.isConfigured) return LoadedAssistantModels(AssistantModelLibrary(), legacy.takeIf {
+            it.endpoint.isNotBlank()
+        })
+        val migrated = AssistantModelLibrary().saveTested(legacy)
+        // Leave legacy fields intact when migration cannot be committed.
+        // The view model will report the error rather than overwrite them.
+        saveModels(migrated)
+        return LoadedAssistantModels(migrated, null)
     }
+
+    fun saveModels(library: AssistantModelLibrary) {
+        val encoded = JSONArray()
+        for (entry in library.models) {
+            val id = entry.id
+            val config = entry.config
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+                init(Cipher.ENCRYPT_MODE, secretKey())
+                updateAAD(binding(id, config.endpoint, config.model))
+            }
+            val encrypted = cipher.doFinal(config.apiKey.toByteArray(Charsets.UTF_8))
+            encoded.put(JSONObject().put("id", id).put("endpoint", config.endpoint).put("model", config.model)
+                .put("thinking", config.thinking.name)
+                .put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+                .put("cipher", Base64.encodeToString(encrypted, Base64.NO_WRAP)))
+        }
+        val value = JSONObject().put("models", encoded).put("selected", library.selectedId ?: JSONObject.NULL)
+        val editor = preferences.edit().putString("model_library_v1", value.toString())
+            .remove("key_cipher").remove("key_iv").remove("endpoint").remove("model").remove("auto_analysis")
+        check(editor.commit()) { "模型配置暂时无法写入本机" }
+    }
+
+    private fun decrypt(encrypted: String, iv: String, associated: ByteArray?): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
+            associated?.let { updateAAD(it) }
+        }
+        return String(cipher.doFinal(Base64.decode(encrypted, Base64.NO_WRAP)), Charsets.UTF_8)
+    }
+
+    private fun binding(id: String, endpoint: String, model: String): ByteArray =
+        "$id\n$endpoint\n$model".toByteArray(Charsets.UTF_8)
 
     fun loadCache(): AssistantReportCache? = runCatching {
         val key = preferences.getString("report_context", null) ?: return@runCatching null

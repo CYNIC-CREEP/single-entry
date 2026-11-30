@@ -8,7 +8,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 
@@ -20,18 +19,18 @@ internal val newSemanticLeafKinds = setOf(
 )
 
 internal fun DrawScope.drawNewSemanticLeafIcon(kind: String, accent: Color, ink: Color) {
-    val pale = accent.copy(alpha = .16f)
+    val pale = accent.copy(alpha = .30f)
     val u = size.minDimension / 24f
     val ox = (size.width - size.minDimension) / 2f
     val oy = (size.height - size.minDimension) / 2f
     fun p(x: Float, y: Float) = Offset(ox + x * u, oy + y * u)
     fun s(w: Float, h: Float) = Size(w * u, h * u)
-    fun line(x1: Float, y1: Float, x2: Float, y2: Float, color: Color = ink, width: Float = 1.35f) =
+    fun line(x1: Float, y1: Float, x2: Float, y2: Float, color: Color = ink, width: Float = 1.48f) =
         drawLine(color, p(x1, y1), p(x2, y2), width * u, StrokeCap.Round)
     fun circle(x: Float, y: Float, r: Float, color: Color = accent, stroke: Boolean = false) =
-        drawCircle(color, r * u, p(x, y), style = if (stroke) Stroke(1.25f * u) else Fill)
+        drawMarkerDisc(color, r * u, p(x, y), ink, if (stroke) categoryMarkerStroke(u) else null)
     fun rect(x: Float, y: Float, w: Float, h: Float, color: Color = pale, radius: Float = 1.5f, stroke: Boolean = false) =
-        drawRoundRect(color, p(x, y), s(w, h), CornerRadius(radius * u), style = if (stroke) Stroke(1.25f * u) else Fill)
+        drawMarkerTile(color, p(x, y), s(w, h), CornerRadius(radius * u), ink, if (stroke) categoryMarkerStroke(u) else null)
     fun arc(start: Float, sweep: Float, x: Float, y: Float, w: Float, h: Float, color: Color = ink, width: Float = 1.3f) =
         drawArc(color, start, sweep, false, p(x, y), s(w, h), style = Stroke(width * u, cap = StrokeCap.Round))
     fun text(value: String, x: Float, y: Float, textSize: Float = 4.8f) {

@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -49,6 +48,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
 import icu.freefeng.singleentry.ui.plus
 import androidx.compose.material3.Surface
@@ -83,13 +83,18 @@ import icu.freefeng.singleentry.ui.compactDayLabel
 import icu.freefeng.singleentry.ui.formatMoney
 import icu.freefeng.singleentry.ui.formatSignedMoney
 import icu.freefeng.singleentry.ui.GlassAlertDialog
+import icu.freefeng.singleentry.ui.LocalSubpageActive
+import icu.freefeng.singleentry.ui.SubpageBackHandler
+import icu.freefeng.singleentry.ui.SubpageTransitionHost
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
+import icu.freefeng.singleentry.ui.subpageOrigin
 import icu.freefeng.singleentry.ui.monthKey
 import icu.freefeng.singleentry.ui.monthTitle
 import java.util.Calendar
 
 private enum class ExportKind { PDF, EXCEL, MARKDOWN, TEXT }
 private enum class RangeEnd { START, END }
+private enum class SoftwareDataPage { HOME, EXPORT, SHARES }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -120,7 +125,8 @@ fun SoftwareDataScreen(
     recycleBinCount: Int,
     onOpenRecycleBin: () -> Unit,
     onClearEntries: () -> Unit,
-    onDismissMessage: () -> Unit
+    onDismissMessage: () -> Unit,
+    recycleBinOrigin: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val busy = dataTransferState is DataTransferState.Working ||
@@ -129,10 +135,9 @@ fun SoftwareDataScreen(
     var showClearConfirm by remember { mutableStateOf(false) }
     var showPasteDialog by remember { mutableStateOf(false) }
     var pasteText by remember { mutableStateOf("") }
-    var showExportScreen by rememberSaveable { mutableStateOf(false) }
+    var selectedPage by rememberSaveable { mutableStateOf(SoftwareDataPage.HOME) }
     var showShareDialog by remember { mutableStateOf(false) }
     var showReceiveDialog by remember { mutableStateOf(false) }
-    var showShareManager by remember { mutableStateOf(false) }
     var showImportDatePicker by remember { mutableStateOf(false) }
     var showPreviousYearConfirm by remember { mutableStateOf(false) }
     var permissionDenied by remember { mutableStateOf(false) }
@@ -157,26 +162,31 @@ fun SoftwareDataScreen(
     }
     val months = entries.map { monthKey(it.timestamp) }.distinct().sortedDescending()
 
-    if (showShareManager) {
+    SubpageBackHandler(enabled = selectedPage != SoftwareDataPage.HOME) { selectedPage = SoftwareDataPage.HOME }
+    SubpageTransitionHost(
+        route = selectedPage,
+        parentOf = { if (it == SoftwareDataPage.HOME) null else SoftwareDataPage.HOME }
+    ) { page ->
+    if (page == SoftwareDataPage.SHARES) {
         SharedBillManagementScreen(
             entries = entries,
             records = sharedBillRecords,
             busy = busy,
             state = sharedBillState,
-            onBack = { showShareManager = false },
+            onBack = { selectedPage = SoftwareDataPage.HOME },
             onUpdateRange = onUpdateSharedBill,
             onExtend = onExtendSharedBill,
             onDelete = onDeleteSharedBill,
             onDismissState = onDismissSharedMessage
         )
-        return
+        return@SubpageTransitionHost
     }
-    if (showExportScreen) {
+    if (page == SoftwareDataPage.EXPORT) {
         ExportBillScreen(
             entries = entries,
             busy = busy,
             dataTransferState = dataTransferState,
-            onBack = { showExportScreen = false },
+            onBack = { selectedPage = SoftwareDataPage.HOME },
             onDismissMessage = onDismissMessage,
             onExport = { kind, period ->
                 withWritePermission {
@@ -189,7 +199,7 @@ fun SoftwareDataScreen(
                 }
             }
         )
-        return
+        return@SubpageTransitionHost
     }
 
     Scaffold(
@@ -232,8 +242,9 @@ fun SoftwareDataScreen(
                         Icons.Rounded.EditCalendar,
                         "账单管理",
                         null,
-                        !busy
-                    ) { showShareManager = true }
+                        !busy,
+                        modifier = Modifier.subpageOrigin(SoftwareDataPage.SHARES, MaterialTheme.colorScheme.surface)
+                    ) { selectedPage = SoftwareDataPage.SHARES }
                 }
             }
             item { SectionTitle("导入与导出") }
@@ -269,8 +280,9 @@ fun SoftwareDataScreen(
                         Icons.Rounded.FileDownload,
                         "导出账单",
                         null,
-                        months.isNotEmpty() && !busy
-                    ) { showExportScreen = true }
+                        months.isNotEmpty() && !busy,
+                        modifier = Modifier.subpageOrigin(SoftwareDataPage.EXPORT, MaterialTheme.colorScheme.surface)
+                    ) { selectedPage = SoftwareDataPage.EXPORT }
                 }
             }
             item { SectionTitle("迁移与备份") }
@@ -292,7 +304,8 @@ fun SoftwareDataScreen(
                         Icons.Rounded.RestoreFromTrash,
                         "回收站",
                         "$recycleBinCount 条 · 保留 24 小时",
-                        true
+                        true,
+                        modifier = recycleBinOrigin
                     ) { onOpenRecycleBin() }
                 }
             }
@@ -311,6 +324,7 @@ fun SoftwareDataScreen(
         }
     }
 
+    if (!LocalSubpageActive.current) return@SubpageTransitionHost
     pendingBackupImport?.let { uri ->
         GlassAlertDialog(
             onDismissRequest = { pendingBackupImport = null },
@@ -330,7 +344,7 @@ fun SoftwareDataScreen(
                     onValueChange = { pasteText = it },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 210.dp, max = 420.dp),
                     placeholder = { Text("例如：\n7月1日\n老乡鸡 21.04\n家教 +160") },
-                    shape = RoundedCornerShape(16.dp)
+                    shape = MaterialTheme.shapes.medium
                 )
             },
             confirmButton = {
@@ -500,6 +514,7 @@ fun SoftwareDataScreen(
         is DataTransferState.Error -> DataMessageDialog("操作失败", dataTransferState.message, onDismissMessage)
         DataTransferState.Idle -> Unit
     }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -654,7 +669,7 @@ private fun ExportMonthOption(
                 indication = null,
                 onClick = onClick
             ),
-        shape = RoundedCornerShape(16.dp),
+        shape = LedgerControlShape,
         color = containerColor,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
     ) {
@@ -705,7 +720,7 @@ private fun SharedBillManagementScreen(
                 item {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(22.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.surface
                     ) {
                         Text("还没有在本机创建过共享账单", modifier = Modifier.padding(22.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -716,7 +731,7 @@ private fun SharedBillManagementScreen(
                 val expired = record.expiresAt in 1..System.currentTimeMillis()
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
+                    shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surface
                 ) {
                     Column(Modifier.padding(horizontal = 15.dp, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -843,7 +858,7 @@ private fun SharedBillExtendDialog(
                     listOf(7, 30, 90).forEach { option ->
                         Surface(
                             modifier = Modifier.weight(1f).clickable { days = option },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = LedgerControlShape,
                             color = if (days == option) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
                         ) { Text("+$option 天", modifier = Modifier.padding(vertical = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
                     }
@@ -887,7 +902,7 @@ private fun SharedBillPasswordField(value: String, onValueChange: (String) -> Un
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         singleLine = true,
-        shape = RoundedCornerShape(16.dp)
+        shape = LedgerControlShape
     )
 }
 
@@ -935,7 +950,7 @@ private fun ShareBillDialog(
                     listOf(7, 30, 90).forEach { days ->
                         Surface(
                             modifier = Modifier.weight(1f).clickable { shareDays = days },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = LedgerControlShape,
                             color = if (shareDays == days) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
                         ) {
                             Text("$days 天", modifier = Modifier.padding(vertical = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -949,7 +964,7 @@ private fun ShareBillDialog(
                     label = { Text("账单名称") },
                     placeholder = { Text("例如：七月旅行账单") },
                     singleLine = true,
-                    shape = RoundedCornerShape(16.dp)
+                    shape = LedgerControlShape
                 )
                 OutlinedTextField(
                     value = password,
@@ -959,7 +974,7 @@ private fun ShareBillDialog(
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     singleLine = true,
-                    shape = RoundedCornerShape(16.dp)
+                    shape = LedgerControlShape
                 )
                 Text("名称或密码任意一项错误，对方都无法找到并解密账单。", style = MaterialTheme.typography.bodySmall)
             }
@@ -995,7 +1010,7 @@ private fun ReceiveSharedBillDialog(onDismiss: () -> Unit, onReceive: (String, S
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("别人告诉你的账单名称") },
                     singleLine = true,
-                    shape = RoundedCornerShape(16.dp)
+                    shape = LedgerControlShape
                 )
                 OutlinedTextField(
                     value = password,
@@ -1005,7 +1020,7 @@ private fun ReceiveSharedBillDialog(onDismiss: () -> Unit, onReceive: (String, S
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     singleLine = true,
-                    shape = RoundedCornerShape(16.dp)
+                    shape = LedgerControlShape
                 )
                 Text("验证成功后，账目会追加到当前小账本。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -1036,10 +1051,11 @@ private fun DataActionRow(
     subtitle: String?,
     enabled: Boolean,
     danger: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 15.dp, vertical = 13.dp),
+        modifier = modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 15.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         SettingsIcon(icon, danger)

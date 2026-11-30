@@ -54,10 +54,11 @@ class OtherLedgerViewModel(application: Application) : AndroidViewModel(applicat
         refresh()
     }
 
-    fun saveEntry(entry: OtherLedgerEntry) {
-        if (books.none { it.id == entry.bookId }) return
-        store.saveEntry(entry)
+    fun saveEntry(entry: OtherLedgerEntry): Long {
+        if (books.none { it.id == entry.bookId }) return 0L
+        val id = store.saveEntry(entry)
         refresh()
+        return id
     }
 
     fun deleteEntry(entryId: Long) {

@@ -1,8 +1,8 @@
 package icu.freefeng.singleentry.ui.screens
 
+import android.animation.ValueAnimator
+
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -55,11 +55,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.Dialog
+import icu.freefeng.singleentry.ui.LedgerControlShape
+import icu.freefeng.singleentry.ui.HomePageSettleSpec
 import icu.freefeng.singleentry.data.EntryType
 import icu.freefeng.singleentry.data.LedgerEntry
 import icu.freefeng.singleentry.data.AppPreferences
@@ -104,7 +114,7 @@ fun LedgerEntryRow(
         ) { swipeModifier, handleModifier ->
             Card(
                 modifier = swipeModifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
-                shape = RoundedCornerShape(19.dp),
+                shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(
                     containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.tertiaryContainer
                 )
@@ -154,7 +164,7 @@ fun LedgerEntryRow(
     ) { swipeModifier, handleModifier ->
         Card(
             modifier = swipeModifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
-            shape = RoundedCornerShape(19.dp),
+            shape = MaterialTheme.shapes.medium,
             colors = CardDefaults.cardColors(
                 containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
             )
@@ -230,17 +240,34 @@ internal fun SwipeRevealContainer(
     }
     val density = LocalDensity.current
     val revealWidthPx = with(density) { 82.dp.toPx() }
-    var offsetPx by remember { mutableFloatStateOf(0f) }
+    val flingThresholdPx = with(density) { 500.dp.toPx() }
+    val maxReleaseVelocityPx = with(density) { 1_200.dp.toPx() }
+    val reverseDirection = LocalLayoutDirection.current == LayoutDirection.Rtl
+    var offsetPx by remember(revealWidthPx) { mutableFloatStateOf(0f) }
     var handleStartedOpen by remember { mutableStateOf(false) }
+    var settling by remember { mutableStateOf(false) }
     var settleJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
-    fun settle(target: Float) {
+    fun stopSettling() {
         settleJob?.cancel()
+        settling = false
+    }
+    fun settle(target: Float, velocity: Float = 0f) {
+        stopSettling()
+        if (!ValueAnimator.areAnimatorsEnabled() || offsetPx == target) {
+            offsetPx = target
+            return
+        }
+        settling = true
         settleJob = scope.launch {
-            Animatable(offsetPx).animateTo(
+            val reveal = Animatable(offsetPx).apply { updateBounds(0f, revealWidthPx) }
+            reveal.animateTo(
                 targetValue = target,
-                animationSpec = tween(190, easing = FastOutSlowInEasing)
+                animationSpec = HomePageSettleSpec,
+                initialVelocity = velocity.coerceIn(-maxReleaseVelocityPx, maxReleaseVelocityPx)
             ) { offsetPx = value }
+            offsetPx = target
+            settling = false
         }
     }
     val dragState = rememberDraggableState { delta ->
@@ -251,19 +278,19 @@ internal fun SwipeRevealContainer(
             offsetPx = (offsetPx + delta).coerceIn(0f, revealWidthPx)
         }
     }
+    val actionRevealed = !settling && offsetPx >= revealWidthPx - 0.5f
     Box(modifier = modifier.fillMaxWidth().clipToBounds()) {
-        Box(modifier = Modifier.matchParentSize()) {
+        if (offsetPx > 0.5f) Box(modifier = Modifier.matchParentSize()) {
             Surface(
                 modifier = Modifier
                     .padding(3.dp)
                     .fillMaxHeight()
                     .width(76.dp)
-                    .clickable(onClick = onDelete),
-                shape = RoundedCornerShape(17.dp),
+                    .then(if (actionRevealed) Modifier.clickable(role = Role.Button, onClick = onDelete)
+                    else Modifier.clearAndSetSemantics { hideFromAccessibility() }),
+                shape = LedgerControlShape,
                 color = (if (destructive) MaterialTheme.colorScheme.errorContainer
-                else MaterialTheme.colorScheme.secondaryContainer).copy(
-                    alpha = if (offsetPx > 0.5f) 1f else 0f
-                )
+                else MaterialTheme.colorScheme.secondaryContainer)
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
@@ -279,35 +306,55 @@ internal fun SwipeRevealContainer(
         content(
             Modifier
                 .offset { IntOffset(offsetPx.roundToInt(), 0) }
+                .semantics {
+                    customActions = listOf(
+                        CustomAccessibilityAction(if (actionRevealed) "收起操作" else "显示“$actionLabel”操作") {
+                            settle(if (actionRevealed) 0f else revealWidthPx)
+                            true
+                        }
+                    )
+                }
                 .draggable(
                     enabled = offsetPx > 0.5f,
                     state = closeDragState,
                     orientation = Orientation.Horizontal,
-                    onDragStarted = { settleJob?.cancel() },
-                    onDragStopped = {
-                        settle(if (offsetPx <= revealWidthPx * 0.82f) 0f else revealWidthPx)
+                    reverseDirection = reverseDirection,
+                    startDragImmediately = settling,
+                    onDragStarted = { stopSettling() },
+                    onDragStopped = { velocity ->
+                        val shouldReveal = ledgerSwipeShouldReveal(offsetPx / revealWidthPx, true, velocity, flingThresholdPx)
+                        settle(if (shouldReveal) revealWidthPx else 0f, velocity)
                     }
                 ),
             Modifier
                 .draggable(
                     state = dragState,
                     orientation = Orientation.Horizontal,
+                    reverseDirection = reverseDirection,
+                    startDragImmediately = settling,
                     onDragStarted = {
-                        settleJob?.cancel()
+                        stopSettling()
                         handleStartedOpen = offsetPx > revealWidthPx * 0.7f
                     },
-                    onDragStopped = {
-                        settle(
-                            if (handleStartedOpen) {
-                                if (offsetPx <= revealWidthPx * 0.88f) 0f else revealWidthPx
-                            } else {
-                                if (offsetPx >= revealWidthPx * 0.36f) revealWidthPx else 0f
-                            }
-                        )
+                    onDragStopped = { velocity ->
+                        val shouldReveal = ledgerSwipeShouldReveal(offsetPx / revealWidthPx, handleStartedOpen, velocity, flingThresholdPx)
+                        settle(if (shouldReveal) revealWidthPx else 0f, velocity)
                     }
                 )
         )
     }
+}
+
+internal fun ledgerSwipeShouldReveal(
+    fraction: Float,
+    startedOpen: Boolean,
+    velocity: Float,
+    flingThreshold: Float
+): Boolean = when {
+    velocity >= flingThreshold -> true
+    velocity <= -flingThreshold -> false
+    startedOpen -> fraction > 0.82f
+    else -> fraction >= 0.36f
 }
 
 @Composable
@@ -318,7 +365,7 @@ fun LedgerSnackbarHost(
     SnackbarHost(hostState = hostState, modifier = modifier) { data ->
         Snackbar(
             snackbarData = data,
-            shape = RoundedCornerShape(18.dp),
+            shape = MaterialTheme.shapes.medium,
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             actionColor = MaterialTheme.colorScheme.primary,
@@ -412,7 +459,7 @@ private fun MultiLevelExpensePickerDialog(
         GlassDialogWindowEffect(nativeDepthBlur = true)
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
+            shape = MaterialTheme.shapes.extraLarge,
             colors = CardDefaults.cardColors(containerColor = glassDialogContainerColor())
         ) {
             Column(Modifier.padding(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 8.dp)) {
@@ -476,7 +523,7 @@ private fun MultiLevelExpensePickerDialog(
                                             }
                                         }
                                     },
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = LedgerControlShape,
                                     color = if (selected) MaterialTheme.colorScheme.primaryContainer
                                     else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
                                     shadowElevation = if (selected) 3.dp else 0.dp
@@ -547,7 +594,7 @@ private fun CompactMarkerDialog(
         GlassDialogWindowEffect(nativeDepthBlur = true)
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
+            shape = MaterialTheme.shapes.extraLarge,
             colors = CardDefaults.cardColors(containerColor = glassDialogContainerColor())
         ) {
             Column(Modifier.padding(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 8.dp)) {
@@ -569,7 +616,7 @@ private fun CompactMarkerDialog(
                             row.forEach { option ->
                                 Surface(
                                     modifier = Modifier.weight(1f).clickable { onSelected(option.value) },
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = LedgerControlShape,
                                     color = if (selected == option.value) MaterialTheme.colorScheme.primaryContainer
                                     else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
                                     shadowElevation = if (selected == option.value) 3.dp else 0.dp
@@ -600,7 +647,7 @@ private fun CompactMarkerDialog(
                 }
                 Surface(
                     modifier = Modifier.align(Alignment.End).padding(top = 8.dp),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = LedgerControlShape,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
                 ) {

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudQueue
@@ -124,7 +123,7 @@ internal fun ProblemFeedbackHistoryPage() {
                     val editing = editingId == record.uploadId
                     val confirmingDelete = deleteCandidate == record.uploadId
                     Card(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         colors = CardDefaults.cardColors(
                             containerColor = if (completed) CompletedGreen.copy(alpha = 0.14f)
                             else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f)
@@ -140,7 +139,7 @@ internal fun ProblemFeedbackHistoryPage() {
                                 Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                                     Text(
                                         (if (!synchronized || record.remoteName in failedNames) "上次状态 · " else "") +
-                                            if (completed) "已完成" else "待处理",
+                                            if (completed) "已解决" else "待处理",
                                         fontWeight = FontWeight.Bold,
                                         color = if (completed) CompletedGreen else MaterialTheme.colorScheme.onSurface
                                     )
@@ -177,7 +176,7 @@ internal fun ProblemFeedbackHistoryPage() {
                                         label = { Text("问题 ${index + 1}") },
                                         minLines = 2,
                                         maxLines = 5,
-                                        shape = RoundedCornerShape(13.dp)
+                                        shape = MaterialTheme.shapes.medium
                                     )
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {

@@ -113,7 +113,7 @@ object DataTransferManager {
                 }.orEmpty(),
                 themePalette = settings.optInt("themePalette", 0),
                 nightMode = settings.optBoolean("nightMode", false),
-                followSystemNightMode = settings.optBoolean("followSystemNightMode", true),
+                followSystemNightMode = settings.optBoolean("followSystemNightMode", false),
                 layoutSize = decodeSizePercent(
                     settings.opt("layoutSize").takeUnless { it == null || it == JSONObject.NULL } as? Number,
                     sizeSchemaVersion

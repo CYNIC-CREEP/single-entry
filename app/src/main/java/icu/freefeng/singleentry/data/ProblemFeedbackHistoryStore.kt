@@ -10,7 +10,7 @@ enum class ProblemFeedbackStatus(val value: String) {
 
     companion object {
         fun from(value: String): ProblemFeedbackStatus = when (value.lowercase()) {
-            "completed", "complete", "processed", "done", "resolved" -> COMPLETED
+            "completed", "complete", "processed", "done", "resolved", "finished", "closed" -> COMPLETED
             else -> PENDING
         }
     }

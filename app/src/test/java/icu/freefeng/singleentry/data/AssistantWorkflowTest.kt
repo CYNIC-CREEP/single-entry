@@ -11,6 +11,16 @@ class AssistantWorkflowTest {
     private val report = AssistantReport("消费结构", "预算状态", "预测依据", "行动建议")
 
     @Test
+    fun routineToneDoesNotChangeAmountsOrDoubleUpOnEmoji() {
+        val total = "今天一共花了 ¥41.28，共 3 笔。"
+        assertEquals("$total (´▽｀)", warmRoutineLedgerAnswer("今天花了多少钱，帮我分类", total))
+        assertEquals("$total 🍊", warmRoutineLedgerAnswer("今天花了多少钱", total))
+        assertEquals("$total 😊", warmRoutineLedgerAnswer("今天花了多少钱", "$total 😊"))
+        assertEquals(total, warmRoutineLedgerAnswer("今天花了多少钱，不要加表情", total))
+        assertEquals(total, warmRoutineLedgerAnswer("为家人住院花了多少钱", total))
+    }
+
+    @Test
     fun questionsUseTheBriefIdentityAndFullHistoryWhileReportsKeepTheirOriginalIdentity() = runBlocking {
         listOf(AssistantResponseMode.QUESTION, AssistantResponseMode.REPORT).forEach { mode ->
             val response = LedgerAssistantClient.complete(config(), "所有账单累计支出多少？", "完整历史100.00元",
@@ -20,15 +30,55 @@ class AssistantWorkflowTest {
                     assertEquals(if (mode == AssistantResponseMode.QUESTION) LEDGER_ASSISTANT_QUESTION_IDENTITY else LEDGER_ASSISTANT_IDENTITY, identity)
                     assertTrue(messages.getJSONObject(1).getString("content").contains("完整历史100.00元"))
                     if (mode == AssistantResponseMode.QUESTION) {
-                        assertTrue(identity.contains("一句话"))
-                        assertTrue(identity.contains("只有用户明确要求详细分析"))
-                        assertTrue(identity.contains("不要固定套用"))
+                        assertTrue(identity.contains("一两句短句"))
+                        assertTrue(identity.contains("只有用户要求详细分析"))
+                        assertTrue(identity.contains("不写小报告"))
+                        assertTrue(identity.contains("颜文字") && identity.contains("🍊") && identity.contains("(´▽｀)"))
+                        assertTrue(identity.contains("缺少可比数据时不随口报"))
                         assertTrue(identity.contains("不得拿本月或近三个月冒充"))
+                        assertTrue(identity.contains("小橘，用户的账单管家"))
+                        assertTrue(identity.contains("先读近期对话"))
+                        assertTrue(identity.contains("不用官方客服腔"))
+                        assertTrue(identity.contains("本地已核算的答案"))
                     }
                     200 to """{"choices":[{"message":{"content":"主账本累计支出为100.00元。"},"finish_reason":"stop"}]}"""
                 }, mode = mode)
             assertEquals("主账本累计支出为100.00元。", response)
         }
+    }
+
+    @Test fun numericQuestionReallyCallsTheConfiguredModelWithTheVerifiedFacts() = runBlocking {
+        var calls = 0
+        val query = AssistantLedgerQuery("起始2026-09-25；截止2026-10-24；高铁293.00元，4笔。", "近30天高铁支出293.00元（4笔）。")
+        val answer = LedgerAssistantClient.answerQuestion(config(), "最近一个月高铁花多少？", query,
+            AssistantTransport { _, _, _, body ->
+                calls++
+                val messages = JSONObject(requireNotNull(body).toString(Charsets.UTF_8)).getJSONArray("messages")
+                val facts = messages.getJSONObject(1).getString("content")
+                assertTrue(facts.contains("本地已核算的答案"))
+                assertTrue(facts.contains("293.00"))
+                assertTrue(facts.contains("2026-09-25"))
+                assertTrue(facts.contains("4笔"))
+                200 to """{"choices":[{"message":{"content":"我帮你看了看，近30天高铁一共花了293.00元，共4笔。"}}]}"""
+            })
+        assertEquals(1, calls)
+        assertTrue(answer.startsWith("我帮你看了看"))
+    }
+
+    @Test fun ambiguousScopeDoesNotSendLedgerDataOrInventAnAiAnswer() = runBlocking {
+        val query = AssistantLedgerQuery("日期无法识别", "这个日期不太对，请再确认一下。", clarificationOnly = true)
+        val result = LedgerAssistantClient.answerQuestion(config(), "无效日期", query,
+            AssistantTransport { _, _, _, _ -> fail("Clarification must stay local"); 500 to "" })
+        assertEquals(query.directAnswer, result)
+    }
+
+    @Test fun modelFailureDoesNotSilentlyReplaceTheReplyWithALocalTemplate() = runBlocking {
+        val failure = runCatching {
+            LedgerAssistantClient.answerQuestion(config(), "高铁花多少", AssistantLedgerQuery("已核算", "293.00元"),
+                AssistantTransport { _, _, _, _ -> 401 to "private error" })
+        }.exceptionOrNull()
+        assertTrue(failure is AssistantServiceException)
+        assertFalse(failure.toString().contains("private error"))
     }
 
     @Test
@@ -94,7 +144,7 @@ class AssistantWorkflowTest {
     fun knownPresetsDisableThinkingWithoutInjectingVendorFieldsIntoCustomGateways() = runBlocking {
         for (provider in listOf(AssistantProvider.DEEPSEEK, AssistantProvider.MIMO, AssistantProvider.CUSTOM)) {
             val connection = if (provider == AssistantProvider.CUSTOM) config() else AssistantConfig(provider.baseUrl, provider.modelIds.first(), "test-placeholder")
-            LedgerAssistantClient.complete(connection, "测试", transport = AssistantTransport { _, _, _, body ->
+            LedgerAssistantClient.complete(connection.withThinking(AssistantThinking.OFF), "测试", transport = AssistantTransport { _, _, _, body ->
                 val json = JSONObject(requireNotNull(body).toString(Charsets.UTF_8))
                 if (provider == AssistantProvider.CUSTOM) assertFalse(json.has("thinking"))
                 else assertEquals("disabled", json.getJSONObject("thinking").getString("type"))

@@ -7,6 +7,69 @@ import org.junit.Test
 
 class MultiLevelCategoriesTest {
     @Test
+    fun newSpecificLeavesRecognizeTheirPurchasePhrasesWithoutUnrelatedSecondaryTags() {
+        val expected = mapOf(
+            "微信读书无限卡" to "multi:subscriptions:图书订阅",
+            "域名续费 example.com" to "multi:subscriptions:域名",
+            "蔓越莓雪花酥" to "multi:groceries:雪花酥",
+            "猪肉纸张" to "multi:groceries:肉纸",
+            "超薄肉片" to "multi:groceries:肉纸",
+            "厕所无火香薰" to "multi:home_daily:香薰",
+            "床褥除螨喷剂" to "multi:home_daily:除螨喷雾",
+            "奶香馒头" to "multi:meals:馒头",
+            "买了大膜两个" to "multi:meals:大馍",
+            "大馒头" to "multi:meals:大馍",
+            "桌面手机架" to "multi:digital:手机支架",
+            "手机托座" to "multi:digital:手机底座",
+            "教学黑板" to "multi:study:黑板",
+            "磁吸黑板擦" to "multi:study:黑板擦",
+            "无尘粉笔" to "multi:study:粉笔",
+            "考点清单" to "multi:study:知识清单",
+            "知识地图" to "multi:study:知识图谱",
+            "纸质地图册" to "multi:travel:地图"
+        )
+        expected.forEach { (title, id) -> assertEquals(title, id, classifyMultiExpense(title)) }
+        mapOf(
+            "猪肉纸张" to "multi:groceries:肉纸",
+            "小说订阅" to "multi:subscriptions:图书订阅",
+            "大馒头" to "multi:meals:大馍",
+            "手机支架" to "multi:digital:手机支架",
+            "黑板擦" to "multi:study:黑板擦",
+            "粉笔擦" to "multi:study:黑板擦",
+            "知识地图" to "multi:study:知识图谱"
+        ).forEach { (title, id) -> assertEquals(title, listOf(id), classifyMultiExpenseLeaves(title)) }
+        assertEquals(
+            setOf("multi:study:黑板擦", "multi:study:黑板", "multi:study:粉笔"),
+            classifyMultiExpenseLeaves("黑板 + 黑板擦 + 粉笔").toSet()
+        )
+        assertTrue("multi:groceries:肉纸" !in classifyMultiExpenseLeaves("新鲜猪肉片"))
+        assertTrue("multi:meals:大馍" !in classifyMultiExpenseLeaves("大型大膜片"))
+        assertTrue("multi:digital:手机底座" !in classifyMultiExpenseLeaves("手机之家"))
+        assertTrue("multi:study:粉笔" !in classifyMultiExpenseLeaves("粉笔公考课程"))
+        assertEquals("multi:appliances:除螨仪", classifyMultiExpense("新款除螨仪"))
+    }
+
+    @Test
+    fun retiredWebReadingIdResolvesToTheRenamedBookSubscription() {
+        val legacy = "multi:subscriptions:网文订阅"
+        val current = "multi:subscriptions:图书订阅"
+        assertEquals(current, canonicalMultiExpenseCategory(legacy))
+        assertEquals("图书订阅", categoryOf(legacy).label)
+        assertEquals(current, classifyMultiExpense("网文订阅"))
+        val order = AppPreferences(multiExpenseItemOrder = mapOf("subscriptions" to listOf(legacy)))
+        assertEquals(current, orderedMultiExpenseItems(requireNotNull(multiExpenseGroupOf("subscriptions")), order).first().id)
+        val existingEntry = LedgerEntry(
+            title = "电子书", amountCents = 900, category = legacy, multiLevelCategory = legacy,
+            multiLevelCategories = listOf(legacy, current, "multi:subscriptions:其他订阅")
+        )
+        val currentEntry = existingEntry.withCurrentBookSubscriptionCategory()
+        assertEquals(current, currentEntry.category)
+        assertEquals(current, currentEntry.multiLevelCategory)
+        assertEquals(listOf(current, "multi:subscriptions:其他订阅"), currentEntry.multiLevelCategories)
+        assertEquals(existingEntry.amountCents, currentEntry.amountCents)
+    }
+
+    @Test
     fun stickerFeedbackAddsHomeDailyLeafWithoutBreakingExistingLabels() {
         assertTrue(requireNotNull(multiExpenseGroupOf("home_daily")).items.any { it.label == "贴纸" })
         listOf("装饰贴纸", "手账贴纸", "卡通贴纸", "不干胶贴纸").forEach {
@@ -566,5 +629,20 @@ class MultiLevelCategoriesTest {
     fun nailPolishIsDistinctFromManicureService() {
         assertEquals("multi:fashion:指甲油", classifyMultiExpense("买一瓶甲油胶"))
         assertEquals("multi:fashion:美甲", classifyMultiExpense("去店里做美甲"))
+    }
+
+    @Test
+    fun leanMeatballIsARegularMealLeafAndRecognizedByAlias() {
+        assertEquals("multi:meals:瘦肉丸", classifyMultiExpense("瘦肉丸"))
+        assertEquals("multi:meals:瘦肉丸", classifyMultiExpense("瘦肉丸汤"))
+        assertEquals("multi:meals:瘦肉丸", classifyMultiExpense("瘦肉丸粉"))
+        assertEquals("正餐主食", multiExpenseItemOf("multi:meals:瘦肉丸")?.let { multiExpenseGroupOf(it.groupId)?.label })
+    }
+
+    @Test
+    fun leanMeatballDoesNotCreateASecondGenericMealTag() {
+        val labels = classifyMultiExpenseLeaves("瘦肉丸汤")
+        assertEquals(listOf("multi:meals:瘦肉丸"), labels)
+        assertTrue(classifyMultiExpenseLeaves("牛肉丸").none { it == "multi:meals:瘦肉丸" })
     }
 }

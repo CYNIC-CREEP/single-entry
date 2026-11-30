@@ -6,6 +6,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
 
+internal const val HOME_TRANSACTION_PREVIEW_LIMIT = 6
+
 internal data class HomeDailyExpense(val day: LocalDate, val expenseCents: Long)
 
 internal data class HomeOverviewSnapshot(
@@ -26,7 +28,7 @@ internal data class HomeOverviewSnapshot(
         get() = todayEntries.filter { it.type == EntryType.NOTE }.sortedByDescending { it.timestamp } +
             todayEntries.filter { it.type != EntryType.NOTE }
                 .sortedWith(compareByDescending<LedgerEntry> { it.timestamp }.thenByDescending { it.id })
-                .take(3)
+                .take(HOME_TRANSACTION_PREVIEW_LIMIT)
 
     val transactionCount: Int get() = todayEntries.count { it.type != EntryType.NOTE }
 }

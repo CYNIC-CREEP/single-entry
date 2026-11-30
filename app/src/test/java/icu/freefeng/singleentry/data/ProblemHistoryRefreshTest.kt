@@ -21,6 +21,57 @@ class ProblemHistoryRefreshTest {
             mergeRemoteProblem(record(status = ProblemFeedbackStatus.COMPLETED), JSONObject("{}")).status)
     }
 
+    @Test fun migratedStatusAliasesAndCompletionFlagsShowAsCompleted() {
+        listOf(
+            """{"feedbackStatus":"resolved"}""",
+            """{"processingStatus":"已处理"}""",
+            """{"state":"closed"}""",
+            """{"isCompleted":true}""",
+            """{"handled":true}"""
+        ).forEach { json ->
+            assertEquals(ProblemFeedbackStatus.COMPLETED,
+                mergeRemoteProblem(record(), JSONObject(json)).status)
+        }
+    }
+
+    @Test fun pendingAliasesRemainPending() {
+        listOf(
+            """{"feedbackStatus":"待处理"}""",
+            """{"state":"open"}""",
+            """{"status":"new"}"""
+        ).forEach { json ->
+            assertEquals(ProblemFeedbackStatus.PENDING,
+                mergeRemoteProblem(record(), JSONObject(json)).status)
+        }
+    }
+
+    @Test fun explicitCompletionWinsWhenLegacyPendingFieldCoexists() {
+        assertEquals(
+            ProblemFeedbackStatus.COMPLETED,
+            mergeRemoteProblem(
+                record(),
+                JSONObject("""{"status":"pending","processingStatus":"completed"}""")
+            ).status
+        )
+        assertEquals(
+            ProblemFeedbackStatus.COMPLETED,
+            mergeRemoteProblem(
+                record(),
+                JSONObject("""{"status":"pending","completed":true}""")
+            ).status
+        )
+    }
+
+    @Test fun chineseCompletedStatusAndClosedAliasShowAsCompleted() {
+        listOf(
+            """{"processingStatus":"已解决"}""",
+            """{"state":"closed"}"""
+        ).forEach { json ->
+            assertEquals(ProblemFeedbackStatus.COMPLETED,
+                mergeRemoteProblem(record(), JSONObject(json)).status)
+        }
+    }
+
     @Test fun invalidOrWrongRecordIsNotReportedAsASuccessfulSync() {
         listOf("""{"uploadId":"someone-else","status":"completed"}""",
             """{"kind":"tag-corrections"}""", """{"status":"unknown"}""").forEach { json ->

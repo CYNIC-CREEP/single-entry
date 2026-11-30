@@ -28,15 +28,16 @@ internal fun ScrollEdgeLayout(
             .single().measure(constraints.copy(minHeight = 0))
         val inset = header.height.toDp()
         val body = subcompose("body") { content(inset) }.map { it.measure(constraints) }
-        val fade = subcompose("fade") {
-            Box(Modifier.fillMaxWidth().height(inset + 24.dp).background(
-                Brush.verticalGradient(0f to background.copy(alpha = 0.98f),
-                    0.65f to background.copy(alpha = 0.94f), 1f to background.copy(alpha = 0f))
+        val (backplate, fade) = subcompose("chrome") {
+            Box(Modifier.fillMaxWidth().height(inset).background(background))
+            Box(Modifier.fillMaxWidth().height(18.dp).background(
+                Brush.verticalGradient(listOf(background, background.copy(alpha = 0f)))
             ))
-        }.single().measure(constraints.copy(minHeight = 0))
+        }.map { it.measure(constraints.copy(minHeight = 0)) }
         layout(constraints.maxWidth, constraints.maxHeight) {
             body.forEach { it.placeRelative(0, 0) }
-            fade.placeRelative(0, 0)
+            backplate.placeRelative(0, 0)
+            fade.placeRelative(0, header.height)
             header.placeRelative(0, 0)
         }
     }

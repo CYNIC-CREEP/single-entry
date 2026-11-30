@@ -4,83 +4,84 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Insights
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import icu.freefeng.singleentry.BuildConfig
 import icu.freefeng.singleentry.LedgerViewModel
 import icu.freefeng.singleentry.UpdateState
 import icu.freefeng.singleentry.ui.screens.ProfileScreen
-import icu.freefeng.singleentry.ui.screens.AnalysisScreen
+import icu.freefeng.singleentry.ui.screens.AssistantChatScreen
+import icu.freefeng.singleentry.ui.screens.AssistantSettingsScreen
 import icu.freefeng.singleentry.ui.screens.TodayScreen
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineStart
+
+private enum class AssistantDestination { CHAT, SETTINGS }
+internal val LocalLedgerDockHeight = staticCompositionLocalOf<Dp?> { null }
 
 @Composable
 fun SingleEntryApp(viewModel: LedgerViewModel) {
-    val pagerState = rememberPagerState(pageCount = { 3 })
+    // The old three-tab pager saved Profile at index 2. Give the two-tab
+    // layout a separate restoration key so upgrades cannot restore that index.
+    val pagerState = key("home-profile-pager") { rememberPagerState(pageCount = { RootTab.entries.size }) }
     val scope = rememberCoroutineScope()
+    val navigationMotionEnabled = rememberRootMotionEnabled()
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
+    val screenState = rememberSaveableStateHolder()
+    var assistantDestination by rememberSaveable { mutableStateOf<AssistantDestination?>(null) }
     var ledgerManagerClipboardDay by remember { mutableStateOf<Long?>(null) }
     var requestedLedgerDay by remember { mutableStateOf<Long?>(null) }
-    BackHandler(enabled = pagerState.currentPage != 0) { scope.launch { pagerState.animateScrollToPage(0) } }
+    fun navigateRoot(tab: RootTab) {
+        if (tab != RootTab.HOME) requestedLedgerDay = null
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            pagerState.moveToRootTab(tab, navigationMotionEnabled)
+        }
+    }
+    fun openLedgerDay(timestamp: Long) {
+        requestedLedgerDay = timestamp
+        navigateRoot(RootTab.HOME)
+    }
+    BackHandler(enabled = assistantDestination == null && pagerState.targetPage != RootTab.HOME.ordinal) {
+        navigateRoot(RootTab.HOME)
+    }
 
     LaunchedEffect(Unit) {
         // Keep the first interactive frame free for navigation. Update checks are
@@ -147,22 +148,51 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
         }
     }
 
-    // Keep the navigation capsule as a true overlay. Reserving Scaffold's
-    // bottom-bar slot painted an opaque rectangular strip around the ellipse on
-    // a few vendor ROMs. The page now continues underneath and every pixel
-    // outside the capsule remains transparent.
-    Box(Modifier.fillMaxSize()) {
+    when (assistantDestination) {
+        AssistantDestination.CHAT -> {
+            screenState.SaveableStateProvider("assistant-chat") {
+                AssistantChatScreen(
+                    entries = viewModel.entries,
+                    preferences = viewModel.preferences,
+                    onSaveRelabel = { original, updated ->
+                        if (viewModel.entries.firstOrNull { it.id == original.id } != original) false
+                        else viewModel.saveEntry(updated) > 0L
+                    },
+                    problemUploadState = viewModel.problemUploadState,
+                    onUploadProblems = viewModel::uploadProblems,
+                    onDismissProblemUploadState = viewModel::dismissProblemUploadState,
+                    onBack = {
+                        assistantDestination = null
+                        screenState.removeState("assistant-chat")
+                    },
+                    onConfigure = { assistantDestination = AssistantDestination.SETTINGS }
+                )
+            }
+            return
+        }
+        AssistantDestination.SETTINGS -> {
+            AssistantSettingsScreen(onBack = { assistantDestination = AssistantDestination.CHAT })
+            return
+        }
+        null -> Unit
+    }
+
+    // Only the capsule draws a surface. Scrolling pages can paint through the
+    // rest of the dock area and opt into clearance at the end of their lists.
+    var dockHeightPx by remember { mutableIntStateOf(0) }
+    val dockHeight = if (dockHeightPx > 0) with(LocalDensity.current) { dockHeightPx.toDp() }
+    else 75.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    screenState.SaveableStateProvider("root-tabs") {
+      Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalLedgerDockHeight provides dockHeight) {
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize(),
-            // Analysis performs several ledger aggregations. Precomposing it on the
-            // first frame used to hold the main thread and made every bottom item
-            // appear unresponsive during a cold start.
             beyondViewportPageCount = 0,
-            key = { it }
+            key = { RootTab.entries[it].name }
         ) { page ->
-            when (page) {
-                0 -> {
+            when (RootTab.entries[page]) {
+                RootTab.HOME -> {
                     TodayScreen(
                         entries = viewModel.entries,
                         places = viewModel.places,
@@ -172,23 +202,14 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
                         onAddPlace = viewModel::addPlaceFromEntry,
                         onDeleteEntries = viewModel::deleteEntries,
                         onRestoreEntries = viewModel::restoreEntries,
+                        onOpenAssistantChat = { assistantDestination = AssistantDestination.CHAT },
                         onClipboardTargetDayChanged = { ledgerManagerClipboardDay = it },
                         requestedDay = requestedLedgerDay,
                         onRequestedDayHandled = { requestedLedgerDay = null },
-                        isActive = pagerState.settledPage == 0 && !pagerState.isScrollInProgress
+                        isActive = pagerState.settledPage == RootTab.HOME.ordinal && !pagerState.isScrollInProgress
                     )
                 }
-                1 -> {
-                    AnalysisScreen(
-                        entries = viewModel.entries,
-                        preferences = viewModel.preferences,
-                        onNavigateLedgerDay = { timestamp ->
-                            requestedLedgerDay = timestamp
-                            scope.launch { pagerState.scrollToPage(0) }
-                        }
-                    )
-                }
-                else -> {
+                RootTab.PROFILE -> {
                     ProfileScreen(
                         entries = viewModel.entries,
                         places = viewModel.places,
@@ -199,15 +220,12 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
                         sharedBillState = viewModel.sharedBillState,
                         sharedBillRecords = viewModel.sharedBillRecords,
                         recycleBinEntries = viewModel.recycleBinEntries,
-                        onSaveEntry = viewModel::saveEntry,
+                        onSaveEntry = { viewModel.saveEntry(it) },
                         onAddPlaceFromEntry = viewModel::addPlaceFromEntry,
                         onSavePlace = viewModel::savePlace,
                         onDeletePlace = viewModel::deletePlace,
                         onPreferencesChanged = viewModel::updatePreferences,
-                        onNavigateLedgerDay = { timestamp ->
-                            requestedLedgerDay = timestamp
-                            scope.launch { pagerState.scrollToPage(0) }
-                        },
+                        onNavigateLedgerDay = ::openLedgerDay,
                         onCheckUpdates = { viewModel.checkForUpdates(showLatest = true) },
                         onBackup = { viewModel.backupData(context) },
                         onImportBackup = { viewModel.importData(context, it) },
@@ -238,32 +256,34 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
                         onDismissMoreFeature = viewModel::dismissMoreFeatureState,
                         problemUploadState = viewModel.problemUploadState,
                         onUploadProblems = viewModel::uploadProblems,
-                        onDismissProblemUploadState = viewModel::dismissProblemUploadState
+                        onDismissProblemUploadState = viewModel::dismissProblemUploadState,
+                        isActive = pagerState.settledPage == RootTab.PROFILE.ordinal && !pagerState.isScrollInProgress
                     )
                 }
             }
         }
-        CompactBottomBar(
-            pagerState = pagerState,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            onSelected = { page ->
-                if (page != pagerState.currentPage) {
-                    scope.launch {
-                        pagerState.animateScrollToPage(
-                            page = page,
-                            animationSpec = tween(
-                                durationMillis = 240,
-                                easing = FastOutSlowInEasing
-                            )
-                        )
-                    }
-                }
-            }
+        }
+        LedgerBottomBar(
+            selectedTab = RootTab.entries[pagerState.targetPage],
+            motionEnabled = navigationMotionEnabled,
+            modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { dockHeightPx = it.height },
+            onSelected = ::navigateRoot
         )
+      }
+    }
+
+    val releaseHighlights = viewModel.releaseHighlights
+    if (releaseHighlights != null) {
+        SimpleMessageDialog(
+            title = "${BuildConfig.VERSION_NAME} 更新内容",
+            message = releaseHighlights.joinToString("\n\n") { "• $it" },
+            onDismiss = viewModel::dismissReleaseHighlights
+        )
+        return
     }
 
     viewModel.clipboardSuggestions.takeIf { it.isNotEmpty() }?.let { suggestions ->
-        val clipboardTargetDay = ledgerManagerClipboardDay.takeIf { pagerState.currentPage == 0 }
+        val clipboardTargetDay = ledgerManagerClipboardDay.takeIf { pagerState.targetPage == RootTab.HOME.ordinal }
         val clipboardTargetLabel = clipboardTargetDay?.let(::dayOfMonthLabel) ?: "今日"
         GlassAlertDialog(
             onDismissRequest = viewModel::dismissClipboardSuggestion,
@@ -310,99 +330,6 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
         else -> Unit
     }
 }
-
-@Composable
-private fun CompactBottomBar(
-    pagerState: PagerState,
-    modifier: Modifier = Modifier,
-    onSelected: (Int) -> Unit
-) {
-    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val selectedFill = bottomBarSelectedFill(MaterialTheme.colorScheme)
-    val shadowInk = if (dark) Color.Black else Color(0xFF514A3E)
-    Box(
-        modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(start = 18.dp, top = 3.dp, end = 18.dp)
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().height(58.dp).drawBehind {
-                // Layered capsule shadow avoids the oversized native shadow on some vendor ROMs.
-                for (step in 10 downTo 1) {
-                    val spread = step * 0.55.dp.toPx()
-                    drawRoundRect(
-                        color = shadowInk.copy(alpha = (if (dark) 0.024f else 0.014f) * (11 - step) / 10f),
-                        topLeft = Offset(-spread, 3.dp.toPx() - spread),
-                        size = Size(size.width + spread * 2, size.height + spread * 2),
-                        cornerRadius = CornerRadius(size.height / 2 + spread)
-                    )
-                }
-            },
-            color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(29.dp),
-            // The soft capsule shadow defines the boundary without a hard outline.
-            shadowElevation = 0.dp,
-            tonalElevation = 0.dp
-        ) {
-            BoxWithConstraints(
-                modifier = Modifier.fillMaxSize().padding(5.dp)
-            ) {
-                val slotWidth = maxWidth / 3
-                val position = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 2f)
-                val indicatorOffset = slotWidth * position
-                Surface(
-                    modifier = Modifier.offset(x = indicatorOffset).width(slotWidth).height(48.dp),
-                    shape = RoundedCornerShape(24.dp),
-                    color = selectedFill,
-                    shadowElevation = 0.dp
-                ) {}
-                Row(Modifier.fillMaxSize()) {
-                    BottomItem(Icons.Rounded.Home, "首页", pagerState.currentPage == 0, Modifier.weight(1f)) { onSelected(0) }
-                    BottomItem(Icons.Rounded.Insights, "分析", pagerState.currentPage == 1, Modifier.weight(1f)) { onSelected(1) }
-                    BottomItem(Icons.Rounded.Person, "我", pagerState.currentPage == 2, Modifier.weight(1f)) { onSelected(2) }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BottomItem(
-    icon: ImageVector,
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val bounce by animateFloatAsState(
-        targetValue = if (selected) 1.08f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 650f),
-        label = "bottom_item_bounce"
-    )
-    Box(modifier = modifier.fillMaxSize().clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Icon(
-                icon,
-                null,
-                Modifier.size(20.dp).graphicsLayer { scaleX = bounce; scaleY = bounce },
-                tint = if (selected) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f)
-            )
-            Text(
-                label,
-                modifier = Modifier.padding(top = 2.dp),
-                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                style = MaterialTheme.typography.labelSmall
-            )
-        }
-    }
-}
-
-internal fun bottomBarSelectedFill(colors: androidx.compose.material3.ColorScheme): Color =
-    androidx.compose.ui.graphics.lerp(colors.surface, colors.primaryContainer, 0.78f)
 
 @Composable
 private fun SimpleMessageDialog(title: String, message: String, onDismiss: () -> Unit) {

@@ -9,14 +9,15 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -30,6 +31,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
 import icu.freefeng.singleentry.ui.plus
 import androidx.compose.material3.Surface
@@ -52,8 +54,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -162,6 +166,7 @@ fun BudgetManagementScreen(
     }
 
     Scaffold(
+        modifier = Modifier.imePadding(),
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
@@ -182,7 +187,7 @@ fun BudgetManagementScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(18.dp, 4.dp, 18.dp, 120.dp) + padding,
+            contentPadding = PaddingValues(18.dp, 4.dp, 18.dp, 24.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -190,7 +195,7 @@ fun BudgetManagementScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .softCardShadow(RoundedCornerShape(26.dp))
+                        .softCardShadow(MaterialTheme.shapes.large)
                         .pointerInput(selectedMonthKey) {
                             detectHorizontalDragGestures(
                                 onDragStart = { horizontalDistance = 0f },
@@ -206,7 +211,7 @@ fun BudgetManagementScreen(
                                 onHorizontalDrag = { _, amount -> horizontalDistance += amount }
                             )
                         },
-                    shape = RoundedCornerShape(26.dp),
+                    shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(
                         containerColor = budgetCardColor(0.46f)
                     ),
@@ -230,28 +235,11 @@ fun BudgetManagementScreen(
                         val targetMonth = YearMonth.parse(targetKey)
                         val totals = totalsForMonth(entries, targetMonth)
                         val prefix = monthPrefix(targetMonth, currentMonth)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 11.dp, vertical = 11.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            BudgetSummaryTile(
-                                label = "${prefix}结余",
-                                cents = totals.second - totals.first,
-                                modifier = Modifier.weight(1f)
-                            )
-                            BudgetSummaryTile(
-                                label = "${prefix}支出",
-                                cents = -totals.first,
-                                modifier = Modifier.weight(1f)
-                            )
-                            BudgetSummaryTile(
-                                label = "${prefix}收入",
-                                cents = totals.second,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                        BudgetSummaryTiles(listOf(
+                            "${prefix}结余" to (totals.second - totals.first),
+                            "${prefix}支出" to -totals.first,
+                            "${prefix}收入" to totals.second
+                        ))
                     }
                 }
             }
@@ -330,8 +318,8 @@ private fun BudgetInputCard(
     incomeLabel: String = "收入预算"
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().softCardShadow(RoundedCornerShape(22.dp)),
-        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier.fillMaxWidth().softCardShadow(MaterialTheme.shapes.large),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = budgetCardColor(0.38f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
@@ -406,7 +394,7 @@ private fun BudgetTextField(
                 focusManager.clearFocus()
             }
         ),
-        shape = RoundedCornerShape(16.dp),
+        shape = LedgerControlShape,
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = MaterialTheme.colorScheme.primary,
             unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.42f),
@@ -414,6 +402,36 @@ private fun BudgetTextField(
             unfocusedTrailingIconColor = MaterialTheme.colorScheme.primary
         )
     )
+}
+
+@Composable
+private fun BudgetSummaryTiles(items: List<Pair<String, Long>>) {
+    val textMeasurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.labelSmall
+    val amountStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(11.dp)) {
+        val availableTextWidth = with(density) {
+            ((maxWidth - 16.dp) / 3f - 18.dp).roundToPx()
+        }
+        val fitsInRow = items.all { (label, cents) ->
+            textMeasurer.measure(label, style = labelStyle, maxLines = 1, softWrap = false).size.width <= availableTextWidth &&
+                textMeasurer.measure("¥${formatMoney(cents)}", style = amountStyle, maxLines = 1, softWrap = false).size.width <= availableTextWidth
+        }
+        if (fitsInRow) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items.forEach { (label, cents) ->
+                    BudgetSummaryTile(label, cents, Modifier.weight(1f))
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxWidth()) {
+                items.forEach { (label, cents) ->
+                    BudgetSummaryTile(label, cents, Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -435,8 +453,7 @@ private fun BudgetSummaryTile(
             "¥${formatMoney(cents)}",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1
+            color = MaterialTheme.colorScheme.onSurface
         )
     }
 }
@@ -448,8 +465,8 @@ private fun BudgetHintCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier.softCardShadow(RoundedCornerShape(18.dp)),
-        shape = RoundedCornerShape(18.dp),
+        modifier = modifier.softCardShadow(MaterialTheme.shapes.medium),
+        shape = MaterialTheme.shapes.medium,
         color = budgetCardColor(0.30f),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp

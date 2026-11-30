@@ -7,12 +7,6 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -23,7 +17,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoFixHigh
@@ -41,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import icu.freefeng.singleentry.ui.LedgerPanelCorner
 import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
 import icu.freefeng.singleentry.ui.plus
 import androidx.compose.material3.SnackbarDuration
@@ -64,11 +58,16 @@ import androidx.compose.ui.platform.LocalContext
 import icu.freefeng.singleentry.MoreFeatureAction
 import icu.freefeng.singleentry.MoreFeatureState
 import icu.freefeng.singleentry.ui.GlassAlertDialog
+import icu.freefeng.singleentry.ui.LocalSubpageActive
+import icu.freefeng.singleentry.ui.SubpageBackHandler
+import icu.freefeng.singleentry.ui.SubpageTransitionHost
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.DailyReminderManager
 import icu.freefeng.singleentry.data.LedgerEntry
 import kotlinx.coroutines.withTimeoutOrNull
+
+private enum class MorePage { HOME, TAGS, REMINDER, ASSISTANT }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,9 +85,8 @@ fun MoreFeaturesScreen(
     onDismissState: () -> Unit
 ) {
     val context = LocalContext.current
-    var showTagManagement by rememberSaveable { mutableStateOf(false) }
-    var showReminderSettings by rememberSaveable { mutableStateOf(false) }
-    var showAssistantSettings by rememberSaveable { mutableStateOf(false) }
+    var selectedPage by rememberSaveable { mutableStateOf(MorePage.HOME) }
+    val active = LocalSubpageActive.current
     var exactAlarmsAvailable by remember { mutableStateOf(DailyReminderManager.canScheduleExact(context)) }
     val exactAlarmPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -104,7 +102,8 @@ fun MoreFeaturesScreen(
         }
     }
     val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(state) {
+    LaunchedEffect(state, active) {
+        if (!active) return@LaunchedEffect
         val uploadMessage = when (state) {
             is MoreFeatureState.Success -> state.message.takeIf {
                 state.action == MoreFeatureAction.UPLOAD_LOGS
@@ -124,34 +123,20 @@ fun MoreFeaturesScreen(
             onDismissState()
         }
     }
-    AnimatedContent(
-        targetState = when {
-            showTagManagement -> 1
-            showReminderSettings -> 2
-            showAssistantSettings -> 3
-            else -> 0
-        },
-        modifier = Modifier.fillMaxSize(),
-        transitionSpec = {
-            if (targetState == 0) {
-                (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith
-                    (slideOutHorizontally { it / 5 } + fadeOut())
-            } else {
-                (slideInHorizontally { it / 4 } + fadeIn()) togetherWith
-                    (slideOutHorizontally { -it / 5 } + fadeOut())
-            }
-        },
-        label = "more_features_tag_management_transition"
+    SubpageBackHandler(enabled = selectedPage != MorePage.HOME) { selectedPage = MorePage.HOME }
+    SubpageTransitionHost(
+        route = selectedPage,
+        parentOf = { if (it == MorePage.HOME) null else MorePage.HOME }
     ) { page ->
-        if (page == 1) {
+        if (page == MorePage.TAGS) {
             TagManagementFlow(
                 entries = entries,
                 preferences = preferences,
                 onPreferencesChanged = onPreferencesChanged,
                 onNavigateLedgerDay = onNavigateLedgerDay,
-                onClose = { showTagManagement = false }
+                onClose = { selectedPage = MorePage.HOME }
             )
-        } else if (page == 2) {
+        } else if (page == MorePage.REMINDER) {
             DailyReminderSettingsScreen(
                 preferences = preferences,
                 exactAlarmsAvailable = exactAlarmsAvailable,
@@ -171,10 +156,10 @@ fun MoreFeaturesScreen(
                         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                 },
-                onBack = { showReminderSettings = false }
+                onBack = { selectedPage = MorePage.HOME }
             )
-        } else if (page == 3) {
-            AssistantSettingsScreen { showAssistantSettings = false }
+        } else if (page == MorePage.ASSISTANT) {
+            AssistantSettingsScreen { selectedPage = MorePage.HOME }
         } else {
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
@@ -207,23 +192,23 @@ fun MoreFeaturesScreen(
                 ) {
                     item {
                         SettingsCard {
-                            SettingsRow(Icons.Rounded.AutoAwesome, "智能助手", "模型连接与本机配置") {
-                                showAssistantSettings = true
+                            SettingsSubpageRow(MorePage.ASSISTANT, Icons.Rounded.AutoAwesome, "智能助手", "模型连接与本机配置", radius = LedgerPanelCorner) {
+                                selectedPage = MorePage.ASSISTANT
                             }
                         }
                     }
                     item {
                         SettingsCard {
-                            SettingsRow(Icons.Rounded.Notifications, "记账提醒", "每天在设定时间提醒记账") {
-                                showReminderSettings = true
+                            SettingsSubpageRow(MorePage.REMINDER, Icons.Rounded.Notifications, "记账提醒", "每天在设定时间提醒记账", radius = LedgerPanelCorner) {
+                                selectedPage = MorePage.REMINDER
                             }
                         }
                     }
                     item { SectionTitle("标签与地点") }
                     item {
                         SettingsCard {
-                            SettingsRow(Icons.Rounded.Label, "标签管理", "") {
-                                showTagManagement = true
+                            SettingsSubpageRow(MorePage.TAGS, Icons.Rounded.Label, "标签管理") {
+                                selectedPage = MorePage.TAGS
                             }
                             SettingsDivider()
                             SettingsRow(Icons.Rounded.AutoFixHigh, "一键识别标签", "") {
@@ -252,7 +237,7 @@ fun MoreFeaturesScreen(
         }
     }
 
-    when (state) {
+    if (active) when (state) {
         MoreFeatureState.Idle -> Unit
         is MoreFeatureState.Preview -> MoreFeaturePreviewDialog(
             state = state,
@@ -320,7 +305,7 @@ private fun MoreFeaturePreviewDialog(
                         items(state.items, key = { it.key }) { item ->
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(15.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 colors = CardDefaults.cardColors(
                                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f)
                                 )

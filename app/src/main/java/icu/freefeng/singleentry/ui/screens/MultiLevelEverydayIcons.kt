@@ -8,7 +8,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
@@ -54,18 +53,18 @@ private class EverydayIconPainter(
     private val accent: Color,
     private val ink: Color
 ) {
-    private val pale = accent.copy(alpha = .18f)
+    private val pale = accent.copy(alpha = .30f)
     private val u = scope.size.minDimension / 24f
     private val ox = (scope.size.width - scope.size.minDimension) / 2f
     private val oy = (scope.size.height - scope.size.minDimension) / 2f
     private fun p(x: Float, y: Float) = Offset(ox + x * u, oy + y * u)
     private fun s(w: Float, h: Float) = Size(w * u, h * u)
-    private fun line(x1: Float, y1: Float, x2: Float, y2: Float, color: Color = ink, width: Float = 1.35f) =
+    private fun line(x1: Float, y1: Float, x2: Float, y2: Float, color: Color = ink, width: Float = 1.48f) =
         scope.drawLine(color, p(x1, y1), p(x2, y2), width * u, StrokeCap.Round)
     private fun circle(x: Float, y: Float, r: Float, color: Color = accent, stroke: Boolean = false) =
-        scope.drawCircle(color, r * u, p(x, y), style = if (stroke) Stroke(1.25f * u) else Fill)
+        scope.drawMarkerDisc(color, r * u, p(x, y), ink, if (stroke) categoryMarkerStroke(u) else null)
     private fun rect(x: Float, y: Float, w: Float, h: Float, color: Color = pale, radius: Float = 1.4f, stroke: Boolean = false) =
-        scope.drawRoundRect(color, p(x, y), s(w, h), CornerRadius(radius * u), style = if (stroke) Stroke(1.25f * u) else Fill)
+        scope.drawMarkerTile(color, p(x, y), s(w, h), CornerRadius(radius * u), ink, if (stroke) categoryMarkerStroke(u) else null)
     private fun arc(start: Float, sweep: Float, x: Float, y: Float, w: Float, h: Float, color: Color = ink, width: Float = 1.3f) =
         scope.drawArc(color, start, sweep, false, p(x, y), s(w, h), style = Stroke(width * u, cap = StrokeCap.Round))
     private fun text(
@@ -83,7 +82,16 @@ private class EverydayIconPainter(
     }
     private fun path(fill: Color = pale, block: Path.() -> Unit) {
         val value = Path().apply(block)
-        scope.drawPath(value, fill); scope.drawPath(value, ink, style = Stroke(1.15f * u, cap = StrokeCap.Round))
+        scope.drawPath(value, fill); scope.drawPath(value, ink, style = categoryMarkerStroke(u))
+    }
+
+    private fun Path.start(x: Float, y: Float) = p(x, y).let { moveTo(it.x, it.y) }
+    private fun Path.edge(x: Float, y: Float) = p(x, y).let { lineTo(it.x, it.y) }
+    private fun Path.curve(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) {
+        val first = p(x1, y1)
+        val second = p(x2, y2)
+        val end = p(x3, y3)
+        cubicTo(first.x, first.y, second.x, second.y, end.x, end.y)
     }
 
     fun travel(kind: String) = when (kind) {
@@ -524,8 +532,32 @@ private class EverydayIconPainter(
         "mop" -> { line(15f,2f,9f,17f,ink,2f);path(accent.copy(alpha=.3f)){moveTo(p(5f,15f).x,p(5f,15f).y);lineTo(p(13f,18f).x,p(13f,18f).y);lineTo(p(10f,23f).x,p(10f,23f).y);lineTo(p(3f,20f).x,p(3f,20f).y);close()};repeat(4){i->line(5f+i*2f,18f,4f+i*2f,22f,accent,.9f)} }
         "broom" -> { line(16f,2f,10f,16f,ink,2f);path(Color(0xFFE4B75C)){moveTo(p(7f,14f).x,p(7f,14f).y);lineTo(p(14f,17f).x,p(14f,17f).y);lineTo(p(12f,23f).x,p(12f,23f).y);lineTo(p(3f,20f).x,p(3f,20f).y);close()};repeat(3){i->line(6f+i*2f,17f,5f+i*2f,21f,ink,.7f)} }
         "dustpan" -> { path {moveTo(p(5f,13f).x,p(5f,13f).y);lineTo(p(18f,13f).x,p(18f,13f).y);lineTo(p(21f,22f).x,p(21f,22f).y);lineTo(p(3f,22f).x,p(3f,22f).y);close()};line(18f,13f,16f,2f,accent,2f);line(15f,2f,19f,2f,accent,2f) }
-        "cloth" -> { path(Color(0xFF7EC9C3).copy(alpha=.35f)){moveTo(p(4f,6f).x,p(4f,6f).y);lineTo(p(20f,8f).x,p(20f,8f).y);lineTo(p(17f,20f).x,p(17f,20f).y);lineTo(p(3f,17f).x,p(3f,17f).y);close()};repeat(3){i->line(6f,9f+i*3f,17f,11f+i*2f,Color(0xFFF8FAFC),.8f)} }
-        "steel_wool" -> { repeat(8){i->val a=i*Math.PI/4;arc(i*25f,220f,5f+(kotlin.math.cos(a)*2f).toFloat(),5f+(kotlin.math.sin(a)*2f).toFloat(),14f,14f,if(i%2==0)ink else accent,.9f)} }
+        "cloth" -> {
+            path(Color(0xFFA5CBC8)) {
+                start(5.2f, 5.1f); edge(20.9f, 7.6f); edge(18.4f, 16.7f)
+                edge(13.3f, 20.7f); edge(3.5f, 18.5f); close()
+            }
+            path(Color(0xFFD0E1D9)) {
+                start(13.3f, 20.7f); edge(13.9f, 15.6f); edge(18.4f, 16.7f); close()
+            }
+            line(7.1f, 8.7f, 16.7f, 10.5f, Color(0xFF628C8A), 1.15f)
+            line(6.4f, 11.6f, 15.5f, 13.4f, Color(0xFF628C8A), 1.15f)
+        }
+        "steel_wool" -> {
+            path(Color(0xFFB0B7C0)) {
+                start(4.2f, 9.1f)
+                curve(4.6f, 6.2f, 7.2f, 4.6f, 10f, 5.3f)
+                curve(12f, 3.7f, 15.8f, 4.4f, 16.7f, 6.6f)
+                curve(19.7f, 6.7f, 21.2f, 9.2f, 20.6f, 11.4f)
+                curve(22.3f, 14.3f, 19.9f, 18f, 17.4f, 18.4f)
+                curve(15.7f, 20.7f, 12.1f, 20.4f, 10.2f, 19.2f)
+                curve(7.2f, 20.6f, 4.4f, 18.2f, 4f, 15.5f)
+                curve(2f, 13.7f, 2.4f, 10.7f, 4.2f, 9.1f); close()
+            }
+            arc(36f, 257f, 7.1f, 8.1f, 9.8f, 7.1f, ink, 1.15f)
+            arc(190f, 230f, 9f, 9.4f, 6.1f, 4.5f, Color(0xFFF0F4F4), 1.2f)
+            arc(0f, 158f, 5.8f, 11.5f, 12.8f, 5.9f, ink, .9f)
+        }
         "toilet_brush" -> { line(12f,2f,12f,15f,ink,2f);rect(7f,17f,10f,5f,pale,2f,true);repeat(7){i->val a=i*Math.PI/6;line(12f,15f,12f+(kotlin.math.cos(a)*6f).toFloat(),15f+(kotlin.math.sin(a)*5f).toFloat(),accent,1f)} }
         "storage_box" -> { rect(3f,8f,18f,12f,Color(0xFFE8F3F5),2f,true);rect(2f,6f,20f,5f,accent.copy(alpha=.28f),1f,true);rect(9f,12f,6f,3f,Color(0xFFF8FAFC),.7f,true) }
         "storage_bin" -> { rect(4f,5f,16f,16f,pale,2f,true);rect(3f,3f,18f,5f,accent.copy(alpha=.3f),1f,true);arc(180f,180f,8f,7f,8f,7f,ink,1.2f) }
@@ -546,7 +578,19 @@ private class EverydayIconPainter(
         "skimmer" -> { line(15f,2f,10f,15f,ink,2f);circle(8f,18f,5f,Color.Transparent,true);repeat(5){i->circle(6f+(i%3)*2f,16f+(i/3)*3f,.6f,accent)} }
         "peeler" -> { line(7f,21f,12f,10f,accent,2.5f);path(Color.Transparent){moveTo(p(7f,4f).x,p(7f,4f).y);lineTo(p(18f,4f).x,p(18f,4f).y);lineTo(p(14f,11f).x,p(14f,11f).y);lineTo(p(10f,11f).x,p(10f,11f).y);close()};line(9f,6f,16f,6f,ink,1.5f) }
         "plate" -> { circle(12f,13f,9f,Color(0xFFF8FAFC),true);circle(12f,13f,5.5f,pale,true);arc(0f,180f,7f,10f,10f,7f,accent,1.3f) }
-        "dish" -> { arc(0f,180f,3f,7f,18f,13f,accent,1.8f);line(4f,14f,20f,14f,ink,1.6f);arc(0f,180f,7f,11f,10f,7f,ink,1f) }
+        "dish" -> {
+            path(Color(0xFF9CC6C6)) {
+                start(3.2f, 11.8f); edge(20.8f, 11.8f)
+                curve(18.5f, 16.9f, 16.2f, 19f, 12f, 19f)
+                curve(7.8f, 19f, 5.5f, 16.9f, 3.2f, 11.8f); close()
+            }
+            path(Color(0xFFDBE9E2)) {
+                start(3.2f, 11.8f)
+                curve(6.3f, 6.9f, 17.7f, 6.9f, 20.8f, 11.8f)
+                curve(17.7f, 16f, 6.3f, 16f, 3.2f, 11.8f); close()
+            }
+            arc(20f, 141f, 7.5f, 10.1f, 9f, 4.4f, Color(0xFF64918B), 1.15f)
+        }
         "stove" -> { rect(3f,7f,18f,13f,pale,2f,true);repeat(2){i->circle(8f+i*8f,12f,3f,Color.Transparent,true);circle(8f+i*8f,12f,1.2f,accent)};repeat(3){i->line(6f+i*6f,20f,6f+i*6f,22f,ink,1.4f)} }
         "scraper" -> { line(17f,3f,12f,13f,ink,2f);path {moveTo(p(5f,12f).x,p(5f,12f).y);lineTo(p(14f,12f).x,p(14f,12f).y);lineTo(p(12f,21f).x,p(12f,21f).y);lineTo(p(7f,21f).x,p(7f,21f).y);close()};repeat(3){i->line(7f+i*2.3f,15f,7f+i*2.3f,19f,accent,.8f)} }
         "cutlery" -> { line(4f,4f,4f,10f,ink,1f);line(7f,4f,7f,10f,ink,1f);line(10f,4f,10f,10f,ink,1f);line(7f,10f,7f,21f,accent,1.8f);line(16f,3f,16f,21f,ink,1.8f);arc(180f,180f,12f,3f,8f,9f,accent,1.4f);line(21f,4f,21f,21f,accent,1.8f) }
@@ -560,7 +604,23 @@ private class EverydayIconPainter(
             rect(3f, 3f, 18f, 18f, Color(0xFF4B7DD2), 2f, true)
             text("★", 12f, 16f, 10f, android.graphics.Color.rgb(75, 125, 210))
         }
-        "other_tool" -> { rect(3f,3f,18f,18f,Color.Transparent,2f,true);line(7f,18f,18f,7f,accent,2.4f);arc(70f,230f,13f,2f,8f,8f,ink,1.8f);circle(7f,18f,2f,pale,true) }
+        "other_tool" -> {
+            line(6f, 6f, 18.7f, 19.2f, ink, 2.8f)
+            line(6f, 6f, 11.6f, 11.8f, Color(0xFFD0DADD), 1.5f)
+            path(Color(0xFFF0BB72)) {
+                start(13.7f, 13f); edge(19.7f, 18.8f)
+                curve(21.5f, 20.6f, 19f, 22.3f, 17.5f, 20.9f)
+                edge(11.7f, 15.2f); close()
+            }
+            path(Color(0xFFB2C4CB)) {
+                start(4.1f, 17.7f); edge(13.9f, 8.1f)
+                curve(13.5f, 5.6f, 15.3f, 3.7f, 18f, 3.5f)
+                edge(16.4f, 6.2f); edge(18.2f, 8f); edge(20.7f, 6.6f)
+                curve(20.5f, 9.4f, 18.4f, 11.1f, 15.9f, 10.7f)
+                edge(6.6f, 20.3f)
+                curve(5f, 21.9f, 2.5f, 19.2f, 4.1f, 17.7f); close()
+            }
+        }
         else -> squareSymbol("+")
     }
 
@@ -570,14 +630,119 @@ private class EverydayIconPainter(
         "tomato" -> { circle(12f,13f,8f,Color(0xFFE85F57).copy(alpha=.8f),true);repeat(5){i->val a=Math.toRadians(i*72.0);line(12f,7f,12f+(kotlin.math.cos(a)*5f).toFloat(),7f+(kotlin.math.sin(a)*3f).toFloat(),Color(0xFF58A65A),1.6f)};line(12f,7f,13f,3f,Color(0xFF58A65A),1.8f) }
         "eggplant" -> { path(Color(0xFF7F5AA8).copy(alpha=.82f)){moveTo(p(8f,6f).x,p(8f,6f).y);cubicTo(p(3f,9f).x,p(3f,9f).y,p(6f,21f).x,p(6f,21f).y,p(13f,21f).x,p(13f,21f).y);cubicTo(p(20f,20f).x,p(20f,20f).y,p(18f,9f).x,p(18f,9f).y,p(13f,6f).x,p(13f,6f).y);close()};path(Color(0xFF59A45D)){moveTo(p(7f,7f).x,p(7f,7f).y);lineTo(p(12f,3f).x,p(12f,3f).y);lineTo(p(17f,7f).x,p(17f,7f).y);lineTo(p(12f,8f).x,p(12f,8f).y);close()};line(12f,3f,15f,1f,Color(0xFF59A45D),1.4f) }
         "deli" -> { rect(3f,9f,18f,10f,Color(0xFFD8A76B).copy(alpha=.35f),2f,true);repeat(4){i->circle(6f+i*4f,12f+(i%2)*3f,2.2f,listOf(Color(0xFFAE684A),Color(0xFF6E9A55),Color(0xFFE29A55),Color(0xFF8C5E46))[i],true)};line(4f,19f,20f,19f,accent,1.5f) }
-        "greens" -> { repeat(6){i->line(6f+i*2.3f,22f,7f+i*1.8f,7f+(i%3)*2f,Color(0xFF56A864),1.8f);circle(6f+i*2.3f,7f+(i%3)*2f,2.5f,Color(0xFF79BF65).copy(alpha=.75f))};line(5f,18f,19f,18f,accent,1.5f) }
+        "greens" -> {
+            path(Color(0xFF72AA7B)) {
+                start(12f, 19.2f)
+                curve(6.2f, 19.3f, 3.5f, 14.1f, 4.1f, 9f)
+                curve(8.9f, 8.8f, 12.6f, 12f, 12f, 19.2f); close()
+            }
+            path(Color(0xFF9FC37E)) {
+                start(11.7f, 18.6f)
+                curve(11.2f, 12f, 14.9f, 8.2f, 20.1f, 8.8f)
+                curve(20.8f, 13.6f, 17.7f, 18.6f, 11.7f, 18.6f); close()
+            }
+            path(Color(0xFFBDD497)) {
+                start(12f, 18f)
+                curve(8.1f, 13.5f, 7.7f, 7.1f, 12f, 4.2f)
+                curve(16.3f, 7.1f, 15.9f, 13.5f, 12f, 18f); close()
+            }
+            line(12f, 9f, 12f, 20.6f, Color(0xFF537858), 1.2f)
+        }
         "chili" -> { repeat(2){i->path(if(i==0)Color(0xFFE95C4D) else Color(0xFF63A957)){moveTo(p(4f+i*4f,8f+i*4f).x,p(4f+i*4f,8f+i*4f).y);cubicTo(p(12f+i*2f,6f+i*3f).x,p(12f+i*2f,6f+i*3f).y,p(19f,12f+i*2f).x,p(19f,12f+i*2f).y,p(20f,19f).x,p(20f,19f).y);cubicTo(p(13f,16f+i*2f).x,p(13f,16f+i*2f).y,p(7f+i*2f,14f+i*2f).x,p(7f+i*2f,14f+i*2f).y,p(4f+i*4f,8f+i*4f).x,p(4f+i*4f,8f+i*4f).y);close()};line(4f+i*4f,8f+i*4f,2f+i*4f,4f+i*3f,Color(0xFF4F914F),1.5f)} }
-        "cabbage" -> leafyHead(9, Color(0xFF9BCB69))
-        "lettuce" -> leafyHead(7, Color(0xFF72C978))
-        "youcai" -> leafyStems(6, Color(0xFF83BE58))
-        "water_spinach" -> leafyStems(5, Color(0xFF4FAF69), curved = true)
-        "celery" -> { repeat(5){i->line(7f+i*2.5f,21f,8f+i*1.8f,5f,Color(0xFF68B875),2f)};repeat(4){i->circle(7f+i*3.5f,5f+i%2*2f,2.5f,Color(0xFF93CD76))} }
-        "chive" -> { repeat(8){i->line(5f+i*1.8f,22f,6f+i*1.5f,3f+(i%3)*2f,Color(0xFF4DAB63),1.5f)};line(4f,18f,19f,18f,accent,1.8f) }
+        "cabbage" -> {
+            path(Color(0xFFB8CC85)) {
+                start(12f, 3.7f)
+                curve(17.7f, 3.7f, 21f, 8.7f, 20.5f, 14f)
+                curve(20.2f, 18.5f, 16.4f, 21.2f, 12f, 21.2f)
+                curve(7.6f, 21.2f, 3.8f, 18.5f, 3.5f, 14f)
+                curve(3f, 8.7f, 6.3f, 3.7f, 12f, 3.7f); close()
+            }
+            val ribs = Path().apply {
+                start(6.1f, 8.5f); curve(6.1f, 13.7f, 8.6f, 17.3f, 12f, 20f)
+                start(17.9f, 8.5f); curve(17.9f, 13.7f, 15.4f, 17.3f, 12f, 20f)
+                start(12f, 7f); edge(12f, 20f)
+            }
+            scope.drawPath(ribs, Color(0xFF54785A), style = categoryMarkerStroke(u, 1.15f))
+        }
+        "lettuce" -> {
+            path(Color(0xFF88BF8B)) {
+                start(8.1f, 19.4f)
+                curve(4.1f, 19.2f, 2.8f, 16.2f, 4.4f, 13.6f)
+                curve(1.8f, 10.8f, 4.4f, 8.6f, 6.2f, 8.6f)
+                curve(5.7f, 4.2f, 9.7f, 2.4f, 12f, 5.1f)
+                curve(14.6f, 2.4f, 18.6f, 4.2f, 17.9f, 8.6f)
+                curve(20.3f, 8.8f, 22f, 11f, 19.8f, 13.6f)
+                curve(21.3f, 16.2f, 19.6f, 19.2f, 15.9f, 19.4f)
+                curve(14.8f, 22f, 9.2f, 22f, 8.1f, 19.4f); close()
+            }
+            val rib = Color(0xFFF1E6B8)
+            line(12f, 8f, 12f, 18f, rib, 1.5f)
+            line(7.7f, 11.6f, 12f, 15.6f, rib, 1.2f)
+            line(16.3f, 11.6f, 12f, 15.6f, rib, 1.2f)
+        }
+        "youcai" -> {
+            path(Color(0xFF689D69)) {
+                start(11.6f, 14.6f)
+                curve(6.3f, 15.1f, 3.1f, 10.4f, 3.8f, 5.5f)
+                curve(9.4f, 4.4f, 13.2f, 9f, 11.6f, 14.6f); close()
+            }
+            path(Color(0xFF78AB72)) {
+                start(12.4f, 14.6f)
+                curve(17.7f, 15.1f, 20.9f, 10.4f, 20.2f, 5.5f)
+                curve(14.6f, 4.4f, 10.8f, 9f, 12.4f, 14.6f); close()
+            }
+            path(Color(0xFFDEE3A7)) {
+                start(8.1f, 11.5f); edge(12f, 15.1f); edge(15.9f, 11.5f)
+                curve(16.2f, 16.2f, 15.2f, 20.9f, 12f, 21.3f)
+                curve(8.8f, 20.9f, 7.8f, 16.2f, 8.1f, 11.5f); close()
+            }
+        }
+        "water_spinach" -> {
+            path(Color(0xFF78AB75)) {
+                start(10.2f, 17.5f)
+                curve(6.4f, 17.3f, 3.6f, 12.3f, 3.5f, 7.6f)
+                curve(5.1f, 9.7f, 11.6f, 11f, 10.2f, 17.5f); close()
+            }
+            path(Color(0xFF9BC787)) {
+                start(12.5f, 16.5f)
+                curve(10.5f, 10.6f, 13.8f, 6.3f, 16.3f, 3.4f)
+                curve(16.7f, 8.3f, 18.1f, 14f, 12.5f, 16.5f); close()
+            }
+            path(Color(0xFF6AA574)) {
+                start(14.7f, 19.3f)
+                curve(15.4f, 14.5f, 19.5f, 12.9f, 21.2f, 9.6f)
+                curve(22f, 14.6f, 20.1f, 19.3f, 14.7f, 19.3f); close()
+            }
+            val stem = Color(0xFF527A54)
+            line(10.2f, 17f, 12.7f, 21.8f, stem)
+            line(13.1f, 15.8f, 12.7f, 21.8f, stem)
+            line(15.7f, 18.5f, 12.7f, 21.8f, stem)
+        }
+        "celery" -> {
+            path(Color(0xFFBDD192)) {
+                start(9.6f, 21f); edge(6.2f, 8.2f); edge(9.7f, 6.6f); edge(12f, 15f)
+                edge(13.4f, 6.2f); edge(17.2f, 7.4f); edge(15f, 21f); close()
+            }
+            circle(6.9f, 6.6f, 3f, Color(0xFF83AF74), true)
+            circle(15.4f, 5.9f, 3.1f, Color(0xFF83AF74), true)
+            circle(18.6f, 8.1f, 2.2f, Color(0xFF9EC283), true)
+            line(9.5f, 17.5f, 15.6f, 17.5f, Color(0xFFD09C68), 1.65f)
+        }
+        "chive" -> {
+            path(Color(0xFF7DAD79)) {
+                start(9.8f, 21.4f)
+                curve(7.9f, 14.3f, 6.6f, 9.9f, 3.5f, 5.4f)
+                curve(8.6f, 7.2f, 11.6f, 13.3f, 12.3f, 20.6f)
+                curve(12.7f, 11.9f, 15.6f, 6.8f, 20.7f, 4.4f)
+                curve(17.8f, 9.2f, 15.6f, 15.8f, 14.9f, 21.4f); close()
+            }
+            path(Color(0xFFA4C98B)) {
+                start(11f, 21.5f)
+                curve(10.8f, 15.8f, 10.8f, 8.8f, 11.8f, 3.7f)
+                curve(14f, 8.4f, 14.4f, 15.1f, 13.5f, 21.5f); close()
+            }
+            line(9f, 18f, 15.4f, 18f, Color(0xFFDBAF76), 1.9f)
+        }
         "shiitake" -> { path(Color(0xFF9A674D)){moveTo(p(3f,11f).x,p(3f,11f).y);cubicTo(p(4f,1f).x,p(4f,1f).y,p(20f,1f).x,p(20f,1f).y,p(21f,11f).x,p(21f,11f).y);close()};rect(9f,10f,6f,11f,Color(0xFFE5C5A1),2f,true);arc(180f,180f,6f,7f,12f,8f,Color(0xFF714633),1.4f) }
         "mushroom" -> {
             // A pale button mushroom: round white cap, visible gills and a thick short stem.
@@ -602,7 +767,16 @@ private class EverydayIconPainter(
             scope.drawPath(stem, ink, style = Stroke(1.25f * u, cap = StrokeCap.Round))
             line(9f, 20f, 15f, 20f, Color(0xFFD5BE96), .8f)
         }
-        "enoki" -> { repeat(7){i->line(6f+i*2f,21f,7f+i*1.7f,7f+(i%2)*2f,Color(0xFFE1C99A),1.4f);circle(7f+i*1.7f,6f+(i%2)*2f,2f,Color(0xFFF2DDB7),true)};line(5f,19f,19f,19f,accent,1.5f) }
+        "enoki" -> {
+            val tops = listOf(6.2f to 7.7f, 10.1f to 5.2f, 14.3f to 7.2f, 18.5f to 9.2f)
+            for ((index, top) in tops.withIndex()) {
+                val (x, y) = top
+                val bottom = 11f + index * 1.2f
+                line(bottom, 20.4f, x, y, ink, 2.7f)
+                line(bottom, 20.4f, x, y, Color(0xFFFCE7B8), 1.4f)
+            }
+            for ((x, y) in tops) circle(x, y, 1.7f, Color(0xFFE7BC83), true)
+        }
         "tofu" -> {
             // A high-contrast three-dimensional tofu block remains visible on pale themes.
             val shadow = Path().apply {
@@ -626,7 +800,15 @@ private class EverydayIconPainter(
             listOf(top, front, side).forEach { scope.drawPath(it, ink, style = Stroke(1.25f * u, cap = StrokeCap.Round)) }
             listOf(8f to 8f, 12f to 7f, 15.5f to 8.5f).forEach { (x, y) -> circle(x, y, .7f, Color(0xFFC6A463)) }
         }
-        "yuba" -> { repeat(4){i->path(Color(0xFFE9C765)){moveTo(p(4f+i*4f,4f).x,p(4f+i*4f,4f).y);cubicTo(p(8f+i*3f,9f).x,p(8f+i*3f,9f).y,p(2f+i*4f,15f).x,p(2f+i*4f,15f).y,p(7f+i*4f,21f).x,p(7f+i*4f,21f).y)}} }
+        "yuba" -> {
+            path(Color(0xFFE1BC77)) {
+                start(3.1f, 16.2f); edge(16.5f, 4.3f); edge(20.4f, 6.1f)
+                edge(20.9f, 10.1f); edge(7.5f, 21.2f); edge(3.3f, 19.8f); close()
+            }
+            line(5.4f, 17.4f, 17.7f, 6.6f, Color(0xFF9A693F), 1.05f)
+            line(7.3f, 19.3f, 19.4f, 8.6f, Color(0xFFFFDF94), 1.35f)
+            line(9.5f, 11.1f, 13.5f, 15.1f, Color(0xFFA78055), 1.2f)
+        }
         "other" -> {
             // Mixed-produce basket, used only by “其他生鲜”.
             val leaf = Path().apply {
@@ -683,11 +865,89 @@ private class EverydayIconPainter(
     }
 
     fun fruit(kind: String) = when (kind) {
-        "orange" -> { circle(12f,13f,8f,Color(0xFFF29A3F));arc(200f,100f,10f,2f,8f,6f,Color(0xFF4D9B62),1.8f);repeat(5){i->line(12f,13f,12f+(kotlin.math.cos(i*1.256)*6f).toFloat(),13f+(kotlin.math.sin(i*1.256)*6f).toFloat(),Color(0xFFFFD38A),.8f)} }
-        "peach" -> { path(Color(0xFFF39AA2)){moveTo(p(12f,5f).x,p(12f,5f).y);cubicTo(p(1f,2f).x,p(1f,2f).y,p(2f,22f).x,p(2f,22f).y,p(12f,21f).x,p(12f,21f).y);cubicTo(p(22f,22f).x,p(22f,22f).y,p(23f,2f).x,p(23f,2f).y,p(12f,5f).x,p(12f,5f).y);close()};line(12f,6f,12f,19f,Color(0xFFD56778));arc(200f,110f,11f,1f,8f,7f,Color(0xFF4D9B62),1.8f) }
-        "pear" -> { path(Color(0xFFB6D96A)){moveTo(p(12f,4f).x,p(12f,4f).y);cubicTo(p(8f,8f).x,p(8f,8f).y,p(4f,12f).x,p(4f,12f).y,p(5f,17f).x,p(5f,17f).y);cubicTo(p(7f,24f).x,p(7f,24f).y,p(17f,23f).x,p(17f,23f).y,p(19f,17f).x,p(19f,17f).y);cubicTo(p(20f,12f).x,p(20f,12f).y,p(16f,8f).x,p(16f,8f).y,p(12f,4f).x,p(12f,4f).y);close()};line(12f,4f,14f,1f,ink,1.5f) }
-        "melon" -> { path(Color(0xFFF3D36A)){moveTo(p(3f,16f).x,p(3f,16f).y);arcTo(androidx.compose.ui.geometry.Rect(p(3f,4f),p(21f,22f)),180f,180f,false);lineTo(p(3f,16f).x,p(3f,16f).y);close()};line(4f,16f,20f,16f,Color(0xFF74A65A),2f);repeat(5){i->arc(180f,180f,5f+i*2.5f,8f,5f,7f,Color(0xFFC19A42),.7f)} }
-        "dragon" -> { path(Color(0xFFE96591)){moveTo(p(12f,3f).x,p(12f,3f).y);cubicTo(p(3f,3f).x,p(3f,3f).y,p(2f,18f).x,p(2f,18f).y,p(12f,22f).x,p(12f,22f).y);cubicTo(p(22f,18f).x,p(22f,18f).y,p(21f,3f).x,p(21f,3f).y,p(12f,3f).x,p(12f,3f).y);close()};repeat(5){i->path(Color(0xFF63A85D)){moveTo(p(5f+i*3f,7f).x,p(5f+i*3f,7f).y);lineTo(p(2f+i*4f,3f).x,p(2f+i*4f,3f).y);lineTo(p(7f+i*3f,4f).x,p(7f+i*3f,4f).y);close()}} }
+        "orange" -> {
+            circle(10f, 13.5f, 6.8f, Color(0xFFF4A85A), true)
+            line(10f, 6.8f, 11.2f, 3.7f, ink, 1.3f)
+            path(Color(0xFF82B878)) {
+                start(10.6f, 6.2f)
+                curve(12.4f, 3.3f, 15.2f, 2.8f, 17.4f, 3.9f)
+                curve(15.8f, 6.4f, 13.3f, 7.1f, 10.6f, 6.2f); close()
+            }
+            circle(17.1f, 15.6f, 4.4f, Color(0xFFFFD48D), true)
+            line(17.1f, 12.9f, 17.1f, 18.3f, Color(0xFFC7753A), .85f)
+            line(14.4f, 15.6f, 19.8f, 15.6f, Color(0xFFC7753A), .85f)
+        }
+        "peach" -> {
+            path(Color(0xFFF4AC9D)) {
+                start(12f, 7.1f)
+                curve(7.3f, 4.4f, 2.9f, 7.9f, 4.3f, 13.9f)
+                curve(5.2f, 17.5f, 9.8f, 20.2f, 12f, 21f)
+                curve(14.4f, 20f, 18.8f, 17.8f, 19.7f, 13.9f)
+                curve(21.1f, 7.9f, 16.7f, 4.4f, 12f, 7.1f); close()
+            }
+            val crease = Path().apply {
+                start(12f, 7.5f); curve(15.4f, 10.9f, 15.1f, 15.2f, 12.2f, 18.2f)
+            }
+            scope.drawPath(crease, Color(0xFFB96C72), style = categoryMarkerStroke(u, 1.1f))
+            path(Color(0xFF90BB82)) {
+                start(11.9f, 6.3f)
+                curve(13.2f, 3.4f, 16.1f, 2.8f, 18.6f, 3.5f)
+                curve(16.6f, 6.6f, 13.5f, 7.6f, 11.9f, 6.3f); close()
+            }
+        }
+        "pear" -> {
+            line(12f, 6.6f, 14.2f, 2.9f)
+            path(Color(0xFFECC974)) {
+                start(12f, 5.7f)
+                curve(15.9f, 5.7f, 15.4f, 10.3f, 17.5f, 12f)
+                curve(21.5f, 15.7f, 19.3f, 20.8f, 13.4f, 21.3f)
+                curve(7f, 21.7f, 3.2f, 18.6f, 5.9f, 13.9f)
+                curve(8.8f, 10.8f, 8.3f, 6.1f, 12f, 5.7f); close()
+            }
+            arc(143f, 122f, 7.4f, 13.1f, 5.9f, 6.9f, Color(0xFFFFEAAA), 1.25f)
+            circle(15.2f, 17.4f, .65f, Color(0xFFAF7E47))
+            circle(16.8f, 15.6f, .55f, Color(0xFFAF7E47))
+        }
+        "melon" -> {
+            path(Color(0xFF9AB761)) {
+                start(3.1f, 12.7f)
+                curve(6.5f, 23.5f, 17.5f, 23.5f, 20.9f, 12.7f); close()
+            }
+            path(Color(0xFFF5BD71)) {
+                start(3.1f, 12.7f)
+                curve(5f, 7.8f, 8.5f, 5.3f, 12f, 5.3f)
+                curve(15.5f, 5.3f, 19f, 7.8f, 20.9f, 12.7f)
+                curve(17.8f, 18.3f, 6.2f, 18.3f, 3.1f, 12.7f); close()
+            }
+            arc(3f, 174f, 7.2f, 8.7f, 9.6f, 6.9f, Color(0xFFFFE4A1), 1.25f)
+            val seed = Color(0xFF8B6343)
+            line(9.1f, 10.8f, 10.1f, 12.1f, seed, .9f)
+            line(12f, 10.3f, 12f, 11.9f, seed, .9f)
+            line(14.9f, 10.8f, 13.9f, 12.1f, seed, .9f)
+        }
+        "dragon" -> {
+            path(Color(0xFFE988A4)) {
+                start(12f, 4.6f)
+                curve(6f, 4.8f, 3.3f, 8.9f, 4.7f, 14.9f)
+                curve(5.8f, 19.5f, 9.7f, 21.4f, 12f, 21.4f)
+                curve(14.3f, 21.4f, 18.2f, 19.5f, 19.3f, 14.9f)
+                curve(20.7f, 8.9f, 18f, 4.8f, 12f, 4.6f); close()
+            }
+            path(Color(0xFF93B785)) {
+                start(11.9f, 8.7f); edge(7.4f, 3.4f)
+                curve(9.5f, 3.1f, 10.6f, 4.2f, 11.9f, 5f)
+                curve(13.3f, 3.8f, 14.9f, 3.4f, 16.6f, 3.5f); close()
+            }
+            path(Color(0xFF91B782)) {
+                start(7.8f, 15f); edge(3.7f, 10.4f)
+                curve(6.1f, 10f, 8f, 12.1f, 7.8f, 15f); close()
+            }
+            path(Color(0xFF91B782)) {
+                start(15.4f, 16.1f); edge(19.8f, 11.3f)
+                curve(17.1f, 11.1f, 15.3f, 13.1f, 15.4f, 16.1f); close()
+            }
+            line(11.4f, 11.8f, 11.4f, 14.3f, Color(0xFFFFC0C9), 1.45f)
+        }
         "green_grapes" -> {
             val grapeGreen = Color(0xFF78B84F)
             val grapeLight = Color(0xFFA7D66F)
@@ -834,27 +1094,6 @@ private class EverydayIconPainter(
     private fun shortTop(collar: Boolean) { path {moveTo(p(8f,4f).x,p(8f,4f).y);lineTo(p(3f,8f).x,p(3f,8f).y);lineTo(p(6f,13f).x,p(6f,13f).y);lineTo(p(8f,11f).x,p(8f,11f).y);lineTo(p(8f,21f).x,p(8f,21f).y);lineTo(p(16f,21f).x,p(16f,21f).y);lineTo(p(16f,11f).x,p(16f,11f).y);lineTo(p(18f,13f).x,p(18f,13f).y);lineTo(p(21f,8f).x,p(21f,8f).y);lineTo(p(16f,4f).x,p(16f,4f).y);cubicTo(p(14f,8f).x,p(14f,8f).y,p(10f,8f).x,p(10f,8f).y,p(8f,4f).x,p(8f,4f).y);close()};if(collar){line(9f,5f,12f,10f,accent);line(15f,5f,12f,10f,accent);line(12f,10f,12f,20f)} }
     private fun shoe(kind: String) { when(kind){"sandal"->{line(4f,17f,20f,17f,ink,2f);arc(180f,180f,7f,7f,10f,10f,accent,2f);line(8f,12f,16f,12f)};"slipper"->{path {moveTo(p(4f,17f).x,p(4f,17f).y);cubicTo(p(10f,5f).x,p(10f,5f).y,p(19f,9f).x,p(19f,9f).y,p(21f,17f).x,p(21f,17f).y);close()};line(8f,12f,17f,16f,accent,2f)};else->{path {moveTo(p(3f,13f).x,p(3f,13f).y);lineTo(p(10f,5f).x,p(10f,5f).y);cubicTo(p(12f,13f).x,p(12f,13f).y,p(21f,12f).x,p(21f,12f).y,p(21f,18f).x,p(21f,18f).y);lineTo(p(3f,18f).x,p(3f,18f).y);close()};if(kind=="sneaker")repeat(3){i->line(9f+i*2f,10f,12f+i*2f,12f,accent)}else line(8f,14f,18f,14f,accent)}} }
     private fun bottleShape() { rect(7f,7f,10f,14f,pale,2f,true);rect(9f,3f,6f,5f,accent.copy(alpha=.35f),1f,true);line(9f,12f,15f,12f,accent) }
-    private fun leafyHead(count: Int, color: Color) {
-        repeat(count) { i ->
-            val angle = i * (Math.PI * 2 / count)
-            circle(
-                12f + (kotlin.math.cos(angle) * 5f).toFloat(),
-                12f + (kotlin.math.sin(angle) * 4f).toFloat(),
-                4f,
-                color.copy(alpha = .82f),
-                true
-            )
-        }
-        line(12f,12f,12f,22f,Color(0xFF4D995D),1.8f)
-    }
-    private fun leafyStems(count: Int, color: Color, curved: Boolean = false) {
-        repeat(count) { i ->
-            val x = 5f + i * (14f / (count - 1).coerceAtLeast(1))
-            line(x,22f,if(curved) x + (i%2)*2f - 1f else 12f,5f+(i%3)*2f,color,1.6f)
-            circle(if(curved) x + (i%2)*2f - 1f else 12f,5f+(i%3)*2f,2.5f,color.copy(alpha=.85f),true)
-        }
-        line(4f,19f,20f,19f,accent,1.5f)
-    }
     private fun squareSymbol(mark: String, textSize: Float = 7f) { rect(3f,3f,18f,18f,accent.copy(alpha=.14f),2f,true);text(mark,12f,15f,textSize) }
     private fun animalMeat(kind: String) { val body=when(kind){"pork"->Color(0xFFF0A3A3);"beef"->Color(0xFFB96A5D);else->Color(0xFFD5B18A)};circle(12f,12f,8f,body);when(kind){"pork"->{circle(8f,5f,2f,body);circle(16f,5f,2f,body);circle(12f,14f,3f,Color(0xFFF7C5C5));circle(11f,14f,.6f,ink);circle(13f,14f,.6f,ink)};"beef"->{arc(180f,150f,3f,1f,8f,8f,ink,1.5f);arc(210f,150f,13f,1f,8f,8f,ink,1.5f);circle(12f,15f,2f,Color(0xFFE1A497))};else->{arc(190f,160f,2f,1f,8f,10f,ink,1.7f);arc(190f,160f,14f,1f,8f,10f,ink,1.7f);circle(12f,15f,2f,Color(0xFFE8CDB0))}} }
     private fun steak(color: Color, bone: Boolean) { path(color){moveTo(p(5f,7f).x,p(5f,7f).y);cubicTo(p(11f,2f).x,p(11f,2f).y,p(21f,6f).x,p(21f,6f).y,p(20f,13f).x,p(20f,13f).y);cubicTo(p(18f,22f).x,p(18f,22f).y,p(3f,21f).x,p(3f,21f).y,p(5f,7f).x,p(5f,7f).y);close()};if(bone){line(16f,15f,21f,20f,Color(0xFFFFE8D2),3f);circle(21f,20f,2f,Color(0xFFFFE8D2),true)}else{arc(210f,210f,8f,7f,8f,8f,Color(0xFFFFD4C5),2f)} }

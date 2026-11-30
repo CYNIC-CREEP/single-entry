@@ -3,11 +3,8 @@ package icu.freefeng.singleentry.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -27,12 +24,11 @@ internal fun SettingsScaffold(
     snackbarHost: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit
 ) {
-    val navigationInsets = WindowInsets.navigationBars.asPaddingValues()
-    Box(modifier.fillMaxSize().background(containerColor).statusBarsPadding()) {
+    Box(modifier.fillMaxSize().background(containerColor).statusBarsPadding().navigationBarsPadding()) {
         ScrollEdgeLayout(Modifier.fillMaxSize(), topBar) { topInset ->
-            content(PaddingValues(top = topInset) + navigationInsets)
+            content(PaddingValues(top = topInset))
         }
-        Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { snackbarHost() }
+        Box(Modifier.align(Alignment.BottomCenter)) { snackbarHost() }
     }
 }
 

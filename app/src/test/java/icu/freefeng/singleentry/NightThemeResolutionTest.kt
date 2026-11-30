@@ -1,5 +1,6 @@
 package icu.freefeng.singleentry
 
+import icu.freefeng.singleentry.data.AppPreferences
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -7,13 +8,19 @@ import org.junit.Test
 class NightThemeResolutionTest {
     @Test
     fun followsDarkSystemOnlyWhenFollowingIsEnabled() {
-        assertTrue(resolveDarkTheme(followSystemNightMode = true, systemDarkMode = true))
-        assertFalse(resolveDarkTheme(followSystemNightMode = true, systemDarkMode = false))
+        assertTrue(resolveDarkTheme(followSystemNightMode = true, systemDarkMode = true, manualNightMode = false))
+        assertFalse(resolveDarkTheme(followSystemNightMode = true, systemDarkMode = false, manualNightMode = true))
     }
 
     @Test
-    fun disabledFollowingAlwaysKeepsTheDayPalette() {
-        assertFalse(resolveDarkTheme(followSystemNightMode = false, systemDarkMode = true))
-        assertFalse(resolveDarkTheme(followSystemNightMode = false, systemDarkMode = false))
+    fun manualThemeOverridesThePhoneAppearanceInEitherDirection() {
+        assertFalse(resolveDarkTheme(followSystemNightMode = false, systemDarkMode = true, manualNightMode = false))
+        assertTrue(resolveDarkTheme(followSystemNightMode = false, systemDarkMode = false, manualNightMode = true))
+    }
+
+    @Test
+    fun initialPreferencesStartOnTheDayPaletteEvenOnADarkPhone() {
+        val defaults = AppPreferences()
+        assertFalse(resolveDarkTheme(defaults.followSystemNightMode, systemDarkMode = true, manualNightMode = defaults.nightMode))
     }
 }

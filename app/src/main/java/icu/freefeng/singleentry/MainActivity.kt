@@ -4,6 +4,7 @@ import android.app.UiModeManager
 import android.database.ContentObserver
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.os.Build
 import android.os.Handler
@@ -19,9 +20,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import icu.freefeng.singleentry.ui.SingleEntryApp
 import icu.freefeng.singleentry.ui.SingleEntryTheme
+import icu.freefeng.singleentry.ui.themeColorScheme
 import icu.freefeng.singleentry.ui.screens.LocalMarkerStyle
 import icu.freefeng.singleentry.data.DailyReminderManager
 
@@ -65,6 +68,9 @@ class MainActivity : ComponentActivity() {
         DailyReminderManager.ensureChannel(this)
         systemDarkMode = readSystemDarkMode()
         pendingSystemDarkMode = systemDarkMode
+        val initial = viewModel.preferences
+        val initialNightMode = resolveDarkTheme(initial.followSystemNightMode, systemDarkMode, initial.nightMode)
+        window.setBackgroundDrawable(ColorDrawable(themeColorScheme(initial.themePalette, initialNightMode).background.toArgb()))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             // Compose owns the visible day/night palette. Keeping Android resources
             // in a stable light mode prevents a persisted app-local override from
@@ -84,7 +90,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             val nightMode = resolveDarkTheme(
                 followSystemNightMode = viewModel.preferences.followSystemNightMode,
-                systemDarkMode = systemDarkMode
+                systemDarkMode = systemDarkMode,
+                manualNightMode = viewModel.preferences.nightMode
             )
             val composeView = LocalView.current
             SideEffect {
@@ -156,5 +163,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-internal fun resolveDarkTheme(followSystemNightMode: Boolean, systemDarkMode: Boolean): Boolean =
-    followSystemNightMode && systemDarkMode
+internal fun resolveDarkTheme(
+    followSystemNightMode: Boolean,
+    systemDarkMode: Boolean,
+    manualNightMode: Boolean
+): Boolean = if (followSystemNightMode) systemDarkMode else manualNightMode

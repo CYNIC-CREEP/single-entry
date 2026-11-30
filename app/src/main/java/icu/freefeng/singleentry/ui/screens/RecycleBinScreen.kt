@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Card
@@ -30,6 +29,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
 import icu.freefeng.singleentry.ui.plus
 import androidx.compose.material3.Text
@@ -119,7 +119,7 @@ fun RecycleBinScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f),
-                    shape = RoundedCornerShape(22.dp),
+                    shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Column(
@@ -168,7 +168,7 @@ private fun RecycleBinRow(item: RecycleBinEntry, onRestore: () -> Unit) {
     SwipeRestoreContainer(onRestore = onRestore) { foregroundModifier ->
         Card(
             modifier = foregroundModifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = MaterialTheme.shapes.medium,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Row(
@@ -221,7 +221,7 @@ private fun SwipeRestoreContainer(
                     settle(0f)
                     onRestore()
                 },
-                shape = RoundedCornerShape(17.dp),
+                shape = LedgerControlShape,
                 color = MaterialTheme.colorScheme.primaryContainer.copy(
                     alpha = if (offsetPx < -0.5f) 1f else 0f
                 )

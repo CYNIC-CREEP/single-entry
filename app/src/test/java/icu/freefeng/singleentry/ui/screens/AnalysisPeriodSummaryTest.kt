@@ -43,15 +43,13 @@ class AnalysisPeriodSummaryTest {
     }
 
     @Test
-    fun summarySwipesMoveBetweenPastCurrentAndAnnualWithoutFutureState() {
-        assertEquals(1, summaryOffsetAfterSwipe(currentOffset = 0, swipeRight = true))
-        assertEquals(0, summaryOffsetAfterSwipe(currentOffset = 1, swipeRight = false))
-        assertEquals(ANNUAL_SUMMARY_OFFSET, summaryOffsetAfterSwipe(currentOffset = 0, swipeRight = false))
-        assertEquals(0, summaryOffsetAfterSwipe(currentOffset = ANNUAL_SUMMARY_OFFSET, swipeRight = true))
-        assertEquals(
-            ANNUAL_SUMMARY_OFFSET,
-            summaryOffsetAfterSwipe(currentOffset = ANNUAL_SUMMARY_OFFSET, swipeRight = false)
-        )
+    fun summaryPagerReachesPastCurrentAndAnnualAndClampsAtBothEnds() {
+        assertEquals(ANNUAL_SUMMARY_OFFSET, analysisPeriodOffset(0, recent30DaysEnabled = false))
+        assertEquals(0, analysisPeriodOffset(1, recent30DaysEnabled = false))
+        assertEquals(1, analysisPeriodOffset(2, recent30DaysEnabled = false))
+        assertEquals(119, analysisPeriodOffset(120, recent30DaysEnabled = false))
+        assertEquals(ANNUAL_SUMMARY_OFFSET, analysisPeriodOffset(-1, recent30DaysEnabled = false))
+        assertEquals(119, analysisPeriodOffset(121, recent30DaysEnabled = false))
     }
 
     @Test
@@ -73,27 +71,11 @@ class AnalysisPeriodSummaryTest {
     }
 
     @Test
-    fun recentThirtyDayCardSitsBetweenCurrentMonthAndAnnual() {
-        assertEquals(
-            RECENT_30_DAYS_OFFSET,
-            summaryOffsetAfterSwipe(0, swipeRight = false, recent30DaysEnabled = true)
-        )
-        assertEquals(
-            ANNUAL_SUMMARY_OFFSET,
-            summaryOffsetAfterSwipe(RECENT_30_DAYS_OFFSET, swipeRight = false, recent30DaysEnabled = true)
-        )
-        assertEquals(
-            RECENT_30_DAYS_OFFSET,
-            summaryOffsetAfterSwipe(ANNUAL_SUMMARY_OFFSET, swipeRight = true, recent30DaysEnabled = true)
-        )
-        assertEquals(
-            1,
-            summaryOffsetAfterSwipe(RECENT_30_DAYS_OFFSET, swipeRight = true, recent30DaysEnabled = true)
-        )
-        assertEquals(
-            RECENT_30_DAYS_OFFSET,
-            summaryOffsetAfterSwipe(1, swipeRight = false, recent30DaysEnabled = true)
-        )
+    fun recentThirtyDaysOccupiesTheSamePagerPositionAsCurrentMonth() {
+        assertEquals(ANNUAL_SUMMARY_OFFSET, analysisPeriodOffset(0, recent30DaysEnabled = true))
+        assertEquals(RECENT_30_DAYS_OFFSET, analysisPeriodOffset(1, recent30DaysEnabled = true))
+        assertEquals(1, analysisPeriodOffset(2, recent30DaysEnabled = true))
+        assertEquals(119, analysisPeriodOffset(120, recent30DaysEnabled = true))
     }
 
     private fun expense(amount: Long, timestamp: Long) = LedgerEntry(

@@ -98,7 +98,7 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                     multiLevelCategories = decodeMultiCategories(cursor.nullableString("multi_level_categories")),
                     routeOrigin = cursor.nullableString("route_origin"),
                     routeDestination = cursor.nullableString("route_destination")
-                )
+                ).withCurrentBookSubscriptionCategory()
             }
         }
         return result
@@ -206,7 +206,7 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                         multiLevelCategories = decodeMultiCategories(cursor.nullableString("multi_level_categories")),
                         routeOrigin = cursor.nullableString("route_origin"),
                         routeDestination = cursor.nullableString("route_destination")
-                    )
+                    ).withCurrentBookSubscriptionCategory()
                 )
             }
         }

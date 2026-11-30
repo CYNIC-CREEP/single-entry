@@ -1,19 +1,25 @@
 package icu.freefeng.singleentry.ui.screens
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Box
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 
 /** Only used by bare meal entry titles, never listed in marker pickers. */
 @Composable
@@ -21,8 +27,28 @@ internal fun PassiveMealIcon(marker: String, modifier: Modifier) {
     val ink = MaterialTheme.colorScheme.onSurface
     val accent = MaterialTheme.colorScheme.primary
     if (marker != "canteen") {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            Text(marker, fontSize = 21.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
+        val style = passiveMealGlyphStyle(MaterialTheme.typography.titleMedium)
+        val resolvedTypeface by LocalFontFamilyResolver.current.resolve(
+            fontFamily = style.fontFamily,
+            fontWeight = style.fontWeight ?: FontWeight.Normal,
+            fontStyle = style.fontStyle ?: FontStyle.Normal,
+            fontSynthesis = FontSynthesis.None
+        )
+        val paint = remember(ink, resolvedTypeface) {
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = ink.toArgb()
+                textAlign = Paint.Align.CENTER
+                typeface = resolvedTypeface as Typeface
+            }
+        }
+        Canvas(modifier) {
+            // An icon-sized glyph, not a body Text with inherited font padding/line height.
+            paint.textSize = size.minDimension * .84f
+            val width = paint.measureText(marker)
+            if (width > size.width * .9f) paint.textSize *= size.width * .9f / width
+            val metrics = paint.fontMetrics
+            val baseline = passiveMealGlyphBaseline(size.height, metrics.ascent, metrics.descent)
+            drawContext.canvas.nativeCanvas.drawText(marker, size.width / 2f, baseline, paint)
         }
         return
     }
@@ -42,3 +68,10 @@ internal fun PassiveMealIcon(marker: String, modifier: Modifier) {
         line(15.5f, 15f, 15.5f, 18f)
     }
 }
+
+internal fun passiveMealGlyphBaseline(height: Float, ascent: Float, descent: Float): Float =
+    height / 2f - (ascent + descent) / 2f
+
+/** Keep the selected theme family; never synthesize the old square system bold face. */
+internal fun passiveMealGlyphStyle(themeStyle: TextStyle): TextStyle =
+    themeStyle.copy(fontSynthesis = FontSynthesis.None)

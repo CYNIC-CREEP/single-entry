@@ -1,13 +1,6 @@
 package icu.freefeng.singleentry.ui.screens
 
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -23,6 +16,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -47,6 +42,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
 import icu.freefeng.singleentry.ui.plus
 import androidx.compose.material3.Slider
@@ -63,6 +59,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,8 +70,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -85,10 +84,18 @@ import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.DownloadableFontManager
 import icu.freefeng.singleentry.data.MAX_SIZE_PERCENT
 import icu.freefeng.singleentry.data.MIN_SIZE_PERCENT
+import icu.freefeng.singleentry.ui.DefaultLedgerFont
 import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.GRAPHITE_THEME_PALETTE
+import icu.freefeng.singleentry.ui.LocalDarkTheme
+import icu.freefeng.singleentry.ui.LocalThemeReveal
+import icu.freefeng.singleentry.ui.SubpageBackHandler
+import icu.freefeng.singleentry.ui.SubpageTransitionHost
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.ui.themePalettes
+import icu.freefeng.singleentry.ui.themeContrast
+import icu.freefeng.singleentry.ui.availableLedgerFontStyle
+import icu.freefeng.singleentry.ui.availableThemePalette
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -101,10 +108,13 @@ fun PersonalizationScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val darkTheme = LocalDarkTheme.current
+    val reveal = LocalThemeReveal.current
+    val latestPreferences by rememberUpdatedState(preferences)
     var fontDialogOpen by rememberSaveable { mutableStateOf(false) }
     var transitionDialogOpen by rememberSaveable { mutableStateOf(false) }
     var showHideMarkersConfirm by rememberSaveable { mutableStateOf(false) }
-    var pendingFontStyle by rememberSaveable { mutableIntStateOf(preferences.fontStyle.coerceIn(0, 3)) }
+    var pendingFontStyle by rememberSaveable { mutableIntStateOf(availableLedgerFontStyle(preferences.fontStyle)) }
     var downloadedFontStyles by remember(context) {
         mutableStateOf<Set<Int>>(
             DownloadableFontManager.fonts
@@ -117,22 +127,12 @@ fun PersonalizationScreen(
         mutableIntStateOf(preferences.analysisTransitionStyle.coerceIn(0, 1))
     }
     var ledgerPreferencePage by rememberSaveable { mutableStateOf<LedgerPreferencePage?>(null) }
-    BackHandler(enabled = ledgerPreferencePage != null) { ledgerPreferencePage = null }
-    AnimatedContent(
-        targetState = ledgerPreferencePage,
-        modifier = Modifier.fillMaxSize(),
-        transitionSpec = {
-            if (targetState == null) {
-                (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith
-                    (slideOutHorizontally { it / 5 } + fadeOut())
-            } else {
-                (slideInHorizontally { it / 4 } + fadeIn()) togetherWith
-                    (slideOutHorizontally { -it / 5 } + fadeOut())
-            }
-        },
-        label = "personalization_preference_page_transition"
+    SubpageBackHandler(enabled = ledgerPreferencePage != null) { ledgerPreferencePage = null }
+    SubpageTransitionHost(
+        route = ledgerPreferencePage ?: LedgerPreferencePage.HOME,
+        parentOf = { if (it == LedgerPreferencePage.HOME) null else LedgerPreferencePage.HOME }
     ) { currentPreferencePage ->
-        if (currentPreferencePage != null) {
+        if (currentPreferencePage != LedgerPreferencePage.HOME) {
             LedgerPreferenceSectionScreen(
                 page = currentPreferencePage,
                 preferences = preferences,
@@ -149,33 +149,31 @@ fun PersonalizationScreen(
                         title = { Text("个性化", fontWeight = FontWeight.Bold) },
                         navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
                         actions = {
+                            var centerInWindow by remember { mutableStateOf<Offset?>(null) }
                             IconButton(
                                 onClick = {
-                                    onChanged(
-                                        preferences.copy(
-                                            followSystemNightMode = !preferences.followSystemNightMode
+                                    val change = {
+                                        onChanged(
+                                            latestPreferences.copy(
+                                                nightMode = !darkTheme,
+                                                followSystemNightMode = false
+                                            )
                                         )
-                                    )
-                                },
-                                modifier = Modifier.semantics {
-                                    stateDescription = if (preferences.followSystemNightMode) {
-                                        "跟随系统夜间模式已开启"
-                                    } else {
-                                        "跟随系统夜间模式已关闭，保持日间配色"
                                     }
-                                }
+                                    if (reveal == null) change() else reveal.switchFrom(centerInWindow, change)
+                                },
+                                modifier = Modifier
+                                    .onGloballyPositioned { coordinates ->
+                                        centerInWindow = coordinates.positionInWindow() +
+                                            Offset(coordinates.size.width / 2f, coordinates.size.height / 2f)
+                                    }
+                                    .semantics {
+                                        stateDescription = if (darkTheme) "夜间模式" else "日间模式"
+                                    }
                             ) {
                                 Icon(
-                                    imageVector = if (preferences.followSystemNightMode) {
-                                        Icons.Rounded.DarkMode
-                                    } else {
-                                        Icons.Rounded.LightMode
-                                    },
-                                    contentDescription = if (preferences.followSystemNightMode) {
-                                        "关闭跟随系统夜间模式"
-                                    } else {
-                                        "开启跟随系统夜间模式"
-                                    }
+                                    imageVector = if (darkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                    contentDescription = if (darkTheme) "切换日间模式" else "切换夜间模式"
                                 )
                             }
                         },
@@ -194,7 +192,7 @@ fun PersonalizationScreen(
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(28.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)),
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
@@ -211,7 +209,7 @@ fun PersonalizationScreen(
                         Column(Modifier.weight(1f).padding(start = 15.dp)) {
                             Text("把小账本调成喜欢的样子", fontWeight = FontWeight.ExtraBold)
                             Text(
-                                "${themePalettes[preferences.themePalette.coerceIn(themePalettes.indices)].name} · ${if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) "夜间" else "日间"}模式",
+                                "${themePalettes.getValue(availableThemePalette(preferences.themePalette)).name} · ${if (darkTheme) "夜间" else "日间"}模式",
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
                                 style = MaterialTheme.typography.bodySmall
                             )
@@ -227,7 +225,7 @@ fun PersonalizationScreen(
             item { SectionTitle("主题颜色") }
             item {
                 val paletteOrder = remember {
-                    themePalettes.indices.filter { it != GRAPHITE_THEME_PALETTE } + GRAPHITE_THEME_PALETTE
+                    themePalettes.keys.filter { it != GRAPHITE_THEME_PALETTE } + GRAPHITE_THEME_PALETTE
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -235,14 +233,31 @@ fun PersonalizationScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     paletteOrder.forEach { index ->
-                        val palette = themePalettes[index]
+                        val palette = themePalettes.getValue(index)
                         ThemeColorDot(
                             name = palette.name,
                             color = palette.primary,
-                            selected = preferences.themePalette == index,
+                            selected = availableThemePalette(preferences.themePalette) == index,
                             modifier = Modifier.weight(1f),
                             onClick = { onChanged(preferences.copy(themePalette = index)) }
                         )
+                    }
+                }
+            }
+            item {
+                SettingsCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .toggleable(
+                                value = preferences.followSystemNightMode,
+                                role = Role.Switch,
+                                onValueChange = { onChanged(preferences.copy(followSystemNightMode = it)) }
+                            )
+                            .padding(horizontal = 15.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("跟随系统外观", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                        Switch(checked = preferences.followSystemNightMode, onCheckedChange = null)
                     }
                 }
             }
@@ -271,7 +286,7 @@ fun PersonalizationScreen(
                             downloadedFontStyles = DownloadableFontManager.fonts
                                 .filter { DownloadableFontManager.isDownloaded(context, it.styleIndex) }
                                 .mapTo(mutableSetOf()) { it.styleIndex }
-                            val currentStyle = preferences.fontStyle.coerceIn(0, 3)
+                            val currentStyle = availableLedgerFontStyle(preferences.fontStyle)
                             pendingFontStyle = if (
                                 currentStyle <= 1 || currentStyle in downloadedFontStyles
                             ) currentStyle else 0
@@ -297,24 +312,24 @@ fun PersonalizationScreen(
             item { SectionTitle("记账偏好") }
             item {
                 SettingsCard {
-                    SettingsRow(
+                    SettingsSubpageRow(
+                        destination = LedgerPreferencePage.INPUT,
                         icon = Icons.Rounded.TouchApp,
                         title = "录入与识别",
-                        subtitle = "",
                         onClick = { ledgerPreferencePage = LedgerPreferencePage.INPUT }
                     )
                     SettingsDivider()
-                    SettingsRow(
+                    SettingsSubpageRow(
+                        destination = LedgerPreferencePage.DISPLAY,
                         icon = Icons.Rounded.Visibility,
                         title = "账单显示",
-                        subtitle = "",
                         onClick = { ledgerPreferencePage = LedgerPreferencePage.DISPLAY }
                     )
                     SettingsDivider()
-                    SettingsRow(
+                    SettingsSubpageRow(
+                        destination = LedgerPreferencePage.ANALYSIS,
                         icon = Icons.Rounded.CalendarMonth,
                         title = "分析与标签",
-                        subtitle = "",
                         onClick = { ledgerPreferencePage = LedgerPreferencePage.ANALYSIS }
                     )
                 }
@@ -341,10 +356,10 @@ fun PersonalizationScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     FontStyleOption(
-                        title = "默认",
-                        description = "清晰、轻快，适合日常快速记账",
+                        title = "小赖手写",
+                        description = "内置 · 默认字体",
                         preview = "single entry · 今天也要好好记账",
-                        fontFamily = FontFamily.SansSerif,
+                        fontFamily = DefaultLedgerFont,
                         selected = pendingFontStyle == 0,
                         onClick = { pendingFontStyle = 0 }
                     )
@@ -373,7 +388,7 @@ fun PersonalizationScreen(
                                 "下载后可预览完整手写效果"
                             },
                             fontFamily = DownloadableFontManager.fontFamily(context, font.styleIndex)
-                                ?: FontFamily.SansSerif,
+                                ?: DefaultLedgerFont,
                             selected = selected,
                             enabled = downloaded,
                             actionLabel = when {
@@ -443,7 +458,7 @@ fun PersonalizationScreen(
                         title = "滑动淡出",
                         description = "卡片跟随手指左右滑动，排行内容依次展开",
                         preview = "支出关键词  →  收入关键词",
-                        fontFamily = FontFamily.SansSerif,
+                        fontFamily = MaterialTheme.typography.bodyMedium.fontFamily ?: DefaultLedgerFont,
                         selected = pendingTransitionStyle == 0,
                         onClick = { pendingTransitionStyle = 0 }
                     )
@@ -451,7 +466,7 @@ fun PersonalizationScreen(
                         title = "淡入过渡",
                         description = "保留现在的轻柔淡入，内容上下依次出现",
                         preview = "轻轻隐去 · 再慢慢浮现",
-                        fontFamily = FontFamily.SansSerif,
+                        fontFamily = MaterialTheme.typography.bodyMedium.fontFamily ?: DefaultLedgerFont,
                         selected = pendingTransitionStyle == 1,
                         onClick = { pendingTransitionStyle = 1 }
                     )
@@ -491,7 +506,7 @@ fun PersonalizationScreen(
 }
 
 private enum class LedgerPreferencePage(val title: String) {
-    INPUT("录入与识别"), DISPLAY("账单显示"), ANALYSIS("分析与标签")
+    HOME("个性化"), INPUT("录入与识别"), DISPLAY("账单显示"), ANALYSIS("分析与标签")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -522,6 +537,7 @@ private fun LedgerPreferenceSectionScreen(
             item {
                 SettingsCard {
                     when (page) {
+                        LedgerPreferencePage.HOME -> Unit
                         LedgerPreferencePage.INPUT -> {
                             ToggleSetting(Icons.Rounded.TouchApp, "记账触感", "保存成功时轻轻震动", preferences.hapticsEnabled) {
                                 onChanged(preferences.copy(hapticsEnabled = it))
@@ -546,10 +562,6 @@ private fun LedgerPreferenceSectionScreen(
                             }
                         }
                         LedgerPreferencePage.DISPLAY -> {
-                            ToggleSetting(Icons.Rounded.Visibility, "统计卡显示收入", "今日和本周卡片显示收入小计", preferences.showIncomeInSummary) {
-                                onChanged(preferences.copy(showIncomeInSummary = it))
-                            }
-                            SettingsDivider()
                             ToggleSetting(Icons.AutoMirrored.Rounded.MergeType, "合并同类统计", "同一一级标签下的多笔账单合并显示", preferences.mergeSimilarStatistics) {
                                 onChanged(preferences.copy(mergeSimilarStatistics = it))
                             }
@@ -597,7 +609,7 @@ private fun ThemeColorDot(
                 contentDescription = name
                 stateDescription = if (selected) "已选择" else "未选择"
             }
-            .clickable(onClick = onClick),
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -605,7 +617,7 @@ private fun ThemeColorDot(
             shape = CircleShape,
             color = color,
             border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.onBackground)
-            else null,
+            else if (color == Color.White) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
             shadowElevation = 0.dp,
             tonalElevation = 0.dp
         ) {
@@ -614,7 +626,9 @@ private fun ThemeColorDot(
                     Icons.Rounded.Check,
                     contentDescription = null,
                     modifier = Modifier.padding(8.dp),
-                    tint = Color.White
+                    tint = if (themeContrast(color, Color.White) >= themeContrast(color, Color.Black)) {
+                        Color.White
+                    } else Color.Black
                 )
             }
         }
@@ -634,7 +648,7 @@ private fun PreferenceSlider(
     }
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 1.dp
     ) {
@@ -716,7 +730,7 @@ private fun FontStyleOption(
     onAction: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
-    val optionShape = RoundedCornerShape(17.dp)
+    val optionShape = MaterialTheme.shapes.medium
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -741,7 +755,7 @@ private fun FontStyleOption(
                             enabled = actionEnabled && onAction != null,
                             onClick = { onAction?.invoke() }
                         ),
-                        shape = RoundedCornerShape(11.dp),
+                        shape = LedgerControlShape,
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f)
                     ) {
                         Text(

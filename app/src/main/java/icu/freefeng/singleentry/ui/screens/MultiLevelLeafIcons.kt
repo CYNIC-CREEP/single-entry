@@ -10,11 +10,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import icu.freefeng.singleentry.data.MultiExpenseItem
 import icu.freefeng.singleentry.data.allMultiExpenseItems
 import kotlin.math.absoluteValue
@@ -26,25 +27,35 @@ private data class LeafIconSpec(val kind: String, val variant: Int, val mark: St
 internal fun MultiLevelLeafIcon(item: MultiExpenseItem, modifier: Modifier = Modifier) {
     val spec = leafIconSpec(item)
     val accent = multiLeafAccent(item)
-    val ink = Color(0xFF39444D)
-    val pale = accent.copy(alpha = .16f)
+    val ink = categoryMarkerInk()
+    val pale = accent.copy(alpha = .30f)
+    val refinedKind = refinedCategoryMarkerKind(spec.kind)
     Canvas(modifier) {
+        if (spec.kind in latestLeafIconKinds) {
+            drawLatestLeafIcon(spec.kind, accent, ink)
+            return@Canvas
+        }
+        if (spec.kind in illustratedMealKinds) {
+            drawIllustratedMeal(spec.kind, ink)
+            return@Canvas
+        }
+        if (refinedKind != null && drawRefinedCategoryMarker(refinedKind, ink)) return@Canvas
         val u = size.minDimension / 24f
         val ox = (size.width - size.minDimension) / 2f
         val oy = (size.height - size.minDimension) / 2f
         fun p(x: Float, y: Float) = Offset(ox + x * u, oy + y * u)
         fun s(w: Float, h: Float) = Size(w * u, h * u)
-        fun line(x1: Float, y1: Float, x2: Float, y2: Float, color: Color = ink, width: Float = 1.35f) =
+        fun line(x1: Float, y1: Float, x2: Float, y2: Float, color: Color = ink, width: Float = 1.48f) =
             drawLine(color, p(x1, y1), p(x2, y2), width * u, StrokeCap.Round)
         fun circle(x: Float, y: Float, r: Float, color: Color = accent, stroke: Boolean = false) =
-            drawCircle(color, r * u, p(x, y), style = if (stroke) Stroke(1.25f * u) else Fill)
+            drawMarkerDisc(color, r * u, p(x, y), ink, if (stroke) categoryMarkerStroke(u) else null)
         fun rect(x: Float, y: Float, w: Float, h: Float, color: Color = pale, radius: Float = 1.5f, stroke: Boolean = false) =
-            drawRoundRect(color, p(x, y), s(w, h), CornerRadius(radius * u), style = if (stroke) Stroke(1.25f * u) else Fill)
+            drawMarkerTile(color, p(x, y), s(w, h), CornerRadius(radius * u), ink, if (stroke) categoryMarkerStroke(u) else null)
         fun arc(start: Float, sweep: Float, x: Float, y: Float, w: Float, h: Float, color: Color = ink, width: Float = 1.3f) =
             drawArc(color, start, sweep, false, p(x, y), s(w, h), style = Stroke(width * u, cap = StrokeCap.Round))
         fun text(value: String, x: Float, y: Float, textSize: Float = 4.8f) {
             val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.rgb(52, 62, 70)
+                color = ink.toArgb()
                 textAlign = AndroidPaint.Align.CENTER
                 this.textSize = textSize * u
                 typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
@@ -52,8 +63,7 @@ internal fun MultiLevelLeafIcon(item: MultiExpenseItem, modifier: Modifier = Mod
             drawContext.canvas.nativeCanvas.drawText(value, p(x,y).x, p(x,y).y, paint)
         }
         fun labelBadge(value: String) {
-            rect(3.5f, 4.5f, 17f, 15f, accent.copy(alpha = .14f), 3f)
-            rect(3.5f, 4.5f, 17f, 15f, accent, 3f, true)
+            rect(3.5f, 4.5f, 17f, 15f, pale, 3f, true)
             val size = when {
                 value.length <= 2 -> 5.5f
                 value.length == 3 -> 4.5f
@@ -62,14 +72,10 @@ internal fun MultiLevelLeafIcon(item: MultiExpenseItem, modifier: Modifier = Mod
             }
             text(value, 12f, 14.1f, size)
         }
-        fun bowl(noodles: Boolean = false, wide: Boolean = false) {
-            arc(0f, 180f, if (wide) 3f else 5f, 8f, if (wide) 18f else 14f, 11f, accent, 1.5f)
-            line(if (wide) 4f else 6f, 13f, if (wide) 20f else 18f, 13f)
-            if (noodles) {
-                line(8f, 5f, 8.8f, 12f, accent); line(12f, 4f, 12f, 12f, accent); line(16f, 5f, 15.2f, 12f, accent)
-            } else {
-                arc(190f, 160f, 7f, 6f, 10f, 7f, ink)
-            }
+        fun bowl() {
+            arc(0f, 180f, 5f, 8f, 14f, 11f, accent, 1.5f)
+            line(6f, 13f, 18f, 13f)
+            arc(190f, 160f, 7f, 6f, 10f, 7f, ink)
         }
         fun bottle(pump: Boolean = false) {
             rect(8f, 7f, 8f, 13f, pale, 2f, true)
@@ -118,7 +124,7 @@ internal fun MultiLevelLeafIcon(item: MultiExpenseItem, modifier: Modifier = Mod
                 "pet" -> { circle(12f,14f,4.2f,pale,true);circle(7f,8f,2f,accent.copy(alpha=.5f));circle(11f,6.5f,2f,accent.copy(alpha=.5f));circle(15f,6.8f,2f,accent.copy(alpha=.5f));circle(18f,9f,1.9f,accent.copy(alpha=.5f)) }
                 "money" -> { circle(12f,12f,7f,pale,true);line(12f,6f,12f,18f,accent);arc(90f,180f,8.5f,7f,7f,5f);arc(270f,180f,8.5f,12f,7f,5f) }
                 "cloud" -> { circle(9f,13f,4f,pale);circle(14f,10f,5f,pale);circle(18f,14f,3.5f,pale);line(6f,17f,20f,17f,accent);line(12f,8f,12f,16f);line(9f,11f,12f,8f);line(15f,11f,12f,8f) }
-                else -> { circle(12f,12f,7f,pale,true);circle(9f,10f,1.2f,accent);circle(15f,10f,1.2f,accent);arc(0f,180f,8f,11f,8f,6f,ink) }
+                else -> { drawRefinedCategoryMarker("other_use", ink) }
             }
         }
 
@@ -129,12 +135,7 @@ internal fun MultiLevelLeafIcon(item: MultiExpenseItem, modifier: Modifier = Mod
                 repeat(4) { i -> line(6f + i * 3f, 13f, 8f + i * 3f, 16f, Color(0xFF73A76A), 2f) }
                 circle(8f, 11f, 1.1f, accent); circle(16f, 12f, 1.1f, accent)
             }
-            "rice" -> { bowl(); circle(9f,9f,1f,accent); circle(13f,8f,1f,accent); line(16f,7f,18f,5f) }
             "pot" -> { rect(5f,7f,14f,12f,pale,2f,true);line(3f,11f,5f,11f);line(19f,11f,21f,11f);arc(180f,180f,8f,3f,8f,7f,accent);circle(12f,3f,.8f,accent) }
-            "wok" -> { arc(0f,180f,3f,7f,15f,12f,accent,1.6f);line(17f,13f,22f,8f,ink,2f);circle(8f,11f,1f,accent);circle(12f,9f,1f,accent) }
-            "sushi" -> { circle(8f,11f,4f,pale,true);circle(8f,11f,1.5f,accent);rect(13f,7f,6f,9f,accent.copy(alpha=.25f),1f,true);line(13f,10f,19f,10f) }
-            "noodles" -> { bowl(true, spec.variant % 2 == 0); if (spec.variant % 3 == 0) circle(12f,8f,1.2f,accent) else line(6f,5f,18f,4f,accent) }
-            "hotpot" -> { rect(4f,8f,16f,10f,pale,3f,true);line(2f,11f,4f,11f);line(20f,11f,22f,11f);line(12f,4f,12f,9f,accent);arc(180f,180f,8f,2f,8f,5f) }
             in mealExtensionIconKinds -> drawMealExtensionIcon(spec.kind, accent, ink)
             "oden" -> {
                 rect(4f,12f,16f,8f,Color(0xFFFFE7A8).copy(alpha=.48f),2f,true)
@@ -145,21 +146,6 @@ internal fun MultiLevelLeafIcon(item: MultiExpenseItem, modifier: Modifier = Mod
                 rect(14.5f,6f,5f,4f,Color(0xFFF7F0DC),1f,true)
                 arc(180f,180f,7f,17f,10f,4f,accent,1.2f)
             }
-            "chicken" -> {
-                val meat = Path().apply {
-                    moveTo(p(5f, 8f).x, p(5f, 8f).y)
-                    cubicTo(p(8f, 3f).x, p(8f, 3f).y, p(16f, 5f).x, p(16f, 5f).y, p(16f, 11f).x, p(16f, 11f).y)
-                    cubicTo(p(16f, 16f).x, p(16f, 16f).y, p(9f, 18f).x, p(9f, 18f).y, p(5f, 14f).x, p(5f, 14f).y)
-                    close()
-                }
-                drawPath(meat, Color(0xFFE7A15B)); drawPath(meat, ink, style = Stroke(1.25f * u))
-                line(15f,14f,19f,18f,Color(0xFFF8FAFC),2.8f)
-                circle(20f,19f,1.6f,Color(0xFFF8FAFC),true); circle(18.8f,20.2f,1.5f,Color(0xFFF8FAFC),true)
-            }
-            "skewer" -> { line(4f,20f,20f,4f,ink,1.5f);repeat(4){i->rect(7f+i*2.8f,14f-i*2.8f,3.5f,3.5f,if(i%2==0)accent.copy(alpha=.5f) else pale,.7f,true)} }
-            "grill" -> { line(4f,10f,20f,10f,accent,2f);line(6f,14f,18f,14f);line(7f,10f,9f,20f);line(17f,10f,15f,20f);repeat(3){i->line(8f+i*4f,5f,7f+i*4f,9f,accent)} }
-            "burger" -> { arc(180f,180f,5f,4f,14f,10f,accent);rect(5f,10f,14f,3f,pale,1f,true);line(6f,15f,18f,15f,accent,2f);arc(0f,180f,5f,12f,14f,8f) }
-            "pizza" -> { val q=Path().apply{moveTo(p(5f,20f).x,p(5f,20f).y);lineTo(p(12f,3f).x,p(12f,3f).y);lineTo(p(20f,20f).x,p(20f,20f).y);close()};drawPath(q,pale);drawPath(q,ink,style=Stroke(1.3f*u));arc(0f,180f,5f,16f,15f,7f,accent);circle(11f,11f,1.2f,accent);circle(15f,16f,1f,accent) }
             "fries" -> {
                 repeat(5) { i -> rect(5.5f + i * 2.8f, 3f + (i % 2), 2.1f, 10f, Color(0xFFF5BF45), .45f, true) }
                 val carton = Path().apply {
@@ -169,30 +155,10 @@ internal fun MultiLevelLeafIcon(item: MultiExpenseItem, modifier: Modifier = Mod
                 drawPath(carton, Color(0xFFE85B56)); drawPath(carton, ink, style=Stroke(1.2f*u))
                 arc(0f,180f,8f,11f,8f,6f,Color(0xFFFFD36A),1.3f)
             }
-            "cold_noodle" -> { rect(4f,9f,16f,9f,Color(0xFFE4B46A).copy(alpha=.55f),2f,true);line(6f,13f,18f,13f,accent,2f);repeat(3){i->line(7f+i*5f,7f,9f+i*4f,10f,Color(0xFF68A96B),1.5f)} }
-            "wrap" -> { val q=Path().apply{moveTo(p(5f,6f).x,p(5f,6f).y);lineTo(p(19f,6f).x,p(19f,6f).y);lineTo(p(15f,21f).x,p(15f,21f).y);lineTo(p(9f,21f).x,p(9f,21f).y);close()};drawPath(q,Color(0xFFE8C98D));drawPath(q,ink,style=Stroke(1.2f*u));line(8f,10f,16f,10f,Color(0xFF70A76D),2f);circle(10f,8f,1f,Color(0xFFE36A56));circle(14f,8f,1f,Color(0xFFF2C14E)) }
             "hand_pancake" -> { repeat(3){i->circle(12f,14f-i*2f,6.8f-i*.5f,if(i==0)Color(0xFFE7B968) else pale,true)};line(7f,10f,17f,14f,Color(0xFF65A66C),1.6f);line(8f,14f,16f,9f,Color(0xFFE26755),1.4f) }
             "egg_pancake" -> { circle(12f,13f,8f,Color(0xFFE9C371),true);circle(12f,12f,3f,Color(0xFFF5B83D),true);line(6f,17f,18f,17f,accent) }
             "cut_cake" -> { val q=Path().apply{moveTo(p(5f,18f).x,p(5f,18f).y);lineTo(p(12f,5f).x,p(12f,5f).y);lineTo(p(20f,18f).x,p(20f,18f).y);close()};drawPath(q,Color(0xFFE9C37D));drawPath(q,ink,style=Stroke(1.2f*u));repeat(4){i->circle(10f+(i%2)*5f,11f+(i/2)*4f,1f,if(i%2==0)Color(0xFFB66B49) else accent)} }
             "flatbread" -> { circle(12f,13f,8f,Color(0xFFE6B565),true);repeat(7){i->circle(8f+(i%4)*2.6f,9f+(i/4)*5f,.55f,Color(0xFF8E633F))};arc(20f,120f,7f,7f,10f,10f,accent,1.4f) }
-            "dumpling" -> { arc(180f,180f,4f,5f,16f,15f,accent,1.8f);line(5f,13f,19f,13f);repeat(5){i->line(7f+i*2.5f,9f,6f+i*3f,13f,ink,1f)} }
-            "baozi" -> {
-                val bun = Path().apply {
-                    moveTo(p(12f, 5f).x, p(12f, 5f).y)
-                    cubicTo(p(9.8f, 5.5f).x, p(9.8f, 5.5f).y, p(5f, 8.2f).x, p(5f, 8.2f).y, p(4.7f, 13.5f).x, p(4.7f, 13.5f).y)
-                    cubicTo(p(4.3f, 19f).x, p(4.3f, 19f).y, p(8f, 21f).x, p(8f, 21f).y, p(12f, 21f).x, p(12f, 21f).y)
-                    cubicTo(p(16f, 21f).x, p(16f, 21f).y, p(19.7f, 19f).x, p(19.7f, 19f).y, p(19.3f, 13.5f).x, p(19.3f, 13.5f).y)
-                    cubicTo(p(19f, 8.2f).x, p(19f, 8.2f).y, p(14.2f, 5.5f).x, p(14.2f, 5.5f).y, p(12f, 5f).x, p(12f, 5f).y)
-                    close()
-                }
-                drawPath(bun, Color(0xFFFFF4DE)); drawPath(bun, ink, style = Stroke(1.25f * u))
-                repeat(6) { i ->
-                    val endX = 7.2f + i * 1.9f
-                    line(12f, 6.2f, endX, 11.2f, if (i % 2 == 0) accent else Color(0xFFD9A45A), .9f)
-                }
-                circle(12f, 5.8f, 1.35f, Color(0xFFE7B66B), true)
-                arc(12f, 156f, 7f, 14f, 10f, 5f, Color(0xFFE8CFA5), .9f)
-            }
             "mantou" -> {
                 val q=Path().apply{moveTo(p(5f,16f).x,p(5f,16f).y);cubicTo(p(5f,7f).x,p(5f,7f).y,p(8f,5f).x,p(8f,5f).y,p(12f,5f).x,p(12f,5f).y);cubicTo(p(18f,5f).x,p(18f,5f).y,p(20f,10f).x,p(20f,10f).y,p(19f,17f).x,p(19f,17f).y);cubicTo(p(15f,20f).x,p(15f,20f).y,p(9f,20f).x,p(9f,20f).y,p(5f,16f).x,p(5f,16f).y);close()}
                 drawPath(q,Color(0xFFFFF7E8));drawPath(q,ink,style=Stroke(1.2f*u));arc(15f,150f,8f,8f,8f,7f,accent,1f);line(7f,18f,18f,18f,Color(0xFFE5CDAA),1f)
@@ -401,12 +367,12 @@ private fun DrawScope.drawMealExtensionIcon(kind: String, accent: Color, ink: Co
     val oy = (size.height - size.minDimension) / 2f
     fun p(x: Float, y: Float) = Offset(ox + x * u, oy + y * u)
     fun s(w: Float, h: Float) = Size(w * u, h * u)
-    fun line(x1: Float, y1: Float, x2: Float, y2: Float, color: Color = ink, width: Float = 1.35f) =
+    fun line(x1: Float, y1: Float, x2: Float, y2: Float, color: Color = ink, width: Float = 1.48f) =
         drawLine(color, p(x1, y1), p(x2, y2), width * u, StrokeCap.Round)
     fun circle(x: Float, y: Float, r: Float, color: Color = accent, stroke: Boolean = false) =
-        drawCircle(color, r * u, p(x, y), style = if (stroke) Stroke(1.25f * u) else Fill)
+        drawMarkerDisc(color, r * u, p(x, y), ink, if (stroke) categoryMarkerStroke(u) else null)
     fun rect(x: Float, y: Float, w: Float, h: Float, color: Color, radius: Float = 1.5f, stroke: Boolean = false) =
-        drawRoundRect(color, p(x, y), s(w, h), CornerRadius(radius * u), style = if (stroke) Stroke(1.25f * u) else Fill)
+        drawMarkerTile(color, p(x, y), s(w, h), CornerRadius(radius * u), ink, if (stroke) categoryMarkerStroke(u) else null)
     fun arc(start: Float, sweep: Float, x: Float, y: Float, w: Float, h: Float, color: Color = ink, width: Float = 1.3f) =
         drawArc(color, start, sweep, false, p(x, y), s(w, h), style = Stroke(width * u, cap = StrokeCap.Round))
 
@@ -477,12 +443,12 @@ private fun DrawScope.drawApplianceExtensionIcon(kind: String, accent: Color, in
     val oy = (size.height - size.minDimension) / 2f
     fun p(x: Float, y: Float) = Offset(ox + x * u, oy + y * u)
     fun s(w: Float, h: Float) = Size(w * u, h * u)
-    fun line(x1: Float, y1: Float, x2: Float, y2: Float, color: Color = ink, width: Float = 1.35f) =
+    fun line(x1: Float, y1: Float, x2: Float, y2: Float, color: Color = ink, width: Float = 1.48f) =
         drawLine(color, p(x1, y1), p(x2, y2), width * u, StrokeCap.Round)
     fun circle(x: Float, y: Float, r: Float, color: Color = accent, stroke: Boolean = false) =
-        drawCircle(color, r * u, p(x, y), style = if (stroke) Stroke(1.25f * u) else Fill)
+        drawMarkerDisc(color, r * u, p(x, y), ink, if (stroke) categoryMarkerStroke(u) else null)
     fun rect(x: Float, y: Float, w: Float, h: Float, color: Color, radius: Float = 1.5f, stroke: Boolean = false) =
-        drawRoundRect(color, p(x, y), s(w, h), CornerRadius(radius * u), style = if (stroke) Stroke(1.25f * u) else Fill)
+        drawMarkerTile(color, p(x, y), s(w, h), CornerRadius(radius * u), ink, if (stroke) categoryMarkerStroke(u) else null)
     fun arc(start: Float, sweep: Float, x: Float, y: Float, w: Float, h: Float, color: Color = ink, width: Float = 1.3f) =
         drawArc(color, start, sweep, false, p(x, y), s(w, h), style = Stroke(width * u, cap = StrokeCap.Round))
 
@@ -699,17 +665,31 @@ private val detailedLeafKinds = setOf(
 
 private fun leafIconSpec(item: MultiExpenseItem): LeafIconSpec {
     val label = item.label
-    val kind = when (item.groupId) {
+    val kind = latestLeafIconKind(item) ?: when (item.groupId) {
         "meals" -> when (label) {
             "凉菜" -> "cold_dish"
-            "盖浇饭" -> "rice"; "煲仔饭" -> "pot"; "家常餐" -> "home_meal"; "炒饭", "炒面" -> "wok"; "寿司" -> "sushi"
-            "汤面", "拌面", "米粉", "凉皮", "螺蛳粉", "酸辣粉", "花甲粉", "意面" -> "noodles"
+            "盖浇饭" -> "topped_rice"
+            "煲仔饭" -> "claypot_rice"
+            "炒饭" -> "fried_rice"
+            "炒面" -> "fried_noodles"
+            "汤面" -> "noodle_soup"
+            "拌面" -> "mixed_noodles"
+            "米粉" -> "rice_noodles"
+            "凉皮" -> "cold_flat_noodles"
+            "螺蛳粉" -> "snail_noodles"
+            "酸辣粉" -> "hot_sour_noodles"
+            "花甲粉" -> "clam_noodles"
+            "意面" -> "spaghetti"
+            "家常餐" -> "home_meal"; "寿司" -> "sushi"
             "麻辣烫" -> "malatang"; "火锅" -> "hotpot"; "炸鸡" -> "chicken"; "烤鸭" -> "roast_duck"
-            "烤肉" -> "roast_meat"; "烤鱼", "酸菜鱼" -> "grilled_fish"; "炸串", "烤肠" -> "skewer"; "烧烤" -> "grill"
-            "汉堡" -> "burger"; "披萨" -> "pizza"; "薯条" -> "fries"; "饺子", "馄饨" -> "dumpling"
-            "包子" -> "baozi"; "馒头" -> "mantou"; "小笼包" -> "xiaolongbao"; "锅贴" -> "dumpling"
-            "烤冷面" -> "cold_noodle"; "卷馍", "鸡肉卷" -> "wrap"; "手抓饼" -> "hand_pancake"
+            "烤肉" -> "roast_meat"; "烤鱼" -> "grilled_fish"; "酸菜鱼" -> "pickled_fish"
+            "炸串" -> "fried_skewer"; "烤肠" -> "grilled_sausage"; "烧烤" -> "grill"
+            "汉堡" -> "burger"; "披萨" -> "pizza"; "薯条" -> "fries"; "饺子" -> "dumpling"
+            "馄饨" -> "wontons"; "锅贴" -> "pan_fried_dumplings"
+            "包子" -> "baozi"; "馒头" -> "mantou"; "小笼包" -> "xiaolongbao"
+            "烤冷面" -> "cold_noodle"; "卷馍" -> "wrap"; "鸡肉卷" -> "chicken_wrap"; "手抓饼" -> "hand_pancake"
             "鸡蛋饼" -> "egg_pancake"; "切饼" -> "cut_cake"; "烧饼" -> "flatbread"; "关东煮" -> "oden"; "卤菜" -> "deli_plate"
+            "瘦肉丸" -> "lean_meatballs"
             else -> "rice"
         }
         "drinks" -> when (label) {
@@ -950,7 +930,6 @@ private fun generalLeafKind(group: String, label: String): String = when (group)
         "其他会员" -> "member_card"
         "视频会员" -> "video_player"
         "音乐会员" -> "music_stream"
-        "网文订阅" -> "web_reading"
         "游戏月卡" -> "game_subscription"
         "云盘会员" -> "cloud_drive"
         "云服务器" -> "server"
@@ -970,12 +949,11 @@ private fun generalLeafKind(group: String, label: String): String = when (group)
 
 private fun String.containsAny(vararg words: String): Boolean = words.any(::contains)
 
-private fun multiLeafOrdinal(item: MultiExpenseItem): Int =
-    allMultiExpenseItems.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+private val leafOrdinals by lazy { allMultiExpenseItems.mapIndexed { index, item -> item.id to index }.toMap() }
 
 /** A 9-bit permutation gives every shipped leaf its own exact RGB value. */
 private fun multiLeafColorCode(item: MultiExpenseItem): Int {
-    val code = (multiLeafOrdinal(item) * 301) and 0x1FF
+    val code = ((leafOrdinals[item.id] ?: 0) * 301) and 0x1FF
     val red = 64 + (code and 0x1F) * 5
     val green = 64 + ((code shr 5) and 0x0F) * 10
     val blue = 104 + ((code xor (code shr 3)) and 0x0F) * 7
@@ -996,12 +974,14 @@ private fun multiLeafAccent(item: MultiExpenseItem): Color {
         "其他用品", "其他用", "其他百货" -> return Color(0xFFFFC83D)
     }
     val rgb = multiLeafColorCode(item)
-    return Color(
+    val variant = Color(
         red = ((rgb shr 16) and 0xFF) / 255f,
         green = ((rgb shr 8) and 0xFF) / 255f,
         blue = (rgb and 0xFF) / 255f,
         alpha = 1f
     )
+    // Tuned group hues give the shelf one palette while keeping related leaves distinct.
+    return lerp(categoryMarkerAccent(item.groupId), variant, .24f)
 }
 
 internal fun multiLeafIconKindFor(item: MultiExpenseItem): String = leafIconSpec(item).kind

@@ -7,6 +7,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MultiLevelLeafIconsTest {
+    @Test fun betaTwelveLeavesUseDistinctObjectDrawings() {
+        val addedKinds = allMultiExpenseItems.mapNotNull(::latestLeafIconKind)
+        assertEquals(16, addedKinds.size)
+        assertEquals(addedKinds.size, addedKinds.toSet().size)
+        assertEquals(latestLeafIconKinds, addedKinds.toSet())
+        assertEquals("subscription_book", multiLeafIconKindFor(MultiExpenseItem("subscriptions", "网文订阅")))
+    }
+
     @Test fun stickerHasItsOwnSemanticDrawing() {
         assertEquals("home_sticker", multiLeafIconKindFor(MultiExpenseItem("home_daily", "贴纸")))
         assertTrue("home_sticker" in everydaySemanticLeafKinds)

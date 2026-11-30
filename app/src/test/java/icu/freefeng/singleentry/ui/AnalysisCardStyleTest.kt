@@ -9,7 +9,7 @@ import org.junit.Test
 class AnalysisCardStyleTest {
     @Test fun shadowLayersAreFaintFillsAndRemainSubtleInEveryTheme() {
         listOf(false, true).forEach { dark ->
-            themePalettes.indices.forEach { palette ->
+            themePalettes.keys.forEach { palette ->
                 val colors = themeColorScheme(palette, dark)
                 val shadow = analysisCardShadowColor(colors)
                 assertTrue(shadow.alpha in 0.005f..0.03f)
@@ -28,7 +28,7 @@ class AnalysisCardStyleTest {
 
     @Test fun balanceContainerCoordinatesWithEveryPaletteAndKeepsReadableText() {
         listOf(false, true).forEach { dark ->
-            val containers = themePalettes.indices.map { palette ->
+            val containers = themePalettes.keys.map { palette ->
                 val colors = themeColorScheme(palette, dark)
                 val container = analysisBalanceContainer(colors)
                 assertNotEquals(colors.primaryContainer, container)
@@ -40,12 +40,20 @@ class AnalysisCardStyleTest {
         }
     }
 
-    @Test fun defaultAndHoneyBalanceCardsUseALightBrownRatherThanYellow() {
-        listOf(0, 4).forEach { palette ->
+    @Test fun warmPaperAndHoneyBalanceCardsUseALightBrownRatherThanYellow() {
+        listOf(8, 4).forEach { palette ->
             val balance = analysisBalanceContainer(themeColorScheme(palette, false))
             assertTrue(balance.red > balance.green && balance.green > balance.blue)
             assertTrue(balance.luminance() > 0.65f)
             assertTrue(balance.red - balance.blue < 0.2f)
+        }
+    }
+
+    @Test fun monochromeBalanceCardsAreNeutral() {
+        listOf(false, true).forEach { dark ->
+            val balance = analysisBalanceContainer(themeColorScheme(0, dark))
+            assertEquals(balance.red, balance.green, 0.001f)
+            assertEquals(balance.green, balance.blue, 0.001f)
         }
     }
 

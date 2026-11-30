@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MealEntryPresentationTest {
+    @Test fun commonAliasesAndInvisibleInputArtifactsStillGetPassiveGlyphs() {
+        mapOf("早饭" to "早", "午饭" to "午", "晚饭" to "晚", "宵夜" to "夜",
+            "\uFEFF早餐\u200B" to "早", "早\u200B餐" to "早", "\u3000午餐\u3000" to "午").forEach { (title, glyph) ->
+            assertEquals(title, glyph, passiveMealMarkerOf(LedgerEntry(title = title, amountCents = 100)))
+        }
+        assertNull(bareMealMarker("早餐＋咖啡"))
+        assertNull(bareMealMarker("早餐9.99"))
+        assertNull(bareMealMarker("午餐肉"))
+    }
     @Test fun exactBareMealTitlesHavePassiveMarkersAndBelongToMeals() {
         mapOf("早餐" to "早", "午餐" to "午", "晚餐" to "晚", "夜宵" to "夜", "食堂" to "canteen").forEach { (title, marker) ->
             val entry = LedgerEntry(title = " $title ", amountCents = 100, category = "multi:meals:其他餐食")

@@ -19,7 +19,7 @@ data class AppPreferences(
     val themePalette: Int = 0,
     val nightMode: Boolean = false,
     /** When enabled, the app mirrors the phone's current light/dark appearance. */
-    val followSystemNightMode: Boolean = true,
+    val followSystemNightMode: Boolean = false,
     /** Continuous 0..100 preference; 50 keeps the original standard size. */
     val layoutSize: Float = DEFAULT_SIZE_PERCENT,
     /** Continuous 0..100 preference; 50 keeps the original standard size. */
@@ -109,7 +109,7 @@ class PreferencesStore(context: Context) {
             financeSources = preferences.getStringSet(KEY_FINANCE_SOURCES, emptySet()).orEmpty().toSet(),
             themePalette = preferences.getInt(KEY_PALETTE, 0),
             nightMode = preferences.getBoolean(KEY_NIGHT, legacyTheme == 2),
-            followSystemNightMode = preferences.getBoolean(KEY_FOLLOW_SYSTEM_NIGHT, true),
+            followSystemNightMode = preferences.getBoolean(KEY_FOLLOW_SYSTEM_NIGHT, false),
             layoutSize = layoutSize,
             fontSize = fontSize,
             fontStyle = preferences.getInt(KEY_FONT_STYLE, 0),
@@ -208,6 +208,13 @@ class PreferencesStore(context: Context) {
         preferences.edit { putString(KEY_CLIPBOARD_FINGERPRINT, value) }
     }
 
+    internal fun acknowledgedReleaseVersion(): String? =
+        preferences.getString(KEY_ACKNOWLEDGED_RELEASE, null)
+
+    internal fun acknowledgeRelease(version: String) {
+        preferences.edit { putString(KEY_ACKNOWLEDGED_RELEASE, version) }
+    }
+
     fun needsEntryCategoryMigration(version: Int): Boolean =
         preferences.getInt(KEY_ENTRY_CATEGORY_MIGRATION, 0) < version
 
@@ -264,6 +271,7 @@ class PreferencesStore(context: Context) {
         private const val KEY_ENTRY_CATEGORY_MIGRATION = "entry_category_migration"
         private const val KEY_MULTI_EXPENSE_AUDIT = "multi_expense_audit"
         private const val KEY_UPDATES = "auto_check_updates"
+        private const val KEY_ACKNOWLEDGED_RELEASE = "acknowledged_release_version"
         private const val KEY_DAILY_REMINDER_ENABLED = "daily_reminder_enabled"
         private const val KEY_DAILY_REMINDER_HOUR = "daily_reminder_hour"
         private const val KEY_DAILY_REMINDER_MINUTE = "daily_reminder_minute"

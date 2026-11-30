@@ -1,6 +1,6 @@
 package icu.freefeng.singleentry.ui.screens
 
-import androidx.activity.compose.BackHandler
+import icu.freefeng.singleentry.ui.SubpageBackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
@@ -12,11 +12,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -41,7 +43,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -132,7 +133,7 @@ fun PlaceManagerScreen(
     val pagerState = rememberPagerState(pageCount = { visibleKinds.size })
     val scope = rememberCoroutineScope()
 
-    BackHandler(enabled = selectedPlace != null) {
+    SubpageBackHandler(enabled = selectedPlace != null) {
         editingPlaceEntry = null
         selectedPlace = null
     }
@@ -172,9 +173,18 @@ fun PlaceManagerScreen(
         return
     }
 
-    Box(Modifier.fillMaxSize()) {
+    LedgerActionViewport(action = {
+        LedgerFloatingAction(description = "添加地点", onClick = {
+            editing = null
+            newPlaceKind = visibleKinds[pagerState.currentPage]
+            showEditor = true
+        }) {
+            Icon(Icons.Rounded.Add, contentDescription = null)
+        }
+    }) { viewport, bottomClearance ->
+        val navigationBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         Scaffold(
-            modifier = Modifier.fillMaxSize(),
+            modifier = viewport,
             containerColor = Color.Transparent,
             topBar = {
             TopAppBar(
@@ -245,7 +255,7 @@ fun PlaceManagerScreen(
                                     .fillMaxSize()
                                     .padding(horizontal = 18.dp)
                                     .elasticVerticalOverscroll(),
-                                contentPadding = PaddingValues(bottom = 120.dp),
+                                contentPadding = PaddingValues(bottom = bottomClearance - navigationBottom),
                                 verticalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
                                 if (group.isEmpty()) {
@@ -326,18 +336,6 @@ fun PlaceManagerScreen(
                     }
                 }
             }
-        }
-        FloatingActionButton(onClick = {
-                editing = null
-                newPlaceKind = visibleKinds[pagerState.currentPage]
-                showEditor = true
-            }, modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(end = 20.dp, bottom = 78.dp),
-            shape = RoundedCornerShape(18.dp)
-        ) {
-            Icon(Icons.Rounded.Add, "添加地点")
         }
     }
 

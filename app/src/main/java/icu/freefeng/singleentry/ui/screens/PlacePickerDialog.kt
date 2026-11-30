@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.data.Place
 import icu.freefeng.singleentry.data.PlaceKind
 import icu.freefeng.singleentry.data.canonicalPlaceKey
@@ -90,7 +91,7 @@ fun PlacePickerDialog(
         GlassDialogWindowEffect(nativeDepthBlur = true)
         Card(
             modifier = Modifier.fillMaxWidth().fillMaxHeight(0.86f),
-            shape = RoundedCornerShape(30.dp),
+            shape = MaterialTheme.shapes.extraLarge,
             colors = CardDefaults.cardColors(containerColor = glassDialogContainerColor())
         ) {
             Column(Modifier.fillMaxSize().padding(start = 18.dp, top = 16.dp, end = 10.dp, bottom = 10.dp)) {
@@ -107,7 +108,7 @@ fun PlacePickerDialog(
                     modifier = Modifier.fillMaxWidth().padding(top = 10.dp, end = 8.dp),
                     singleLine = true,
                     placeholder = { Text("搜索地点") },
-                    shape = RoundedCornerShape(18.dp)
+                    shape = LedgerControlShape
                 )
                 Row(
                     Modifier.fillMaxWidth().padding(top = 8.dp, end = 8.dp),
@@ -121,7 +122,7 @@ fun PlacePickerDialog(
                 }
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp, end = 8.dp).clickable { onSelected(null) },
-                    shape = RoundedCornerShape(16.dp),
+                    shape = LedgerControlShape,
                     color = if (selected == null) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.46f)
                 ) {
                     Text("不标注地点", Modifier.padding(horizontal = 14.dp, vertical = 10.dp), fontWeight = FontWeight.SemiBold)
@@ -152,7 +153,7 @@ fun PlacePickerDialog(
                                 }
                                 Surface(
                                     modifier = Modifier.fillMaxWidth().clickable { onSelected(place) },
-                                    shape = RoundedCornerShape(17.dp),
+                                    shape = MaterialTheme.shapes.medium,
                                     color = if (selected?.id == place.id) MaterialTheme.colorScheme.primaryContainer
                                     else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f)
                                 ) {

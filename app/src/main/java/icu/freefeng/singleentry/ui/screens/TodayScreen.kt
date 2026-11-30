@@ -1,44 +1,25 @@
 package icu.freefeng.singleentry.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.pager.VerticalPager
-import androidx.compose.foundation.pager.PagerDefaults
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,15 +37,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.HomeBudgetSummary
 import icu.freefeng.singleentry.data.buildHomeOverviewSnapshot
@@ -77,16 +55,25 @@ import icu.freefeng.singleentry.data.multiExpenseGroupIdOfCategory
 import icu.freefeng.singleentry.data.multiExpenseGroupOf
 import icu.freefeng.singleentry.data.multiExpenseItemOf
 import icu.freefeng.singleentry.ui.LocalLayoutScale
-import icu.freefeng.singleentry.ui.HomeOverviewLayout
-import icu.freefeng.singleentry.ui.HomePageSettleSpec
-import icu.freefeng.singleentry.ui.switchHomePage
+import icu.freefeng.singleentry.ui.LocalSubpageActive
+import icu.freefeng.singleentry.ui.LedgerPanelCorner
+import icu.freefeng.singleentry.ui.ScrollEdgeLayout
+import icu.freefeng.singleentry.ui.SubpageBackHandler
+import icu.freefeng.singleentry.ui.SubpageTransitionHost
+import icu.freefeng.singleentry.ui.subpageOrigin
+import icu.freefeng.singleentry.ui.DailyLedgerTransformMillis
+import icu.freefeng.singleentry.ui.DefaultSubpageTransformMillis
 import icu.freefeng.singleentry.ui.GlassAlertDialog
-import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.ui.dateTitle
 import icu.freefeng.singleentry.ui.formatMoney
 import icu.freefeng.singleentry.ui.monthKey
-import kotlinx.coroutines.launch
 import java.time.YearMonth
+import kotlinx.coroutines.launch
+
+private enum class TodayPage { HOME, DAILY, BUDGET, ANALYSIS }
+private const val HomePreviewLedgerOrigin = "home-preview-ledger"
+private const val HomePreviewHeaderOrigin = "home-preview-ledger-header"
+internal const val HomeBudgetOrigin = "home-budget"
 
 @Composable
 fun TodayScreen(
@@ -94,10 +81,11 @@ fun TodayScreen(
     places: List<Place>,
     preferences: AppPreferences,
     onPreferencesChanged: (AppPreferences) -> Unit,
-    onSave: (LedgerEntry) -> Unit,
+    onSave: (LedgerEntry) -> Long,
     onAddPlace: (Place) -> Place,
     onDeleteEntries: (Set<Long>) -> Unit,
     onRestoreEntries: (List<LedgerEntry>) -> Unit,
+    onOpenAssistantChat: () -> Unit,
     onClipboardTargetDayChanged: (Long?) -> Unit = {},
     requestedDay: Long? = null,
     onRequestedDayHandled: () -> Unit = {},
@@ -105,110 +93,111 @@ fun TodayScreen(
     isActive: Boolean = true
 ) {
     var showManager by remember { mutableStateOf(false) }
-    var showBudget by rememberSaveable { mutableStateOf(false) }
-    var showAssistantSettings by rememberSaveable { mutableStateOf(false) }
-    val homePager = rememberPagerState(pageCount = { 2 })
-    val pageScope = rememberCoroutineScope()
+    val homeRoute = key("home-subpage") { rememberSaveable { mutableStateOf(TodayPage.HOME) } }
+    var homePage by homeRoute
     var showMonthBooks by remember { mutableStateOf(false) }
     var showOtherLedger by remember { mutableStateOf(false) }
     var requestedArchiveMonth by remember { mutableStateOf<String?>(null) }
     var requestedManagerDay by remember { mutableStateOf<Long?>(null) }
+    var managerOrigin by remember { mutableStateOf<String?>(null) }
+    fun openLedgerDay(day: Long) {
+        managerOrigin = null
+        requestedArchiveMonth = null
+        requestedManagerDay = day
+        showManager = true
+    }
     LaunchedEffect(requestedDay) {
         requestedDay?.let { day ->
-            showBudget = false
-            showAssistantSettings = false
-            homePager.requestScrollToPage(0)
-            requestedArchiveMonth = null
-            requestedManagerDay = day
-            showManager = true
+            homePage = TodayPage.HOME
+            openLedgerDay(day)
             onRequestedDayHandled()
         }
     }
-    BackHandler(enabled = showManager) {
-        requestedArchiveMonth = null
-        requestedManagerDay = null
+    fun closeManager() {
         onClipboardTargetDayChanged(null)
         showManager = false
     }
-    BackHandler(enabled = !showManager && homePager.currentPage == 1) {
-        pageScope.launch { homePager.switchHomePage(0) }
+    fun openDaily(origin: String) {
+        managerOrigin = origin
+        requestedArchiveMonth = null
+        requestedManagerDay = null
+        showManager = true
     }
-    if (showAssistantSettings) {
-        AssistantSettingsScreen { showAssistantSettings = false }
-        return
+    val route = if (requestedDay != null || showManager) TodayPage.DAILY else homePage
+    SubpageBackHandler(enabled = isActive && route != TodayPage.HOME) {
+        when (route) {
+            TodayPage.DAILY -> closeManager()
+            TodayPage.BUDGET, TodayPage.ANALYSIS -> homePage = TodayPage.HOME
+            TodayPage.HOME -> Unit
+        }
     }
-    if (showBudget) {
-        BackHandler { showBudget = false }
-        BudgetManagementScreen(entries, preferences, { showBudget = false }, onPreferencesChanged)
-        return
-    }
-    AnimatedContent(
-        targetState = showManager || requestedDay != null,
-        modifier = modifier.fillMaxSize(),
-        transitionSpec = {
-            if (targetState && requestedDay != null) {
-                EnterTransition.None togetherWith ExitTransition.None
-            } else if (targetState) {
-                (slideInHorizontally { it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { -it / 6 } + fadeOut())
-            } else {
-                (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { it / 6 } + fadeOut())
+    SubpageTransitionHost(
+        route = route,
+        parentOf = { page ->
+            when (page) {
+                TodayPage.HOME -> null
+                TodayPage.BUDGET, TodayPage.ANALYSIS -> TodayPage.HOME
+                TodayPage.DAILY -> if (requestedDay == null) homePage else TodayPage.HOME
             }
         },
-        label = "today_manager_transition"
-    ) { manager ->
-        if (manager) {
+        modifier = modifier,
+        originFor = { _, destination ->
+            when (destination) {
+                TodayPage.DAILY -> managerOrigin.takeIf { requestedDay == null }
+                TodayPage.BUDGET -> HomeBudgetOrigin
+                TodayPage.ANALYSIS -> HomeAnalysisOrigin
+                TodayPage.HOME -> null
+            }
+        },
+        fallbackOriginFor = { _, destination ->
+            HomePreviewHeaderOrigin.takeIf { destination == TodayPage.DAILY && managerOrigin == HomePreviewLedgerOrigin }
+        },
+        isActive = isActive,
+        preserveState = { it == TodayPage.HOME || it == TodayPage.ANALYSIS },
+        durationMillisFor = { if (it == TodayPage.DAILY) DailyLedgerTransformMillis else DefaultSubpageTransformMillis },
+        retainParentFor = { it == TodayPage.ANALYSIS }
+    ) { currentPage ->
+        when (currentPage) {
+        TodayPage.DAILY -> {
             LedgerManagerScreen(
                 entries = entries,
                 places = places,
                 preferences = preferences,
                 onPreferencesChanged = onPreferencesChanged,
-                onBack = {
-                    requestedArchiveMonth = null
-                    requestedManagerDay = null
-                    onClipboardTargetDayChanged(null)
-                    showManager = false
-                },
+                onBack = ::closeManager,
                 onSave = onSave,
                 onAddPlace = onAddPlace,
                 onDeleteEntries = onDeleteEntries,
                 onRestoreEntries = onRestoreEntries,
-                initialArchiveMonth = requestedArchiveMonth,
-                initialDay = requestedManagerDay ?: requestedDay,
+                initialArchiveMonth = requestedArchiveMonth.takeIf { requestedDay == null },
+                initialDay = requestedDay ?: requestedManagerDay,
                 onClipboardTargetDayChanged = onClipboardTargetDayChanged
             )
-        } else {
-            VerticalPager(
-                state = homePager,
-                modifier = Modifier.fillMaxSize(),
-                beyondViewportPageCount = 0,
-                overscrollEffect = null,
-                flingBehavior = PagerDefaults.flingBehavior(
-                    state = homePager,
-                    snapPositionalThreshold = 0.22f,
-                    snapAnimationSpec = HomePageSettleSpec
-                )
-            ) { page ->
-                if (page == 0) TodayHome(
-                    entries = entries,
-                    places = places,
-                    preferences = preferences,
-                    onOpenManager = { showManager = true },
-                    onOpenMonthBooks = { showMonthBooks = true },
-                    onOpenBudget = { showBudget = true },
-                    onOpenAssistant = { pageScope.launch { homePager.switchHomePage(1) } },
-                    onSave = onSave,
-                    onAddPlace = onAddPlace,
-                    onDeleteEntries = onDeleteEntries,
-                    onRestoreEntries = onRestoreEntries
-                )
-                else LedgerAssistantScreen(
-                    entries = entries,
-                    preferences = preferences,
-                    onConfigure = { showAssistantSettings = true },
-                    onBackToOverview = { pageScope.launch { homePager.switchHomePage(0) } },
-                    isVisible = isActive && homePager.settledPage == 1 && !homePager.isScrollInProgress
-                )
-            }
+        }
+        TodayPage.BUDGET -> BudgetManagementScreen(
+            entries, preferences, { homePage = TodayPage.HOME }, onPreferencesChanged
+        )
+        TodayPage.ANALYSIS -> AnalysisScreen(
+            entries = entries,
+            preferences = preferences,
+            onNavigateLedgerDay = ::openLedgerDay,
+            onBack = { homePage = TodayPage.HOME },
+            onOpenAssistantChat = onOpenAssistantChat,
+            isActive = LocalSubpageActive.current
+        )
+        TodayPage.HOME -> TodayHome(
+            entries = entries,
+            places = places,
+            preferences = preferences,
+            onOpenManager = ::openDaily,
+            onOpenMonthBooks = { showMonthBooks = true },
+            onOpenBudget = { homePage = TodayPage.BUDGET },
+            onOpenAnalysis = { homePage = TodayPage.ANALYSIS },
+            onSave = onSave,
+            onAddPlace = onAddPlace,
+            onDeleteEntries = onDeleteEntries,
+            onRestoreEntries = onRestoreEntries
+        )
         }
     }
     if (showMonthBooks) {
@@ -218,6 +207,7 @@ fun TodayScreen(
             onDismiss = { showMonthBooks = false },
             onSelected = { month ->
                 showMonthBooks = false
+                managerOrigin = null
                 requestedManagerDay = null
                 requestedArchiveMonth = month
                 showManager = true
@@ -228,9 +218,7 @@ fun TodayScreen(
             },
             onEntrySelected = { entry ->
                 showMonthBooks = false
-                requestedArchiveMonth = null
-                requestedManagerDay = entry.timestamp
-                showManager = true
+                openLedgerDay(entry.timestamp)
             }
         )
     }
@@ -244,11 +232,11 @@ private fun TodayHome(
     entries: List<LedgerEntry>,
     places: List<Place>,
     preferences: AppPreferences,
-    onOpenManager: () -> Unit,
+    onOpenManager: (String) -> Unit,
     onOpenMonthBooks: () -> Unit,
     onOpenBudget: () -> Unit,
-    onOpenAssistant: () -> Unit,
-    onSave: (LedgerEntry) -> Unit,
+    onOpenAnalysis: () -> Unit,
+    onSave: (LedgerEntry) -> Long,
     onAddPlace: (Place) -> Place,
     onDeleteEntries: (Set<Long>) -> Unit,
     onRestoreEntries: (List<LedgerEntry>) -> Unit
@@ -256,76 +244,85 @@ private fun TodayHome(
     var showEditor by remember { mutableStateOf(false) }
     var editingEntry by remember { mutableStateOf<LedgerEntry?>(null) }
     var markingEntry by remember { mutableStateOf<LedgerEntry?>(null) }
+    val arrival = rememberLedgerRowArrival()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val referenceTime = rememberHomeReferenceTime()
     val snapshot = remember(entries, referenceTime) { buildHomeOverviewSnapshot(entries, referenceTime) }
     val previewEntries = remember(snapshot) { snapshot.previewEntries }
+    val previewTransactionCount = remember(previewEntries) { previewEntries.count { it.type != EntryType.NOTE } }
     val todayLabelParts = dateTitle(referenceTime).split(" ", limit = 2)
     val haptics = LocalHapticFeedback.current
     val layoutScale = LocalLayoutScale.current
-    val navigationInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-
-    Box(Modifier.fillMaxSize().statusBarsPadding()) {
-        icu.freefeng.singleentry.ui.ScrollEdgeLayout(Modifier.fillMaxSize(), topBar = {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(
-                    start = 18.dp * layoutScale, top = 18.dp * layoutScale,
-                    end = 12.dp * layoutScale, bottom = 10.dp * layoutScale
-                ),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "single entry", style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        todayLabelParts.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                TextButton(onClick = onOpenMonthBooks) { Text("账单", fontWeight = FontWeight.SemiBold) }
-            }
-        }) { topInset ->
-            HomeOverviewLayout(
-                contentPadding = PaddingValues(
-                    start = 18.dp * layoutScale, top = topInset + 2.dp * layoutScale,
-                    end = 18.dp * layoutScale, bottom = navigationInset + 72.dp
-                ),
-                spacing = 14.dp * layoutScale,
-                minimumFooterHeight = 72.dp * layoutScale,
-                footer = {
-                    TextButton(onClick = onOpenAssistant) {
-                        Text("上滑 · 智能助手", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    LedgerActionViewport(
+        modifier = Modifier.statusBarsPadding(),
+        action = { LedgerRecordAction(onClick = { editingEntry = null; showEditor = true }) }
+    ) { viewport, bottomClearance ->
+        Box(viewport) {
+            ScrollEdgeLayout(Modifier.fillMaxSize(), topBar = {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(
+                        start = 18.dp * layoutScale, top = 18.dp * layoutScale,
+                        end = 12.dp * layoutScale, bottom = 10.dp * layoutScale
+                    ),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "single entry", style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            todayLabelParts.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = onOpenMonthBooks) {
+                        HomeMonthBooksIcon()
                     }
                 }
-            ) {
-                    HomeSpendingCard(snapshot, preferences.showIncomeInSummary, onOpenManager)
-                    val budget = preferences.budgetForMonth(YearMonth.from(snapshot.day)).expenseBudget
-                    HomeBudgetCard(
-                        summary = HomeBudgetSummary(
-                            budgetCents = if (budget.isFinite()) (budget * 100).toLong().coerceAtLeast(0L) else 0L,
-                            spentCents = snapshot.monthExpenseCents
+            }) { topInset ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState(), overscrollEffect = null)
+                        .padding(
+                            start = 18.dp * layoutScale, top = topInset + 2.dp * layoutScale,
+                            end = 18.dp * layoutScale, bottom = bottomClearance + 12.dp
                         ),
-                        onOpenBudget = onOpenBudget
-                    )
+                    verticalArrangement = Arrangement.spacedBy(14.dp * layoutScale)
+                ) {
+                    HomeSpendingCard(snapshot, onOpenAnalysis = onOpenAnalysis)
                     Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.fillMaxWidth().subpageOrigin(
+                            HomePreviewLedgerOrigin, MaterialTheme.colorScheme.surface, LedgerPanelCorner
+                        ),
+                        shape = MaterialTheme.shapes.large,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("今日账目", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        "${snapshot.transactionCount} 笔收支 · 最近三笔",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Row(
+                                Modifier.fillMaxWidth().subpageOrigin(
+                                    HomePreviewHeaderOrigin, MaterialTheme.colorScheme.surface, LedgerPanelCorner
+                                ).padding(start = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "今日账目",
+                                    Modifier.weight(1f),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                IconButton(
+                                    onClick = { onOpenManager(HomePreviewLedgerOrigin) }
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.ArrowForward,
+                                        contentDescription = "查看全部今日账目",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
-                                TextButton(onClick = onOpenManager) { Text("查看全部") }
                             }
                             if (previewEntries.isEmpty()) {
                                 TextButton(onClick = { editingEntry = null; showEditor = true }) {
@@ -336,6 +333,7 @@ private fun TodayHome(
                                 key(entry.id) {
                                     LedgerEntryRow(
                                         entry = entry,
+                                        modifier = Modifier.ledgerRowEntrance(entry.id == arrival.id),
                                         showSpecificTime = preferences.showSpecificTime,
                                         hideMarkers = preferences.hideEntryMarkers,
                                         onClick = { editingEntry = entry; showEditor = true },
@@ -352,26 +350,35 @@ private fun TodayHome(
                                     )
                                 }
                             }
+                            if (previewTransactionCount > 0) {
+                                val count = snapshot.transactionCount
+                                Text(
+                                    if (count > previewTransactionCount) "今日 $count 笔收支 · 最近 $previewTransactionCount 笔"
+                                    else "今日 $count 笔收支",
+                                    modifier = Modifier.fillMaxWidth().padding(top = 3.dp, bottom = 6.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
+                    val budget = preferences.budgetForMonth(YearMonth.from(snapshot.day)).expenseBudget
+                    HomeBudgetCard(
+                        summary = HomeBudgetSummary(
+                            budgetCents = if (budget.isFinite()) (budget * 100).toLong().coerceAtLeast(0L) else 0L,
+                            spentCents = snapshot.monthExpenseCents
+                        ),
+                        onOpenBudget = onOpenBudget
+                    )
+                }
             }
+            LedgerSnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(start = 18.dp, end = 18.dp, bottom = bottomClearance + 8.dp)
+            )
         }
-        FloatingActionButton(
-            onClick = { editingEntry = null; showEditor = true },
-            modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding()
-                .padding(end = 20.dp, bottom = 78.dp).size(60.dp)
-                .semantics { contentDescription = "记一笔" },
-            shape = CircleShape,
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-        ) {
-            Text("记", fontSize = 24.sp, fontWeight = FontWeight.Medium)
-        }
-        LedgerSnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
-                .padding(start = 18.dp, end = 18.dp, bottom = 78.dp)
-        )
     }
 
     if (showEditor) {
@@ -384,7 +391,8 @@ private fun TodayHome(
             onAddPlace = onAddPlace,
             onDismiss = { showEditor = false; editingEntry = null },
             onSave = { entry ->
-                onSave(entry)
+                val savedId = onSave(entry)
+                if (entry.id == 0L && entry.type != EntryType.NOTE) arrival.mark(savedId)
                 if (preferences.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 showEditor = false
                 editingEntry = null
@@ -575,7 +583,7 @@ internal fun MergedExpenseDetailScreen(
     var selectedIds by rememberSaveable(group.key) { mutableStateOf(emptySet<Long>()) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = selectionMode) {
+    SubpageBackHandler(enabled = selectionMode) {
         selectionMode = false
         selectedIds = emptySet()
     }

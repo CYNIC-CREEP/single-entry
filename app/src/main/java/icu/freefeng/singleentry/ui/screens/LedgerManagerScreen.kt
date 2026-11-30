@@ -1,10 +1,20 @@
 package icu.freefeng.singleentry.ui.screens
 
-import androidx.activity.compose.BackHandler
+import icu.freefeng.singleentry.ui.SubpageBackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,7 +38,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Card
@@ -36,7 +45,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.HorizontalDivider
@@ -63,10 +71,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import icu.freefeng.singleentry.data.AppPreferences
@@ -84,6 +103,7 @@ import icu.freefeng.singleentry.ui.formatSignedMoney
 import icu.freefeng.singleentry.ui.fullDayLabel
 import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.GlassDialogWindowEffect
+import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.ui.isSameDay
 import icu.freefeng.singleentry.ui.monthBookLabel
 import icu.freefeng.singleentry.ui.monthKey
@@ -108,7 +128,7 @@ fun LedgerManagerScreen(
     preferences: AppPreferences,
     onPreferencesChanged: (AppPreferences) -> Unit,
     onBack: () -> Unit,
-    onSave: (LedgerEntry) -> Unit,
+    onSave: (LedgerEntry) -> Long,
     onAddPlace: (Place) -> Place,
     onDeleteEntries: (Set<Long>) -> Unit,
     onRestoreEntries: (List<LedgerEntry>) -> Unit,
@@ -124,7 +144,7 @@ fun LedgerManagerScreen(
     val closeArchive: () -> Unit = {
         if (initialArchiveMonth != null) onBack() else archiveMonth = null
     }
-    BackHandler {
+    SubpageBackHandler {
         when {
             selectedMergedGroupId != null -> selectedMergedGroupId = null
             selectionMode -> { selectionMode = false; selectedIds = emptySet() }
@@ -141,7 +161,7 @@ fun LedgerManagerScreen(
             places = places,
             preferences = preferences,
             onBack = closeArchive,
-            onSave = onSave,
+            onSave = { onSave(it) },
             onAddPlace = onAddPlace,
             onDeleteEntries = onDeleteEntries,
             onRestoreEntries = onRestoreEntries
@@ -171,6 +191,7 @@ fun LedgerManagerScreen(
     var editing by remember { mutableStateOf<LedgerEntry?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     var markingEntry by remember { mutableStateOf<LedgerEntry?>(null) }
+    val arrival = rememberLedgerRowArrival()
     var showDatePicker by remember { mutableStateOf(false) }
     val dayEntries = remember(entries, selectedDay) {
         orderDailyLedgerEntries(entries.filter { isSameDay(it.timestamp, selectedDay) })
@@ -241,6 +262,7 @@ fun LedgerManagerScreen(
         } else {
             Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
             TopAppBar(
                 title = { Text(if (selectionMode) "已选择 ${selectedIds.size} 笔" else "每日账目", fontWeight = FontWeight.Bold) },
@@ -271,17 +293,18 @@ fun LedgerManagerScreen(
                     scrolledContainerColor = MaterialTheme.colorScheme.background
                 )
             )
-            },
-            snackbarHost = {
-                LedgerSnackbarHost(
-                    snackbarHostState,
-                    Modifier.navigationBarsPadding().padding(bottom = 82.dp)
-                )
             }
         ) { padding ->
+          LedgerActionViewport(
+            modifier = Modifier.padding(padding),
+            action = if (selectionMode) null else {
+                { LedgerRecordAction(onClick = { editing = null; showEditor = true }) }
+            }
+          ) { viewport, bottomClearance ->
+           Box(viewport) {
             HorizontalPager(
                 state = dayPager,
-                modifier = Modifier.fillMaxSize().padding(padding),
+                modifier = Modifier.fillMaxSize(),
                 beyondViewportPageCount = 1,
                 userScrollEnabled = !selectionMode,
                 key = { it }
@@ -295,6 +318,8 @@ fun LedgerManagerScreen(
             }
                 DayLedgerPage(
                 day = pageDay,
+                bottomClearance = bottomClearance,
+                newEntryId = arrival.id,
                 entries = pageEntries,
                 weeklySummary = weeklySummary,
                 selectedIds = selectedIds,
@@ -327,17 +352,14 @@ fun LedgerManagerScreen(
                 }
                 )
             }
+            LedgerSnackbarHost(
+                snackbarHostState,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(start = 18.dp, end = 18.dp, bottom = bottomClearance + 8.dp)
+            )
+           }
+          }
         }
-            if (!selectionMode) {
-            FloatingActionButton(
-                onClick = { editing = null; showEditor = true },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = 20.dp, bottom = 78.dp),
-                shape = RoundedCornerShape(18.dp)
-            ) { Icon(Icons.Rounded.Add, "记一笔") }
-            }
         }
     }
 
@@ -388,7 +410,8 @@ fun LedgerManagerScreen(
             onAddPlace = onAddPlace,
             onDismiss = { showEditor = false; editing = null },
             onSave = {
-                onSave(it)
+                val savedId = onSave(it)
+                if (it.id == 0L && it.type != EntryType.NOTE) arrival.mark(savedId)
                 if (preferences.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 showEditor = false
                 editing = null
@@ -437,13 +460,13 @@ fun RoundedDatePickerDialog(
         Box(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
           Card(
             modifier = Modifier.fillMaxWidth().widthIn(max = 360.dp),
-            shape = RoundedCornerShape(30.dp),
+            shape = MaterialTheme.shapes.extraLarge,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f))
           ) {
             Column(Modifier.padding(bottom = 8.dp)) {
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    shape = RoundedCornerShape(22.dp),
+                    shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.86f)
                 ) {
                     val preview = state.selectedDateMillis ?: selectedDay
@@ -469,13 +492,13 @@ fun RoundedDatePickerDialog(
                     horizontalArrangement = Arrangement.End
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = LedgerControlShape,
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
                     ) { TextButton(onClick = onDismiss) { Text("取消") } }
                     androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = LedgerControlShape,
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.74f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
                     ) {
@@ -491,6 +514,8 @@ fun RoundedDatePickerDialog(
 @Composable
 private fun DayLedgerPage(
     day: Long,
+    bottomClearance: Dp,
+    newEntryId: Long?,
     entries: List<LedgerEntry>,
     weeklySummary: WeeklySummary?,
     selectedIds: Set<Long>,
@@ -507,8 +532,8 @@ private fun DayLedgerPage(
     onLongClick: (List<LedgerEntry>) -> Unit,
     onSwipeDelete: (List<LedgerEntry>) -> Unit
 ) {
-    val expense = entries.filter { it.type == EntryType.EXPENSE }.sumOf { it.amountCents }
-    val income = entries.filter { it.type == EntryType.INCOME }.sumOf { it.amountCents }
+    val expense = remember(entries) { entries.sumOf { if (it.type == EntryType.EXPENSE) it.amountCents else 0L } }
+    val income = remember(entries) { entries.sumOf { if (it.type == EntryType.INCOME) it.amountCents else 0L } }
     val displayItems = remember(entries, mergeSimilarStatistics, mergeExcludedEntryIds) {
         buildMergedLedgerDisplayItems(entries, mergeSimilarStatistics, mergeExcludedEntryIds)
     }
@@ -521,33 +546,11 @@ private fun DayLedgerPage(
         // at different times after release, which looks like a delayed second
         // scroll/jump at both the top and bottom edges.
         overscrollEffect = null,
-        contentPadding = PaddingValues(start = 18.dp, top = 4.dp, end = 18.dp, bottom = 120.dp),
+        contentPadding = PaddingValues(start = 18.dp, top = 4.dp, end = 18.dp, bottom = bottomClearance + 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth().clickable(onClick = onChooseDate),
-                shape = RoundedCornerShape(25.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-            ) {
-                Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-                        Text(dailyDateLabel(day), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
-                        Text(
-                            weekdayLabel(day),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
-                        )
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DailyTotal("支出", expense, Modifier.weight(1f))
-                        DailyTotal("收入", income, Modifier.weight(1f))
-                        DailyTotal("结余", income - expense, Modifier.weight(1f), signed = true)
-                    }
-                }
-            }
+            DayTotalsCard(day, expense, income, onChooseDate)
         }
         weeklySummary?.let { summary ->
             item {
@@ -575,6 +578,7 @@ private fun DayLedgerPage(
                         val entry = item.value
                         LedgerEntryRow(
                             entry = entry,
+                            modifier = Modifier.ledgerRowEntrance(newEntryId == entry.id),
                             selected = entry.id in selectedIds,
                             selectionMode = selectionMode,
                             showSpecificTime = showSpecificTime,
@@ -590,6 +594,7 @@ private fun DayLedgerPage(
                         val groupEntries = item.value.entries
                         LedgerEntryRow(
                             entry = item.value.summaryEntry,
+                            modifier = Modifier.ledgerRowEntrance(groupEntries.any { it.id == newEntryId }),
                             selected = groupEntries.all { it.id in selectedIds },
                             selectionMode = selectionMode,
                             showSpecificTime = showSpecificTime,
@@ -651,7 +656,7 @@ private fun weeklySummaryForSunday(entries: List<LedgerEntry>, timestamp: Long):
 private fun WeeklySummaryCard(summary: WeeklySummary) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
         ),
@@ -904,7 +909,7 @@ private fun MonthlySummaryCard(
 ) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(if (emphasized) 22.dp else 19.dp),
+        shape = if (emphasized) MaterialTheme.shapes.large else MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(
             containerColor = if (emphasized) {
                 MaterialTheme.colorScheme.primaryContainer
@@ -980,7 +985,7 @@ internal fun MonthBooksDialog(
                         singleLine = true,
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                         placeholder = { Text("搜索账单关键词") },
-                        shape = RoundedCornerShape(18.dp)
+                        shape = LedgerControlShape
                     )
                     when {
                         searchQuery.isBlank() -> {
@@ -1034,7 +1039,8 @@ internal fun MonthBooksDialog(
                             item(key = "other-only-row") {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     MonthBookChoiceCard(
-                                        label = "其他",
+                                        label = "O",
+                                        accessibilityLabel = "其他账本",
                                         onClick = onOtherSelected,
                                         modifier = Modifier.weight(1f)
                                     )
@@ -1055,7 +1061,8 @@ internal fun MonthBooksDialog(
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         rowChoices.forEach { key ->
                                             MonthBookChoiceCard(
-                                                label = key?.let(::monthBookLabel) ?: "其他",
+                                                label = key?.let(::monthBookLabel) ?: "O",
+                                                accessibilityLabel = "其他账本".takeIf { key == null },
                                                 onClick = {
                                                     if (key == null) {
                                                         onOtherSelected?.invoke()
@@ -1109,7 +1116,7 @@ internal fun searchLedgerEntries(entries: List<LedgerEntry>, query: String): Lis
 private fun LedgerSearchResult(entry: LedgerEntry, onClick: () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        shape = RoundedCornerShape(17.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
     ) {
         Row(
@@ -1143,10 +1150,13 @@ private fun LedgerSearchResult(entry: LedgerEntry, onClick: () -> Unit) {
 private fun MonthBookChoiceCard(
     label: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    accessibilityLabel: String? = null
 ) {
     Surface(
-        modifier = modifier.aspectRatio(0.86f),
+        modifier = modifier.aspectRatio(0.86f).then(
+            if (accessibilityLabel == null) Modifier else Modifier.semantics { contentDescription = accessibilityLabel }
+        ),
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
         color = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.surface,
@@ -1194,22 +1204,104 @@ private fun YearDivider(year: String) {
     }
 }
 
+private val DayTotalsEasing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+
 @Composable
-private fun DailyTotal(label: String, cents: Long, modifier: Modifier = Modifier, signed: Boolean = false) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.48f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
+private fun DayTotalsCard(day: Long, expense: Long, income: Long, onChooseDate: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val hasIncome = income != 0L
+    var expanded by rememberSaveable(day, hasIncome) { mutableStateOf(false) }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = colors.surface, contentColor = colors.onSurface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
-        Column(Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(
-                if (signed) formatSignedMoney(cents) else "¥${formatMoney(cents)}",
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1
-            )
+        Column(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp)
+        ) {
+            Box(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .clickable(role = Role.Button, onClickLabel = "选择账单日期", onClick = onChooseDate),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text(
+                    dailyDateLabel(day),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = colors.primary,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+            val disclosure = if (hasIncome) {
+                Modifier
+                    .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = if (expanded) "收起收入和结余" else "展开收入和结余"
+                    ) { expanded = !expanded }
+            } else Modifier
+            Column(Modifier.fillMaxWidth().then(disclosure)) {
+                DayTotalRow("支出", expense)
+                if (hasIncome) {
+                    AnimatedVisibility(
+                        visible = expanded,
+                        enter = expandVertically(tween(200, easing = DayTotalsEasing), expandFrom = Alignment.Top) +
+                            fadeIn(tween(175, easing = DayTotalsEasing)),
+                        exit = shrinkVertically(tween(200, easing = DayTotalsEasing), shrinkTowards = Alignment.Top) +
+                            fadeOut(tween(150, easing = DayTotalsEasing))
+                    ) {
+                        Column {
+                            DayTotalRow("收入", income)
+                            DayTotalRow("结余", income - expense)
+                        }
+                    }
+                }
+                // Both days share the same short footer. The amount row itself
+                // is the touch target, so the indicator needs no 48dp layout slot.
+                Box(Modifier.fillMaxWidth().height(8.dp), contentAlignment = Alignment.CenterEnd) {
+                    if (hasIncome) DayTotalsArrow(expanded, lerp(colors.primary, colors.surface, 0.46f))
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun DayTotalsArrow(expanded: Boolean, tint: Color) {
+    val rotation = animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(200, easing = DayTotalsEasing),
+        label = "day_amounts_disclosure"
+    )
+    Canvas(Modifier.size(width = 10.dp, height = 7.dp).graphicsLayer {
+        rotationZ = rotation.value
+    }) {
+        val radius = 1.35.dp.toPx()
+        val triangle = Path().apply {
+            moveTo(radius, radius)
+            lineTo(size.width - radius, radius)
+            lineTo(size.width / 2f, size.height - radius)
+            close()
+        }
+        drawPath(triangle, tint)
+        drawPath(triangle, tint, style = Stroke(width = radius * 2f, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+private fun DayTotalRow(label: String, cents: Long) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 32.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(
+            "${formatMoney(cents)} 元",
+            Modifier.weight(2f),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.End
+        )
     }
 }

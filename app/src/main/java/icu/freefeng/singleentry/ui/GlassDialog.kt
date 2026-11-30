@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -135,7 +134,7 @@ fun GlassAlertDialog(
     icon: (@Composable () -> Unit)? = null,
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
-    shape: Shape = RoundedCornerShape(30.dp),
+    shape: Shape = MaterialTheme.shapes.extraLarge,
     nativeDepthBlur: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
     textButtonSpacing: Dp = 10.dp,
@@ -287,7 +286,7 @@ fun GlassAlertDialog(
                     ) {
                         dismissButton?.let { action ->
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = LedgerControlShape,
                                 color = scheme.surfaceVariant.copy(alpha = 0.48f),
                                 border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.16f))
                             ) {
@@ -296,7 +295,7 @@ fun GlassAlertDialog(
                             Spacer(Modifier.width(8.dp))
                         }
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = LedgerControlShape,
                             color = scheme.primaryContainer.copy(alpha = 0.74f),
                             border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.28f))
                         ) {

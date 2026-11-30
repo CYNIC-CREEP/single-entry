@@ -5,10 +5,12 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -19,14 +21,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import icu.freefeng.singleentry.R
 import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.DEFAULT_SIZE_PERCENT
 import icu.freefeng.singleentry.data.DownloadableFontManager
@@ -41,21 +49,44 @@ data class ThemePaletteInfo(
 )
 
 const val GRAPHITE_THEME_PALETTE = 6
+private const val WarmPaperTheme = 8
 
-val themePalettes = listOf(
-    // Keep slot 0 stable so existing defaults and backups adopt the new brand palette.
-    ThemePaletteInfo("暖米白", "简约清晰", Color(0xFFB9B2A3), Color(0xFF9C988E)),
-    ThemePaletteInfo("青瓷薄荷", "清爽克制", Color(0xFF4F8F80), Color(0xFF86A59D)),
-    ThemePaletteInfo("雾霭香芋", "安静柔和", Color(0xFF766AA6), Color(0xFFA08FAE)),
-    ThemePaletteInfo("燕麦焦糖", "自然沉稳", Color(0xFF9A6B3E), Color(0xFFAA9277)),
-    ThemePaletteInfo("日光蜂蜜", "清亮明快", Color(0xFFE0AA16), Color(0xFFD4C357)),
-    ThemePaletteInfo("晴空浅蓝", "通透轻盈", Color(0xFF397FB8), Color(0xFF6A8FA8)),
-    ThemePaletteInfo("石墨夜色", "深邃克制", Color(0xFF4D535C), Color(0xFF767D88)),
-    ThemePaletteInfo("橙香琥珀", "温暖鲜明", Color(0xFFD6672D), Color(0xFFE08A4C))
+val themePalettes = mapOf(
+    0 to ThemePaletteInfo("黑白", "黑白与中性灰", Color.White, Color(0xFF525252)),
+    2 to ThemePaletteInfo("雾霭香芋", "安静柔和", Color(0xFF766AA6), Color(0xFFA08FAE)),
+    3 to ThemePaletteInfo("燕麦焦糖", "自然沉稳", Color(0xFF9A6B3E), Color(0xFFAA9277)),
+    4 to ThemePaletteInfo("日光蜂蜜", "清亮明快", Color(0xFFE0AA16), Color(0xFFD4C357)),
+    5 to ThemePaletteInfo("晴空浅蓝", "通透轻盈", Color(0xFF397FB8), Color(0xFF6A8FA8)),
+    GRAPHITE_THEME_PALETTE to ThemePaletteInfo("石墨夜色", "深邃克制", Color(0xFF4D535C), Color(0xFF767D88)),
+    7 to ThemePaletteInfo("橙香琥珀", "温暖鲜明", Color(0xFFD6672D), Color(0xFFE08A4C)),
+    WarmPaperTheme to ThemePaletteInfo("暖纸陶橘", "奶油纸面与陶土暖橘", Color(0xFF9A563E), Color(0xFF80604A))
 )
 
+internal fun availableThemePalette(storedId: Int): Int = if (storedId in themePalettes) storedId else 0
+
+internal val DefaultLedgerFont by lazy { FontFamily(Font(R.font.xiaolai_regular)) }
+
+// The former downloadable Xiaolai (2) and the original default (0) now share the bundled font.
+internal fun availableLedgerFontStyle(storedId: Int): Int = when (storedId) {
+    1, 3 -> storedId
+    else -> 0
+}
+
 val LocalLayoutScale = staticCompositionLocalOf { 1f }
-internal val LocalPageBackgroundColor = staticCompositionLocalOf { Color(0xFFF5F3ED) }
+internal val LocalPageBackgroundColor = staticCompositionLocalOf { Color(0xFFF6F6F6) }
+
+// Compact controls use a true pill. Panels keep a radius cap so the
+// curve doesn't intrude into content as dialogs and cards get taller.
+internal val LedgerControlShape = RoundedCornerShape(50)
+internal val LedgerPanelCorner = 28.dp
+
+private val LedgerShapes = Shapes(
+    extraSmall = RoundedCornerShape(12.dp),
+    small = RoundedCornerShape(16.dp),
+    medium = RoundedCornerShape(24.dp),
+    large = RoundedCornerShape(LedgerPanelCorner),
+    extraLarge = RoundedCornerShape(34.dp)
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,13 +96,17 @@ fun SingleEntryTheme(
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val palette = preferences.themePalette.coerceIn(themePalettes.indices)
+    val scope = rememberCoroutineScope()
+    val captureLayer = rememberGraphicsLayer()
+    val reveal = remember(captureLayer, scope) { ThemeReveal(captureLayer, scope) }
+    val palette = availableThemePalette(preferences.themePalette)
     val targetColors = remember(palette, darkTheme) {
         themeColorScheme(palette, darkTheme)
     }
     val colors = animateColorScheme(
         target = targetColors,
-        transitionKey = palette to darkTheme
+        transitionKey = palette to darkTheme,
+        revealed = reveal.isRevealing
     )
     // Overlay destinations reveal the root's animated, solid background.
     val pageColors = colors.copy(background = Color.Transparent)
@@ -79,18 +114,18 @@ fun SingleEntryTheme(
     // preview follows it without the old three-stop snap or a trailing animation.
     val layoutScale = continuousScale(preferences.layoutSize, minimum = 0.88f, maximum = 1.14f)
     val fontScale = continuousScale(preferences.fontSize, minimum = 0.9f, maximum = 1.12f)
-    val fontFamily = when (preferences.fontStyle) {
+    val fontFamily = when (val style = availableLedgerFontStyle(preferences.fontStyle)) {
         1 -> FontFamily.Serif
-        2, 3 -> DownloadableFontManager.fontFamily(context, preferences.fontStyle)
-            ?: FontFamily.SansSerif
-        else -> FontFamily.SansSerif
+        3 -> DownloadableFontManager.fontFamily(context, style) ?: DefaultLedgerFont
+        else -> DefaultLedgerFont
     }
     MaterialTheme(
         colorScheme = pageColors,
+        shapes = LedgerShapes,
         typography = personalizedTypography(fontScale, fontFamily)
     ) {
         Surface(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().themeReveal(reveal),
             color = colors.background,
             contentColor = colors.onBackground
         ) {
@@ -98,6 +133,8 @@ fun SingleEntryTheme(
                 CompositionLocalProvider(
                     LocalLayoutScale provides layoutScale,
                     LocalPageBackgroundColor provides colors.background,
+                    LocalDarkTheme provides darkTheme,
+                    LocalThemeReveal provides reveal,
                     LocalRippleConfiguration provides null,
                     content = content
                 )
@@ -107,8 +144,20 @@ fun SingleEntryTheme(
 }
 
 internal fun themeColorScheme(palette: Int, darkTheme: Boolean): ColorScheme {
-    val scheme = if (darkTheme) darkScheme(palette) else lightScheme(palette)
-    return if (darkTheme) scheme else scheme.copy(background = lerp(scheme.background, scheme.onBackground, 0.035f))
+    val id = availableThemePalette(palette)
+    val scheme = if (id == 0) monochromeScheme(darkTheme) else if (darkTheme) darkScheme(id) else lightScheme(id)
+    val paper = if (darkTheme) scheme.background else lerp(scheme.background, scheme.onBackground, 0.012f)
+    return scheme.copy(
+        background = paper,
+        surfaceVariant = if (darkTheme) scheme.surfaceVariant else lerp(scheme.surfaceVariant, scheme.surface, 0.18f),
+        surfaceBright = if (darkTheme) lerp(scheme.surface, scheme.onSurface, 0.12f) else scheme.surface,
+        surfaceDim = if (darkTheme) paper else lerp(paper, scheme.onSurface, 0.06f),
+        surfaceContainerLowest = if (darkTheme) paper else scheme.surface,
+        surfaceContainerLow = lerp(scheme.surface, scheme.onSurface, if (darkTheme) 0.035f else 0.018f),
+        surfaceContainer = lerp(scheme.surface, scheme.onSurface, if (darkTheme) 0.064f else 0.040f),
+        surfaceContainerHigh = lerp(scheme.surface, scheme.onSurface, if (darkTheme) 0.09f else 0.067f),
+        surfaceContainerHighest = lerp(scheme.surface, scheme.onSurface, if (darkTheme) 0.12f else 0.095f)
+    )
 }
 
 internal fun continuousScale(percent: Float, minimum: Float, maximum: Float): Float {
@@ -128,15 +177,16 @@ internal fun continuousScale(percent: Float, minimum: Float, maximum: Float): Fl
 @Composable
 private fun animateColorScheme(
     target: ColorScheme,
-    transitionKey: Pair<Int, Boolean>
+    transitionKey: Pair<Int, Boolean>,
+    revealed: Boolean
 ): ColorScheme {
     var start by remember { mutableStateOf(target) }
     var end by remember { mutableStateOf(target) }
     var initialized by remember { mutableStateOf(false) }
     val progress = remember { Animatable(1f) }
 
-    LaunchedEffect(transitionKey) {
-        if (!initialized) {
+    LaunchedEffect(transitionKey, revealed) {
+        if (!initialized || revealed) {
             start = target
             end = target
             progress.snapTo(1f)
@@ -147,6 +197,7 @@ private fun animateColorScheme(
         // next one from the exact currently displayed scheme instead of restarting
         // from either endpoint; this is what removes the repeated bottom-bar flash.
         val current = lerpColorScheme(start, end, progress.value)
+        if (current == target) return@LaunchedEffect
         start = current
         end = target
         progress.snapTo(0f)
@@ -155,11 +206,13 @@ private fun animateColorScheme(
             animationSpec = tween(700, easing = FastOutSlowInEasing)
         )
     }
-    return lerpColorScheme(start, end, progress.value)
+    return if (revealed) target else lerpColorScheme(start, end, progress.value)
 }
 
-private fun lerpColorScheme(start: ColorScheme, end: ColorScheme, fraction: Float): ColorScheme =
-    end.copy(
+internal fun lerpColorScheme(start: ColorScheme, end: ColorScheme, fraction: Float): ColorScheme {
+    if (fraction <= 0f) return start
+    if (fraction >= 1f) return end
+    val blended = end.copy(
         primary = lerp(start.primary, end.primary, fraction),
         onPrimary = lerp(start.onPrimary, end.onPrimary, fraction),
         primaryContainer = lerp(start.primaryContainer, end.primaryContainer, fraction),
@@ -197,20 +250,69 @@ private fun lerpColorScheme(start: ColorScheme, end: ColorScheme, fraction: Floa
         surfaceContainerLow = lerp(start.surfaceContainerLow, end.surfaceContainerLow, fraction),
         surfaceContainerLowest = lerp(start.surfaceContainerLowest, end.surfaceContainerLowest, fraction)
     )
+    return blended.copy(
+        onPrimary = readableThemeInk(blended.primary, blended.onPrimary),
+        onPrimaryContainer = readableThemeInk(blended.primaryContainer, blended.onPrimaryContainer),
+        onSecondary = readableThemeInk(blended.secondary, blended.onSecondary),
+        onSecondaryContainer = readableThemeInk(blended.secondaryContainer, blended.onSecondaryContainer),
+        onTertiary = readableThemeInk(blended.tertiary, blended.onTertiary),
+        onTertiaryContainer = readableThemeInk(blended.tertiaryContainer, blended.onTertiaryContainer),
+        onBackground = readableThemeInk(blended.background, blended.onBackground),
+        onSurface = readableThemeInk(blended.surface, blended.onSurface),
+        onSurfaceVariant = readableThemeInk(blended.surfaceVariant, blended.onSurfaceVariant),
+        inverseOnSurface = readableThemeInk(blended.inverseSurface, blended.inverseOnSurface),
+        onError = readableThemeInk(blended.error, blended.onError),
+        onErrorContainer = readableThemeInk(blended.errorContainer, blended.onErrorContainer)
+    )
+}
+
+internal fun themeContrast(first: Color, second: Color): Float {
+    val a = first.luminance()
+    val b = second.luminance()
+    return (maxOf(a, b) + 0.05f) / (minOf(a, b) + 0.05f)
+}
+
+private fun readableThemeInk(surface: Color, preferred: Color): Color {
+    if (themeContrast(surface, preferred) >= 4.5f) return preferred
+    val neutralInk = if (themeContrast(surface, Color.Black) >= themeContrast(surface, Color.White)) Color.Black else Color.White
+    var lower = 0f
+    var upper = 1f
+    repeat(8) {
+        val amount = (lower + upper) / 2f
+        if (themeContrast(surface, lerp(preferred, neutralInk, amount)) >= 4.5f) upper = amount else lower = amount
+    }
+    return lerp(preferred, neutralInk, upper).takeIf { themeContrast(surface, it) >= 4.5f } ?: neutralInk
+}
+
+private fun monochromeScheme(dark: Boolean) = if (dark) darkColorScheme(
+    primary = Color(0xFFE6E6E6), onPrimary = Color(0xFF161616),
+    primaryContainer = Color(0xFF3B3B3B), onPrimaryContainer = Color(0xFFF5F5F5),
+    inversePrimary = Color(0xFF444444),
+    secondary = Color(0xFFD0D0D0), onSecondary = Color(0xFF202020),
+    secondaryContainer = Color(0xFF373737), onSecondaryContainer = Color(0xFFF0F0F0),
+    tertiary = Color(0xFFBDBDBD), onTertiary = Color(0xFF212121),
+    tertiaryContainer = Color(0xFF343434), onTertiaryContainer = Color(0xFFEDEDED),
+    background = Color(0xFF141414), onBackground = Color(0xFFF3F3F3),
+    surface = Color(0xFF202020), onSurface = Color(0xFFF3F3F3),
+    surfaceVariant = Color(0xFF383838), onSurfaceVariant = Color(0xFFD0D0D0),
+    outline = Color(0xFF9A9A9A), outlineVariant = Color(0xFF555555),
+    inverseSurface = Color(0xFFEEEEEE), inverseOnSurface = Color(0xFF242424)
+) else lightColorScheme(
+    primary = Color(0xFF252525), onPrimary = Color.White,
+    primaryContainer = Color(0xFFE8E8E8), onPrimaryContainer = Color(0xFF181818),
+    inversePrimary = Color(0xFFD5D5D5),
+    secondary = Color(0xFF525252), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFEDEDED), onSecondaryContainer = Color(0xFF252525),
+    tertiary = Color(0xFF595959), onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFF0F0F0), onTertiaryContainer = Color(0xFF242424),
+    background = Color(0xFFF8F8F8), onBackground = Color(0xFF191919),
+    surface = Color.White, onSurface = Color(0xFF191919),
+    surfaceVariant = Color(0xFFEBEBEB), onSurfaceVariant = Color(0xFF525252),
+    outline = Color(0xFF747474), outlineVariant = Color(0xFFD7D7D7),
+    inverseSurface = Color(0xFF2C2C2C), inverseOnSurface = Color(0xFFF5F5F5)
+)
 
 private fun lightScheme(palette: Int) = when (palette) {
-    1 -> lightColorScheme(
-        primary = Color(0xFF4F8F80), onPrimary = Color.White,
-        primaryContainer = Color(0xFFD5EAE3), onPrimaryContainer = Color(0xFF173A32),
-        secondary = Color(0xFF66877F), onSecondary = Color.White,
-        secondaryContainer = Color(0xFFE1ECE8), onSecondaryContainer = Color(0xFF243D37),
-        tertiary = Color(0xFF6F8275), onTertiary = Color.White,
-        tertiaryContainer = Color(0xFFE4ECE5), onTertiaryContainer = Color(0xFF26372B),
-        background = Color(0xFFF6FAF8), surface = Color(0xFFFCFEFD),
-        surfaceVariant = Color(0xFFE5EEEA), onBackground = Color(0xFF1B2522),
-        onSurface = Color(0xFF1B2522), onSurfaceVariant = Color(0xFF52615C),
-        outline = Color(0xFF71807B), outlineVariant = Color(0xFFC4D2CD)
-    )
     2 -> lightColorScheme(
         primary = Color(0xFF766AA6), onPrimary = Color.White,
         primaryContainer = Color(0xFFE5E0F2), onPrimaryContainer = Color(0xFF302A51),
@@ -284,33 +386,22 @@ private fun lightScheme(palette: Int) = when (palette) {
         outline = Color(0xFF8B756A), outlineVariant = Color(0xFFE0C6B8)
     )
     else -> lightColorScheme(
-        primary = Color(0xFF625E54), onPrimary = Color(0xFFFFFEFA),
-        primaryContainer = Color(0xFFEEEAE1), onPrimaryContainer = Color(0xFF363B40),
-        secondary = Color(0xFF716E65), onSecondary = Color.White,
-        secondaryContainer = Color(0xFFEDEBE5), onSecondaryContainer = Color(0xFF464540),
-        tertiary = Color(0xFF62765A), onTertiary = Color.White,
-        tertiaryContainer = Color(0xFFE7EFDF), onTertiaryContainer = Color(0xFF33422D),
-        background = Color(0xFFF7F6F2), surface = Color(0xFFFFFEFB),
-        surfaceVariant = Color(0xFFEDEBE5), onBackground = Color(0xFF363B40),
-        onSurface = Color(0xFF363B40), onSurfaceVariant = Color(0xFF72716D),
-        outline = Color(0xFF8D8981), outlineVariant = Color(0xFFE2DFD7)
+        primary = Color(0xFF9A563E), onPrimary = Color(0xFFFFFCF7),
+        primaryContainer = Color(0xFFF9E3D6), onPrimaryContainer = Color(0xFF542B1C),
+        inversePrimary = Color(0xFFFFB694),
+        secondary = Color(0xFF80604A), onSecondary = Color(0xFFFFFCF7),
+        secondaryContainer = Color(0xFFF7ECDD), onSecondaryContainer = Color(0xFF4B3321),
+        tertiary = Color(0xFF4E6441), onTertiary = Color.White,
+        tertiaryContainer = Color(0xFFEBEEDC), onTertiaryContainer = Color(0xFF2C4027),
+        background = Color(0xFFFCF6EE), surface = Color(0xFFFFFCF7),
+        surfaceVariant = Color(0xFFF5EADF), onBackground = Color(0xFF32251D),
+        onSurface = Color(0xFF32251D), onSurfaceVariant = Color(0xFF6D574B),
+        outline = Color(0xFF8A7060), outlineVariant = Color(0xFFEAD7C9),
+        inverseSurface = Color(0xFF3A2C24), inverseOnSurface = Color(0xFFFFEDDE)
     )
 }
 
 private fun darkScheme(palette: Int) = when (palette) {
-    1 -> darkColorScheme(
-        primary = Color(0xFF9BCBBE), onPrimary = Color(0xFF07372E),
-        primaryContainer = Color(0xFF315E54), onPrimaryContainer = Color(0xFFD5EAE3),
-        secondary = Color(0xFFAFC7C0), onSecondary = Color(0xFF203832),
-        secondaryContainer = Color(0xFF455E57), onSecondaryContainer = Color(0xFFDCEAE6),
-        tertiary = Color(0xFFB9C8BE), onTertiary = Color(0xFF25372C),
-        tertiaryContainer = Color(0xFF3F5346), onTertiaryContainer = Color(0xFFDCE9DF),
-        background = Color(0xFF121A18),
-        surface = Color(0xFF19221F), surfaceVariant = Color(0xFF3B4945),
-        onBackground = Color(0xFFDDE8E4), onSurface = Color(0xFFDDE8E4),
-        onSurfaceVariant = Color(0xFFBECBC7), outline = Color(0xFF899A94),
-        outlineVariant = Color(0xFF43534E)
-    )
     2 -> darkColorScheme(
         primary = Color(0xFFC6BCE6), onPrimary = Color(0xFF302957),
         primaryContainer = Color(0xFF554C7A), onPrimaryContainer = Color(0xFFE5E0F2),
@@ -386,16 +477,18 @@ private fun darkScheme(palette: Int) = when (palette) {
         outline = Color(0xFFA38D81), outlineVariant = Color(0xFF5B473C)
     )
     else -> darkColorScheme(
-        primary = Color(0xFFD3CDBF), onPrimary = Color(0xFF302E29),
-        primaryContainer = Color(0xFF3B3933), onPrimaryContainer = Color(0xFFF0ECE4),
-        secondary = Color(0xFFD3C4A4), onSecondary = Color(0xFF372F20),
-        secondaryContainer = Color(0xFF484132), onSecondaryContainer = Color(0xFFF2E8D3),
-        tertiary = Color(0xFFB4C9A8), onTertiary = Color(0xFF25351F),
-        tertiaryContainer = Color(0xFF3D4E35), onTertiaryContainer = Color(0xFFE7EFDF),
-        background = Color(0xFF181714), surface = Color(0xFF23221E),
-        surfaceVariant = Color(0xFF454239), onBackground = Color(0xFFECE8DF),
-        onSurface = Color(0xFFECE8DF), onSurfaceVariant = Color(0xFFCBC5B8),
-        outline = Color(0xFF999183), outlineVariant = Color(0xFF4E493E)
+        primary = Color(0xFFFFB694), onPrimary = Color(0xFF522817),
+        primaryContainer = Color(0xFF663D2D), onPrimaryContainer = Color(0xFFFFDBCA),
+        inversePrimary = Color(0xFF934A31),
+        secondary = Color(0xFFDFC0A3), onSecondary = Color(0xFF402B1A),
+        secondaryContainer = Color(0xFF4E3A2A), onSecondaryContainer = Color(0xFFF5DDC4),
+        tertiary = Color(0xFFBDCEA5), onTertiary = Color(0xFF293723),
+        tertiaryContainer = Color(0xFF3B4B30), onTertiaryContainer = Color(0xFFE2EBCD),
+        background = Color(0xFF1F1814), surface = Color(0xFF2A211C),
+        surfaceVariant = Color(0xFF423229), onBackground = Color(0xFFF6E6DA),
+        onSurface = Color(0xFFF6E6DA), onSurfaceVariant = Color(0xFFDEBFAE),
+        outline = Color(0xFFA78B7B), outlineVariant = Color(0xFF594438),
+        inverseSurface = Color(0xFFF6E6DA), inverseOnSurface = Color(0xFF3A2C24)
     )
 }
 

@@ -11,11 +11,25 @@ import androidx.lifecycle.viewModelScope
 import icu.freefeng.singleentry.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 internal class LedgerAssistantViewModel(application: Application) : AndroidViewModel(application) {
     private val settings = AssistantSettingsStore(application)
+    private var library = AssistantModelLibrary()
+    private val modelDrafts = mutableMapOf<AssistantProvider, AssistantConfig>()
+    private var modelRequestRevision = 0
+    private var modelLoadFailed = false
+    private val history = AssistantChatHistoryStore(application)
+    private val chatWrites = Channel<ChatWrite>(Channel.UNLIMITED)
+    private val unreadableChatDays = mutableSetOf<String>()
+    private val chatWriteErrors = mutableSetOf<String>()
+    private val deletingChatDays = mutableSetOf<String>()
+    private var chatLoadFailed = false
+    private var questionJob: Job? = null
     private var configuration = AssistantConfig()
     private var cache: AssistantReportCache? = null
     private var attempt = AssistantAttempt()
@@ -30,21 +44,36 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
         private set
     var configured by mutableStateOf(false)
         private set
+    var modelSettingsReady by mutableStateOf(false)
+        private set
+    var modelProfiles by mutableStateOf<List<AssistantModelProfile>>(emptyList())
+        private set
+    var selectedModelId by mutableStateOf<String?>(null)
+        private set
+    val selectedProfile: AssistantModelProfile? get() = modelProfiles.firstOrNull { it.id == selectedModelId }
+    var profileRevision by mutableIntStateOf(0)
+        private set
     var autoAnalysisEnabled by mutableStateOf(true)
         private set
-    var busy by mutableStateOf(false)
-        private set
+    val busy: Boolean get() = reportBusy || questionBusy || settingsBusy
     var reportBusy by mutableStateOf(false)
         private set
+    var settingsBusy by mutableStateOf(false)
+        private set
+    val questionBusy: Boolean get() = activeChatTurnId != null
     var report by mutableStateOf<AssistantReport?>(null)
         private set
     var reportAt by mutableLongStateOf(0L)
         private set
     var reportError by mutableStateOf("")
         private set
-    var answer by mutableStateOf("")
+    var chatDays by mutableStateOf<List<AssistantChatDay>>(emptyList())
         private set
-    var questionError by mutableStateOf("")
+    var activeChatDay by mutableStateOf<String?>(null)
+        private set
+    var activeChatTurnId by mutableStateOf<String?>(null)
+        private set
+    var chatHistoryError by mutableStateOf("")
         private set
     var error by mutableStateOf("")
         private set
@@ -57,36 +86,74 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
 
     init {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                configuration = settings.load()
-                cache = settings.loadCache()
-                attempt = settings.loadAttempt()
+            val (loadedModels, storedCache, storedAttempt) = withContext(Dispatchers.IO) {
+                Triple(runCatching { settings.loadModels() }, settings.loadCache(), settings.loadAttempt())
             }
+            loadedModels.onSuccess { stored ->
+                publishModels(stored.library)
+                stored.legacyDraft?.let { modelDrafts[AssistantProvider.forEndpoint(it.endpoint)] = it }
+            }.onFailure {
+                modelLoadFailed = true
+                error = "暂时无法读取本机模型配置"
+            }
+            cache = storedCache
+            attempt = storedAttempt
             configured = configuration.isConfigured
             autoAnalysisEnabled = configuration.autoAnalysisEnabled
             report = cache?.report
             reportAt = cache?.createdAt ?: 0L
-            initialized = true
             configRevision++
+            modelSettingsReady = true
+
+            withContext(Dispatchers.IO) { runCatching { history.load() } }.onSuccess {
+                chatDays = it.days
+                unreadableChatDays += it.unreadableDays
+            }.onFailure { chatLoadFailed = true }
+            showChatStorageStatus()
+            initialized = true
+        }
+        viewModelScope.launch {
+            for (write in chatWrites) {
+                val saved = withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (write.content == null) history.delete(write.day) else history.save(write.content)
+                    }.isSuccess
+                }
+                if (saved) chatWriteErrors.remove(write.day) else chatWriteErrors.add(write.day)
+                write.restoreOnFailure?.let { deleted ->
+                    deletingChatDays.remove(write.day)
+                    if (!saved) chatDays = (chatDays + deleted).sortedByDescending { it.day }
+                }
+                showChatStorageStatus()
+            }
         }
     }
 
-    suspend fun loadConfiguration(): AssistantConfig = withContext(Dispatchers.IO) { settings.load() }
+    fun modelDraft(provider: AssistantProvider): AssistantConfig {
+        return modelDrafts[provider]
+            ?: library.models.firstOrNull { it.profile().provider == provider }?.config
+            ?: AssistantConfig(provider.baseUrl, provider.modelIds.firstOrNull().orEmpty(), autoAnalysisEnabled = false)
+    }
+
+    fun updateModelDraft(provider: AssistantProvider, input: AssistantConfig) {
+        if (!modelSettingsReady || modelLoadFailed) return
+        val previous = modelDraft(provider)
+        val draft = assistantSettingsDraft(input, previous)
+        if (draft.matchesSettings(previous)) return
+        modelDrafts[provider] = draft
+        modelRequestRevision++
+    }
 
     fun bindFacts(facts: LedgerAssistantFacts) {
-        if (!configured) return
-        val key = assistantContextKey(configuration, facts.summary)
-        if (boundContext != key) {
-            boundContext = key
-            reportStale = cache != null && cache?.contextKey != key
-            reportError = if (!attempt.succeeded) "上次分析未完成，点击刷新后重试" else ""
+        if (configured) {
+            val key = assistantContextKey(configuration, facts.summary)
+            if (boundContext != key) {
+                boundContext = key
+                reportStale = cache != null && cache?.contextKey != key
+                reportError = if (!attempt.succeeded) "上次分析未完成，点击刷新后重试" else ""
+            }
         }
-        val questionKey = assistantContextKey(configuration, facts.questionSummary)
-        if (boundQuestionContext != questionKey) {
-            boundQuestionContext = questionKey
-            answer = ""
-            questionError = ""
-        }
+        boundQuestionContext = facts.questionContextFingerprint
     }
 
     fun shouldAutomaticallyAnalyze(facts: LedgerAssistantFacts): Boolean {
@@ -118,92 +185,226 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
         }
     }
 
-    fun saveConfiguration(config: AssistantConfig) = launchOperation(Operation.SETTINGS) {
-        val previousConnection = if (configuration.isConfigured) assistantContextKey(configuration, "") else ""
-        withContext(Dispatchers.IO) {
-            settings.save(config)
-            configuration = settings.load()
-        }
-        configured = configuration.isConfigured
-        autoAnalysisEnabled = configuration.autoAnalysisEnabled
-        if (previousConnection != assistantContextKey(configuration, "")) {
-            settings.clearReportCache()
+    private fun publishModels(updated: AssistantModelLibrary) {
+        library = updated
+        modelProfiles = updated.models.map(AssistantStoredModel::profile)
+        selectedModelId = updated.selectedId
+        val active = updated.active ?: AssistantConfig(autoAnalysisEnabled = false)
+        if (!active.matchesSettings(configuration)) {
+            configuration = active
+            configured = active.isConfigured
+            autoAnalysisEnabled = active.autoAnalysisEnabled
+            configRevision++
             cache = null
             attempt = AssistantAttempt()
             boundContext = ""
-            boundQuestionContext = ""
             report = null
             reportAt = 0L
             reportStale = false
-            reportError = ""
             attemptedSession = 0L
-            answer = ""
+            reportError = ""
         }
-        configRevision++
-        settingsMessage = "已加密保存，${if (autoAnalysisEnabled) "自动分析已开启" else "自动分析已关闭"}"
     }
 
-    fun clearConfiguration() {
-        if (busy) return
-        settings.clear()
-        configuration = AssistantConfig()
-        cache = null
-        attempt = AssistantAttempt()
-        boundContext = ""
-        boundQuestionContext = ""
-        configured = false
-        report = null
-        reportAt = 0L
-        reportStale = false
-        attemptedSession = 0L
-        answer = ""
-        models = emptyList()
-        reportError = ""
-        questionError = ""
-        configRevision++
-        settingsMessage = "已清除连接配置和分析缓存"
+    private suspend fun storeModels(updated: AssistantModelLibrary) {
+        check(modelSettingsReady && !modelLoadFailed) { "暂时无法写入本机模型配置" }
+        try {
+            withContext(Dispatchers.IO) { settings.saveModels(updated) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            throw ModelStorageException()
+        }
+        publishModels(updated)
+    }
+
+    fun selectModel(id: String?) = launchOperation(Operation.SETTINGS) {
+        if (id != selectedModelId) storeModels(library.select(id))
+    }
+
+    fun deleteModel(id: String) = launchOperation(Operation.SETTINGS) {
+        val removed = library.models.find { it.id == id } ?: return@launchOperation
+        storeModels(library.remove(id))
+        val provider = removed.profile().provider
+        val draft = modelDrafts[provider]?.let(::assistantPersistableSettings)
+        if (draft != null && draft.endpoint == removed.config.endpoint && draft.model == removed.config.model &&
+            draft.apiKey == removed.config.apiKey) modelDrafts.remove(provider)
+    }
+
+    fun updateThinking(thinking: AssistantThinking) = launchOperation(Operation.SETTINGS) {
+        val updated = library.thinking(thinking)
+        if (updated !== library) storeModels(updated)
     }
 
     fun clearSettingsFeedback() { error = ""; settingsMessage = "" }
 
-    fun clearModelList() { models = emptyList(); clearSettingsFeedback() }
+    fun clearModelList() {
+        models = emptyList()
+        modelRequestRevision++
+        clearSettingsFeedback()
+    }
+
+    private fun validateModelDraft(config: AssistantConfig): AssistantConfig {
+        val provider = AssistantProvider.forEndpoint(config.endpoint)
+        return assistantPersistableSettings(assistantSettingsDraft(config, modelDraft(provider)))
+    }
 
     fun discoverModels(config: AssistantConfig) = launchOperation(Operation.SETTINGS) {
+        val revision = modelRequestRevision
+        val connection = validateModelDraft(config)
         models = emptyList()
-        models = LedgerAssistantClient.listModels(config)
+        val detected = LedgerAssistantClient.listModels(connection)
+        if (revision != modelRequestRevision) return@launchOperation
+        models = detected
         modelsRevision++
         settingsMessage = "已从服务端识别 ${models.size} 个模型，请选择支持对话的模型"
     }
 
-    fun testConnection(config: AssistantConfig) = launchOperation(Operation.SETTINGS) {
-        LedgerAssistantClient.complete(config, "这是一次不包含账单数据的连接测试，请只回答：连接成功。")
-        settingsMessage = "连接成功"
+    fun testAndSaveModel(config: AssistantConfig) = launchOperation(Operation.SETTINGS) {
+        if (modelLoadFailed) throw ModelStorageException()
+        val revision = modelRequestRevision
+        val connection = validateModelDraft(config)
+        LedgerAssistantClient.complete(
+            connection.withThinking(AssistantThinking.OFF),
+            "这是一次不包含账单数据的连接测试，请只回答：连接成功。",
+            mode = AssistantResponseMode.QUESTION
+        )
+        if (revision != modelRequestRevision) return@launchOperation
+        storeModels(library.saveTested(connection))
+        val provider = AssistantProvider.forEndpoint(connection.endpoint)
+        library.active?.let { modelDrafts[provider] = it }
+        settingsMessage = "连接成功，模型已保存"
+        profileRevision++
     }
 
-    fun ask(facts: LedgerAssistantFacts, question: String) {
-        if (busy) return
+    /** The caller passes only the description that the user explicitly chose to send. */
+    suspend fun suggestLedgerRelabel(description: String, choices: List<AssistantTagOption>): AssistantTagOption? {
+        val config = configuration
+        val text = description.trim().take(160)
+        if (!config.isConfigured || text.isBlank() || choices.isEmpty()) return null
+        val revision = configRevision
+        val possibleTags = choices.joinToString("\n") { "${it.id} = ${it.displayName}" }
+        val reply = LedgerAssistantClient.complete(
+            config,
+            "项目描述：$text",
+            facts = possibleTags,
+            mode = AssistantResponseMode.TAG
+        )
+        if (revision != configRevision) return null
+        return assistantSuggestedTagFromReply(reply, choices)
+    }
+
+    /** Store the user-visible outcome; action turns are never reused as model-query evidence. */
+    fun recordLocalLedgerAction(question: String, response: String) {
+        if (!initialized || chatLoadFailed) return
+        val day = assistantChatDay(System.currentTimeMillis())
+        if (day in unreadableChatDays || day in deletingChatDays) return
+        val session = chatDays.firstOrNull { it.day == day } ?: AssistantChatDay(day, emptyList())
+        val turn = AssistantChatTurn(UUID.randomUUID().toString(), question.trim().take(800), answer = response)
+        updateChatDay(session.copy(turns = session.turns + turn))
+    }
+
+    fun ask(facts: LedgerAssistantFacts, question: String, entries: List<LedgerEntry>, preferences: AppPreferences): Boolean {
+        val text = question.trim().take(800)
+        if (busy || !initialized || text.isBlank()) return false
+        val requestedAt = System.currentTimeMillis()
+        val day = assistantChatDay(requestedAt)
+        if (chatLoadFailed || day in unreadableChatDays || day in deletingChatDays) return false
         bindFacts(facts)
-        val context = boundQuestionContext
-        launchOperation(Operation.QUESTION) {
-            require(question.isNotBlank()) { "请输入问题" }
-            answer = ""
-            require(configuration.isConfigured) { "请先配置连接" }
-            val result = LedgerAssistantClient.complete(configuration, question, facts.questionSummary,
-                mode = AssistantResponseMode.QUESTION)
-            if (boundQuestionContext == context) answer = result
-            else questionError = "账本已更新，请根据最新汇总重新提问"
+        val ledgerContext = boundQuestionContext
+        val settingsRevision = configRevision
+        val config = configuration
+        val queryContext = if (config.isConfigured) assistantContextKey(config, ledgerContext) else ledgerContext
+        val conversationKey = if (config.isConfigured) assistantContextKey(config, "chat-v1") else "local"
+        val session = chatDays.firstOrNull { it.day == day } ?: AssistantChatDay(day, emptyList())
+        val previous = session.previousQuestion(queryContext, conversationKey)
+        val pending = AssistantChatTurn(
+            UUID.randomUUID().toString(), text, contextKey = queryContext, conversationKey = conversationKey
+        )
+        activeChatDay = day
+        activeChatTurnId = pending.id
+        updateChatDay(session.copy(turns = session.turns + pending))
+        questionJob = viewModelScope.launch {
+            var draft = pending
+            fun stillActive() = activeChatTurnId == pending.id
+            fun stillCurrent() = stillActive() && ledgerContext == boundQuestionContext && settingsRevision == configRevision
+            try {
+                val result = runAssistantAgent(config, text, previous, entries, preferences, requestedAt,
+                    stillCurrent = ::stillCurrent,
+                    onEvidence = { evidence ->
+                        if (stillCurrent()) {
+                            draft = draft.copy(evidence = evidence.map(AssistantChatEvidence::from))
+                            saveChatTurn(day, draft)
+                        }
+                    })
+                if (!stillCurrent()) throw AssistantLedgerChangedException()
+                saveChatTurn(day, draft.copy(answer = result.text, local = result.local, followUp = result.turn))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (stillActive()) {
+                    saveChatTurn(day, draft.copy(error = friendlyError(failure),
+                        evidence = draft.evidence.takeIf { stillCurrent() }.orEmpty()))
+                }
+            } finally {
+                if (stillActive()) {
+                    activeChatDay = null
+                    activeChatTurnId = null
+                }
+            }
+        }
+        return true
+    }
+
+    fun deleteChatDay(day: String) {
+        if (!initialized) return
+        val deleted = chatDays.firstOrNull { it.day == day } ?: return
+        deletingChatDays.add(day)
+        if (activeChatDay == day) {
+            activeChatDay = null
+            activeChatTurnId = null
+            questionJob?.cancel()
+        }
+        chatDays = chatDays.filterNot { it.day == day }
+        chatWrites.trySend(ChatWrite(day, null, restoreOnFailure = deleted.copy(turns = deleted.turns.map {
+            if (it.answer == null && it.error == null) it.copy(error = ASSISTANT_INTERRUPTED_CHAT) else it
+        })))
+    }
+
+    private fun updateChatDay(day: AssistantChatDay) {
+        chatDays = (chatDays.filterNot { it.day == day.day } + day).sortedByDescending { it.day }
+        chatWrites.trySend(ChatWrite(day.day, day))
+    }
+
+    private fun saveChatTurn(day: String, turn: AssistantChatTurn) {
+        val updated = completeAssistantChatTurn(chatDays, day, turn)
+        if (updated !== chatDays) updateChatDay(updated.first { it.day == day })
+    }
+
+    private fun showChatStorageStatus() {
+        chatHistoryError = when {
+            chatLoadFailed -> "暂时无法读取本机对话。"
+            chatWriteErrors.isNotEmpty() -> "部分对话改动未保存到本机。"
+            unreadableChatDays.isNotEmpty() -> "部分日期的对话暂时无法读取。"
+            else -> ""
         }
     }
 
-    private enum class Operation { REPORT, QUESTION, SETTINGS }
+    private data class ChatWrite(
+        val day: String,
+        val content: AssistantChatDay?,
+        val restoreOnFailure: AssistantChatDay? = null
+    )
+    private class ModelStorageException : Exception()
+    private enum class Operation { REPORT, SETTINGS }
 
     private fun launchOperation(operation: Operation, block: suspend () -> Unit) {
         if (busy) return
-        busy = true
         reportBusy = operation == Operation.REPORT
+        settingsBusy = operation == Operation.SETTINGS
+        val settingsRevision = modelRequestRevision
         when (operation) {
             Operation.REPORT -> reportError = ""
-            Operation.QUESTION -> questionError = ""
             Operation.SETTINGS -> { error = ""; settingsMessage = "" }
         }
         viewModelScope.launch {
@@ -213,14 +414,15 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
                 val message = friendlyError(failure)
                 when (operation) {
                     Operation.REPORT -> if (boundContext == attempt.contextKey) reportError = message
-                    Operation.QUESTION -> questionError = message
-                    Operation.SETTINGS -> error = message
+                    Operation.SETTINGS -> if (settingsRevision == modelRequestRevision) error = message
                 }
-            } finally { reportBusy = false; busy = false }
+            } finally { reportBusy = false; settingsBusy = false }
         }
     }
 
     private fun friendlyError(failure: Exception): String = when (failure) {
+        is ModelStorageException -> "暂时无法写入本机模型配置"
+        is AssistantLedgerChangedException -> "账本已更新，请根据最新记录重新提问"
         is AssistantReportFormatException -> "模型回复未完整生成，请刷新或更换模型"
         is AssistantServiceException -> when (failure.statusCode) {
             401, 403 -> "接口认证失败，请检查 API Key 和模型权限"

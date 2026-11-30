@@ -91,7 +91,9 @@ GitHub 仓库和默认分支应以 `git remote -v` / GitHub 当前状态为准�
 
 ## 当前发布状态
 
-2026-11-30 已完成 `1.5.0`（versionCode 42）的本地交付。签名包在 `output/single-entry-v1.5.0-build42.apk`，校验值及验证范围见 `CURRENT_TASK.md`。GitHub 和 OpenList 发布等待用户指令。已只读核对 OpenList 公开更新仍为 1.3.11 / 25。
+2026-11-30 已在 GitHub 发布 `v1.5.0`（versionCode 42），发布源码提交为 `434d8ec`。公开下载的 APK 与本地签名包 `output/single-entry-v1.5.0-build42.apk` 校验一致，校验值及验证范围见 `CURRENT_TASK.md`。[GitHub Release v1.5.0](https://github.com/CYNIC-CREEP/single-entry/releases/tag/v1.5.0)
+
+OpenList 公开更新清单为 1.3.11 / 25，发布等待用户指令。
 
 `v1.3.11`（versionCode 25）于2026-10-17正式发布并附带APK；Release源码提交为 `1d60705`。GitHub地址：[single entry 1.3.11](https://github.com/CYNIC-CREEP/single-entry/releases/tag/v1.3.11)。原OpenList的apk目录已新增 `single-entry-v1.3.11-build25.apk`，原version.json已切到1.3.11 /25，旧APK保留。
 

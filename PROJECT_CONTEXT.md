@@ -10,7 +10,7 @@ single entry（小橘账本），本地优先的 Android 记账应用。
 
 ## 1.5.0 开发与交付
 
-1.5.0 已结束 Beta 验收，当前本地正式包的 Android versionCode 为 42。线上发布等待用户指令。每个对话只负责一个目标正式版，正式包经用户验收确认后重建，并在切换对话前完成交接。构建与分发口径见 `RELEASE_PROCESS.md`。
+1.5.0 已在 GitHub 发布，Android versionCode 为 42，OpenList 发布等待用户指令。每个对话只负责一个目标正式版，正式包经用户验收确认后重建，并在切换对话前完成交接。构建与分发口径见 `RELEASE_PROCESS.md`。[GitHub Release v1.5.0](https://github.com/CYNIC-CREEP/single-entry/releases/tag/v1.5.0)
 
 应用内更新摘要由 `update/ReleaseHighlights.kt` 按正式版本提供。关闭摘要后，本地偏好记录已读版本。
 

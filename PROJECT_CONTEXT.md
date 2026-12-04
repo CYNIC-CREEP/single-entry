@@ -8,6 +8,10 @@ single entry（小橘账本），本地优先的 Android 记账应用。
 
 帮助个人快速记录日常支出与收入，按日、周、月查看账单和分析；支持自定义标签、地点、预算、主题及数据备份，适合主要在手机上离线使用。
 
+## 当前正式版本
+
+1.5.1 已在 GitHub 和 OpenList 发布，Android versionCode 为 65。百度网盘与蓝奏云的正式清单均可读。1.3.11 的更新检查通过公开项目会话读取蓝奏云清单。沿用匿名接口的早期版本可以从 GitHub 下载 APK 覆盖安装。[GitHub Release v1.5.1](https://github.com/CYNIC-CREEP/single-entry/releases/tag/v1.5.1)
+
 ## 1.5.0 开发与交付
 
 1.5.0 已在 GitHub 和 OpenList 发布，Android versionCode 为 42。每个对话只负责一个目标正式版，正式包经用户验收确认后重建，并在切换对话前完成交接。构建与分发口径见 `RELEASE_PROCESS.md`。[GitHub Release v1.5.0](https://github.com/CYNIC-CREEP/single-entry/releases/tag/v1.5.0)

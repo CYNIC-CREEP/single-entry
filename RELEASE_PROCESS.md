@@ -2,7 +2,7 @@
 
 ## Beta 与正式版
 
-- 每个对话只负责一个目标正式版。验收期间先交付本地签名 APK，版本名按 `X.Y.Zbeta1`、`X.Y.Zbeta2` 递增。下一轮目标为 `1.5.1`，计划从 `1.5.1beta1` 开始。
+- 每个对话只负责一个目标正式版。验收期间先交付本地签名 APK，版本名按 `X.Y.Zbeta1`、`X.Y.Zbeta2` 递增。
 - `app/build.gradle.kts` 中的 `releaseVersion` 是目标版本，`betaIteration` 是本轮编号。每次交付可安装 APK 都递增 `apkVersionCode`，以便直接覆盖已安装的上一个包。
 - Beta 只在本地 `output/` 交付，例如 `single-entry-v1.5.0beta1-build27.apk`。不创建 Release、tag、更新说明或公开安装包，公开 `version.json` 和 `update.json` 记录正式版。检查更新只消费 `X.Y.Z` 格式的正式版，正式版仍可覆盖升级已有 Beta。
 - 用户明确确认正式化时，将 `betaIteration` 设为 `null`，使用更高的 `apkVersionCode` 重新构建。此时才准备更新说明，公开分发和更新同步按用户授权范围执行。
@@ -104,6 +104,8 @@ GitHub 仓库和默认分支应以 `git remote -v` / GitHub 当前状态为准�
 3. 原始日志、候选导出、私人地点和账目备注留在受控本地或原云端路径，发布与源码归档使用经过核对的词库源文件。
 
 ## 当前发布状态
+
+2026-12-04 已发布 `v1.5.1`（versionCode 65）。源码提交为 `5b17188`。GitHub、蓝奏云和百度网盘的 APK 回读 SHA-256 均为 `F6BDFBBE4C9C3E0A6D6D98BC08BAB919273C48D7CEAABC36322F1421853D5641`。蓝奏云和百度网盘清单均可按客户端读取流程取得 1.5.1。原清单与回读文件保存在 `tmp/release-1.5.1/`。[GitHub Release v1.5.1](https://github.com/CYNIC-CREEP/single-entry/releases/tag/v1.5.1) [百度网盘 1.5.1](https://pan.freefeng.icu/24.Personal/3_SingleEntry/1.5.1)
 
 2026-11-30 已在 GitHub 发布 `v1.5.0`（versionCode 42），发布源码提交为 `434d8ec`。公开下载的 APK 与本地签名包 `output/single-entry-v1.5.0-build42.apk` 校验一致，校验值及验证范围见 `CURRENT_TASK.md`。[GitHub Release v1.5.0](https://github.com/CYNIC-CREEP/single-entry/releases/tag/v1.5.0)
 

@@ -82,6 +82,7 @@ import icu.freefeng.singleentry.data.findInlineTitleAmount
 import icu.freefeng.singleentry.data.inlineAmountNeedsConfirmation
 import icu.freefeng.singleentry.ui.dateTitle
 import icu.freefeng.singleentry.ui.GlassAlertDialog
+import icu.freefeng.singleentry.ui.DialogSectionSpacing
 import icu.freefeng.singleentry.ui.GlassDialogWindowEffect
 import icu.freefeng.singleentry.ui.glassDialogContainerColor
 import icu.freefeng.singleentry.ui.parseCents
@@ -235,7 +236,7 @@ fun EntryEditorSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        containerColor = glassDialogContainerColor(),
         shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp)
     ) {
         Column(
@@ -541,6 +542,9 @@ fun EntryEditorSheet(
                             timestamp = if (customEntryTimeEnabled && entryType != EntryType.NOTE) {
                                 timestampWithClock(baseTimestamp, selectedHour, selectedMinute)
                             } else baseTimestamp,
+                            singleLevelCategory = editing?.singleLevelCategory.takeIf { expense },
+                            multiLevelCategory = editing?.multiLevelCategory.takeIf { expense },
+                            multiLevelCategories = if (expense) editing?.multiLevelCategories.orEmpty() else emptyList(),
                             routeOrigin = routeOrigin.trim().takeIf { railExpense && it.isNotEmpty() },
                             routeDestination = routeDestination.trim().takeIf { railExpense && it.isNotEmpty() }
                         )
@@ -609,7 +613,7 @@ fun EntryEditorSheet(
             is24Hour = true
         )
         Dialog(onDismissRequest = { timePickerOpen = false }) {
-            GlassDialogWindowEffect(nativeDepthBlur = true)
+            GlassDialogWindowEffect(dimBackground = true)
             Surface(
                 shape = MaterialTheme.shapes.extraLarge,
                 color = glassDialogContainerColor(),
@@ -621,10 +625,10 @@ fun EntryEditorSheet(
                     Text("选择时间", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     TimePicker(
                         state = timeState,
-                        modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp)
+                        modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = DialogSectionSpacing)
                     )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().padding(top = DialogSectionSpacing),
                         horizontalArrangement = Arrangement.End
                     ) {
                         Surface(

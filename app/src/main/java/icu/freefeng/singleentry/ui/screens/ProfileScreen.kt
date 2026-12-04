@@ -17,10 +17,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,6 +43,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PinDrop
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -84,7 +84,9 @@ import androidx.lifecycle.Lifecycle
 import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.ui.LedgerPanelCorner
 import icu.freefeng.singleentry.ui.GlassAlertDialog
+import icu.freefeng.singleentry.ui.DialogSectionSpacing
 import icu.freefeng.singleentry.ui.GlassDialogWindowEffect
+import icu.freefeng.singleentry.ui.glassDialogContainerColor
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import icu.freefeng.singleentry.DataTransferState
@@ -102,10 +104,14 @@ import icu.freefeng.singleentry.data.ProblemIssueDraft
 import icu.freefeng.singleentry.data.RecycleBinEntry
 import icu.freefeng.singleentry.data.SharedBillRecord
 import icu.freefeng.singleentry.ui.LocalLayoutScale
+import icu.freefeng.singleentry.ui.ledgerPageGutter
 import icu.freefeng.singleentry.ui.SubpageBackHandler
 import icu.freefeng.singleentry.ui.SubpageTransitionHost
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.ui.subpageOrigin
+import icu.freefeng.singleentry.ui.glassDialogFieldColors
+import icu.freefeng.singleentry.ui.softCardShadow
+import icu.freefeng.singleentry.ui.ledgerModuleShadow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -143,7 +149,6 @@ fun ProfileScreen(
     onSavePlace: (Place) -> Unit,
     onDeletePlace: (Place) -> Unit,
     onPreferencesChanged: (AppPreferences) -> Unit,
-    onNavigateLedgerDay: (Long) -> Unit,
     onCheckUpdates: () -> Unit,
     onBackup: () -> Unit,
     onImportBackup: (Uri) -> Unit,
@@ -222,10 +227,8 @@ fun ProfileScreen(
             ProfilePage.BUDGET -> BudgetManagementScreen(entries, preferences, backHome, onPreferencesChanged)
             ProfilePage.PERSONALIZATION -> PersonalizationScreen(preferences, backHome, onPreferencesChanged)
             ProfilePage.MORE -> MoreFeaturesScreen(
-                entries = entries,
                 preferences = preferences,
                 onPreferencesChanged = onPreferencesChanged,
-                onNavigateLedgerDay = onNavigateLedgerDay,
                 state = moreFeatureState,
                 onBack = backHome,
                 onPreview = onPreviewMoreFeature,
@@ -300,6 +303,7 @@ private fun ProfileHome(
     onOpenAbout: () -> Unit
 ) {
     val scale = LocalLayoutScale.current
+    val pageGutter = ledgerPageGutter()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -333,9 +337,9 @@ private fun ProfileHome(
         Text(
             text = "我",
             modifier = Modifier.padding(
-                start = 18.dp * scale,
+                start = pageGutter,
                 top = 16.dp * scale,
-                end = 18.dp * scale,
+                end = pageGutter,
                 bottom = 10.dp * scale
             ),
             style = MaterialTheme.typography.headlineMedium,
@@ -344,12 +348,13 @@ private fun ProfileHome(
     }) { topInset ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(maxTravel = 56.dp),
-            contentPadding = PaddingValues(18.dp * scale, topInset + 2.dp * scale, 18.dp * scale, 120.dp),
+            contentPadding = PaddingValues(pageGutter, topInset + 2.dp * scale, pageGutter, 120.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp * scale)
         ) {
         item {
             Card(
-                modifier = Modifier.fillMaxWidth().clickable { editProfile = true },
+                modifier = Modifier.fillMaxWidth().ledgerModuleShadow(MaterialTheme.shapes.large)
+                    .clickable { editProfile = true },
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
             ) {
@@ -505,7 +510,6 @@ private fun rememberProfileBitmap(uriText: String): androidx.compose.runtime.Sta
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProfileEditorDialog(
     preferences: AppPreferences,
@@ -539,7 +543,7 @@ private fun ProfileEditorDialog(
         onDismissRequest = { finishDialog(onDismiss) },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        GlassDialogWindowEffect(nativeDepthBlur = false)
+        GlassDialogWindowEffect()
         LaunchedEffect(Unit) { appeared = true }
         val progress by animateFloatAsState(
             targetValue = if (appeared && !closing) 1f else 0f,
@@ -565,92 +569,112 @@ private fun ProfileEditorDialog(
                     .fillMaxWidth()
                     .widthIn(max = 420.dp)
                     .graphicsLayer {
-                        alpha = progress
                         scaleX = 0.975f + 0.025f * progress
                         scaleY = 0.975f + 0.025f * progress
                         translationY = (1f - progress) * 10.dp.toPx()
                     },
                 shape = MaterialTheme.shapes.extraLarge,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+                color = glassDialogContainerColor(),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.13f)),
                 shadowElevation = 10.dp,
             ) {
                 Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState())
+                    modifier = Modifier.graphicsLayer { alpha = progress }
                         .padding(horizontal = 20.dp, vertical = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(DialogSectionSpacing),
                 ) {
                     Text("编辑名片", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(
-                        "内置头像",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth().selectableGroup(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Column(
+                        modifier = Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(DialogSectionSpacing),
                     ) {
-                        builtInAvatars.forEachIndexed { index, drawable ->
-                            val selected = avatar == index && (clearPhoto || preferences.profileImageUri.isBlank())
-                            Surface(
-                                modifier = Modifier.size(48.dp).selectable(
-                                    selected = selected,
-                                    enabled = !closing,
-                                    role = Role.RadioButton,
-                                    onClick = {
-                                        avatar = index
-                                        clearPhoto = true
+                        Text(
+                            "内置头像",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(Modifier.fillMaxWidth().selectableGroup()) {
+                            builtInAvatars.forEachIndexed { index, drawable ->
+                                val selected = avatar == index && (clearPhoto || preferences.profileImageUri.isBlank())
+                                Box(
+                                    modifier = Modifier.weight(1f)
+                                        .height(48.dp)
+                                        .selectable(
+                                            selected = selected,
+                                            enabled = !closing,
+                                            role = Role.RadioButton,
+                                            onClick = {
+                                                avatar = index
+                                                clearPhoto = true
+                                            }
+                                        )
+                                        .padding(horizontal = 3.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Surface(
+                                        modifier = Modifier.widthIn(max = 48.dp).aspectRatio(1f),
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(
+                                            if (selected) 2.5.dp else 1.dp,
+                                            if (selected) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.16f),
+                                        ),
+                                        shadowElevation = if (selected) 2.dp else 0.dp,
+                                    ) {
+                                        Image(
+                                            painter = painterResource(drawable),
+                                            contentDescription = "内置头像 ${index + 1}",
+                                            modifier = Modifier.fillMaxSize().clip(CircleShape),
+                                            contentScale = ContentScale.Crop,
+                                        )
                                     }
-                                ),
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(
-                                    if (selected) 2.5.dp else 1.dp,
-                                    if (selected) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.16f),
-                                ),
-                                shadowElevation = if (selected) 2.dp else 0.dp,
-                            ) {
-                                Image(
-                                    painter = painterResource(drawable),
-                                    contentDescription = "内置头像 ${index + 1}",
-                                    modifier = Modifier.fillMaxSize().clip(CircleShape),
-                                    contentScale = ContentScale.Crop,
-                                )
+                                }
                             }
                         }
+                        OutlinedTextField(
+                            colors = glassDialogFieldColors(),
+                            value = name,
+                            onValueChange = { if (it.length <= 16) name = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("昵称") },
+                            singleLine = true,
+                            shape = LedgerControlShape,
+                        )
                     }
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { if (it.length <= 16) name = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("昵称") },
-                        singleLine = true,
-                        shape = LedgerControlShape,
-                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TextButton(enabled = !closing, onClick = { finishDialog(onDismiss) }) {
                             Text("取消")
                         }
-                        TextButton(
-                            enabled = name.isNotBlank() && !closing,
-                            onClick = {
-                                finishDialog {
-                                    onSave(
-                                        preferences.copy(
-                                            profileName = name.trim(),
-                                            profileAvatar = avatar,
-                                            profileImageUri = if (clearPhoto) "" else preferences.profileImageUri,
+                        val saveEnabled = name.isNotBlank() && !closing
+                        val colors = MaterialTheme.colorScheme
+                        Surface(
+                            modifier = if (saveEnabled) Modifier.softCardShadow(LedgerControlShape) else Modifier,
+                            shape = LedgerControlShape,
+                            color = if (saveEnabled) colors.primaryContainer
+                                else colors.surfaceVariant.copy(alpha = 0.55f),
+                        ) {
+                            TextButton(
+                                enabled = saveEnabled,
+                                shape = LedgerControlShape,
+                                colors = ButtonDefaults.textButtonColors(contentColor = colors.onPrimaryContainer),
+                                onClick = {
+                                    finishDialog {
+                                        onSave(
+                                            preferences.copy(
+                                                profileName = name.trim(),
+                                                profileAvatar = avatar,
+                                                profileImageUri = if (clearPhoto) "" else preferences.profileImageUri,
+                                            )
                                         )
-                                    )
-                                }
-                            },
-                        ) { Text("保存") }
+                                    }
+                                },
+                            ) { Text("保存") }
+                        }
                     }
                 }
             }
@@ -666,7 +690,7 @@ fun SectionTitle(text: String) {
 @Composable
 fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().ledgerModuleShadow(MaterialTheme.shapes.large),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) { Column(content = content) }

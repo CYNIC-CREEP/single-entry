@@ -63,6 +63,10 @@ object DataTransferManager {
         val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { reader ->
             reader.readText().also { if (it.length > 10_000_000) error("备份文件过大") }
         } ?: error("无法读取选择的文件")
+        return decodeBackup(text)
+    }
+
+    internal fun decodeBackup(text: String): BackupData {
         val root = JSONObject(text)
         if (root.optInt("formatVersion", 0) !in 1..1) error("不支持的备份版本")
         val places = root.getJSONArray("places").toObjectList { json ->
@@ -86,16 +90,17 @@ object DataTransferManager {
                 placeName = if (json.isNull("placeName")) null else json.getString("placeName"),
                 note = json.optString("note", ""),
                 timestamp = json.getLong("timestamp"),
-                singleLevelCategory = json.optString("singleLevelCategory").takeIf { it.isNotBlank() },
+                singleLevelCategory = json.optString("singleLevelCategory")
+                    .takeIf { !json.isNull("singleLevelCategory") && it.isNotBlank() },
                 multiLevelCategory = json.optString("multiLevelCategory")
-                    .takeIf { it.isNotBlank() }
+                    .takeIf { !json.isNull("multiLevelCategory") && it.isNotBlank() }
                     ?.let(::canonicalMultiExpenseCategory),
                 multiLevelCategories = json.optJSONArray("multiLevelCategories").toStringList()
                     .map(::canonicalMultiExpenseCategory)
                     .distinct(),
                 routeOrigin = json.optString("routeOrigin").takeIf { it.isNotBlank() && it != "null" },
                 routeDestination = json.optString("routeDestination").takeIf { it.isNotBlank() && it != "null" }
-            )
+            ).withMultiExpenseTags()
         }
         val settings = root.optJSONObject("preferences") ?: JSONObject()
         val sizeSchemaVersion = settings.optInt("continuousSizeSchemaVersion", 1)
@@ -143,12 +148,6 @@ object DataTransferManager {
                     }
                 }.orEmpty(),
                 hideEntryMarkers = settings.optBoolean("hideEntryMarkers", false),
-                expenseCategoryOrder = settings.optJSONArray("expenseCategoryOrder").toStringList(),
-                incomeSourceOrder = settings.optJSONArray("incomeSourceOrder").toStringList(),
-                hiddenExpenseCategories = settings.optJSONArray("hiddenExpenseCategories").toStringList().toSet(),
-                hiddenIncomeSources = settings.optJSONArray("hiddenIncomeSources").toStringList().toSet(),
-                markerStyle = settings.optInt("markerStyle", 1).coerceIn(0, 1),
-                multiLevelExpenseEnabled = settings.optBoolean("multiLevelExpenseEnabled", false),
                 multiTagSelectionEnabled = settings.optBoolean("multiTagSelectionEnabled", false),
                 multiExpenseGroupOrder = settings.optJSONArray("multiExpenseGroupOrder").toStringList(),
                 hiddenMultiExpenseGroups = settings.optJSONArray("hiddenMultiExpenseGroups").toStringList().toSet(),
@@ -230,12 +229,6 @@ object DataTransferManager {
             put("mergeSimilarStatistics", preferences.mergeSimilarStatistics)
             put("mergeExcludedEntryIds", JSONArray(preferences.mergeExcludedEntryIds.toList()))
             put("hideEntryMarkers", preferences.hideEntryMarkers)
-            put("expenseCategoryOrder", JSONArray(preferences.expenseCategoryOrder))
-            put("incomeSourceOrder", JSONArray(preferences.incomeSourceOrder))
-            put("hiddenExpenseCategories", JSONArray(preferences.hiddenExpenseCategories.toList()))
-            put("hiddenIncomeSources", JSONArray(preferences.hiddenIncomeSources.toList()))
-            put("markerStyle", preferences.markerStyle.coerceIn(0, 1))
-            put("multiLevelExpenseEnabled", preferences.multiLevelExpenseEnabled)
             put("multiTagSelectionEnabled", preferences.multiTagSelectionEnabled)
             put("multiExpenseGroupOrder", JSONArray(preferences.multiExpenseGroupOrder))
             put("hiddenMultiExpenseGroups", JSONArray(preferences.hiddenMultiExpenseGroups.toList()))

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -40,9 +39,11 @@ import icu.freefeng.singleentry.data.assistantTagOptions
 import icu.freefeng.singleentry.data.findAssistantRelabelCandidates
 import icu.freefeng.singleentry.data.markerLabelOf
 import icu.freefeng.singleentry.data.normalizeAssistantText
+import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.ui.dateTitle
 import icu.freefeng.singleentry.ui.formatMoney
+import icu.freefeng.singleentry.ui.glassDialogFieldColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -82,10 +83,13 @@ internal fun AssistantRelabelDialog(
     val matchingNameIsAmbiguous = request.requestedTag?.let { tag ->
         choices.count { normalizeAssistantText(it.label) == normalizeAssistantText(tag) } > 1
     } == true
-    val canConfirm = !asking && current != null && proposed != null && proposed.id != assistantExistingTag(current)
+    val entryChanged = current != null && entries.firstOrNull { it.id == current.id } != current
+    val canConfirm = !asking && !entryChanged && current != null && proposed != null &&
+        proposed.id != assistantExistingTag(current)
 
-    AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = onDismiss,
+        scrollText = true,
         shape = MaterialTheme.shapes.extraLarge,
         title = { Text(if (current == null) "要改哪笔账目？" else "预览标签修改") },
         text = {
@@ -95,22 +99,25 @@ internal fun AssistantRelabelDialog(
                         Text("没找到符合范围的账目。试试换个日期或项目名称 🍊")
                     } else {
                         OutlinedTextField(
+                            colors = glassDialogFieldColors(),
                             value = entryFilter,
                             onValueChange = { entryFilter = it.take(80) },
                             modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text("搜项目名称") },
+                            placeholder = { Text("搜项目或店铺") },
                             shape = LedgerControlShape,
                             singleLine = true
                         )
                         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 225.dp)) {
+                            val keyword = normalizeAssistantText(entryFilter)
                             items(snapshot.rows.filter {
-                                normalizeAssistantText(it.title).contains(normalizeAssistantText(entryFilter))
+                                keyword in normalizeAssistantText(it.title) ||
+                                    keyword in normalizeAssistantText(it.placeName.orEmpty())
                             }.take(40), key = LedgerEntry::id) { candidate ->
                                 AssistantRelabelRow(
                                     title = candidate.title,
-                                    subtitle = "${dateTitle(candidate.timestamp)} · ${markerLabelOf(candidate).orEmpty()}",
-                                    end = if (candidate.type == EntryType.INCOME) "+¥${formatMoney(candidate.amountCents)}"
-                                    else "−¥${formatMoney(candidate.amountCents)}",
+                                    subtitle = listOfNotNull(dateTitle(candidate.timestamp), candidate.placeName?.takeIf(String::isNotBlank),
+                                        markerLabelOf(candidate)?.takeIf(String::isNotBlank)).joinToString(" · "),
+                                    end = relabelMoney(candidate),
                                     onClick = { entry = candidate }
                                 )
                             }
@@ -120,7 +127,10 @@ internal fun AssistantRelabelDialog(
                     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Text(current.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(dateTitle(current.timestamp), style = MaterialTheme.typography.bodySmall)
+                            Text("${dateTitle(current.timestamp)} · ${relabelMoney(current)}", style = MaterialTheme.typography.bodySmall)
+                            current.placeName?.takeIf(String::isNotBlank)?.let { place ->
+                                Text("已记店铺 $place", style = MaterialTheme.typography.bodySmall)
+                            }
                             Text(
                                 "原标签：${markerLabelOf(current).orEmpty().ifBlank { "未分类" }}",
                                 style = MaterialTheme.typography.bodySmall
@@ -135,7 +145,7 @@ internal fun AssistantRelabelDialog(
                     if (tagWasNotFound) {
                         val requested = requireNotNull(request.requestedTag)
                         Text(if (matchingNameIsAmbiguous) "有多个「$requested」，请按分类选一个。"
-                            else "现有标签里找不到「$requested」。")
+                            else "现有标签里找不到「$requested」喔。")
                         if (!matchingNameIsAmbiguous) {
                             TextButton(onClick = { onDraftFeedback(requested) }) { Text("写新增标签反馈") }
                         }
@@ -159,6 +169,7 @@ internal fun AssistantRelabelDialog(
                     }
                     if (selectTag) {
                         OutlinedTextField(
+                            colors = glassDialogFieldColors(),
                             value = tagFilter,
                             onValueChange = { tagFilter = it.take(80) },
                             modifier = Modifier.fillMaxWidth(),
@@ -181,6 +192,7 @@ internal fun AssistantRelabelDialog(
                     }
                     if (showDescription) {
                         OutlinedTextField(
+                            colors = glassDialogFieldColors(),
                             value = description,
                             onValueChange = { description = it.take(160) },
                             modifier = Modifier.fillMaxWidth(),
@@ -212,7 +224,9 @@ internal fun AssistantRelabelDialog(
                         }) { Text(if (asking) "推荐中…" else "发送描述") }
                     }
                 }
-                if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
+                if (entryChanged) {
+                    Text("这笔账刚有变化，重新打开后再选吧。", style = MaterialTheme.typography.bodySmall)
+                } else if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = {
@@ -234,6 +248,11 @@ internal fun AssistantRelabelDialog(
             }
         }
     )
+}
+
+private fun relabelMoney(entry: LedgerEntry): String {
+    val sign = if (entry.type == EntryType.INCOME) "+" else "−"
+    return "$sign¥${formatMoney(entry.amountCents)}"
 }
 
 @Composable

@@ -20,13 +20,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
-import androidx.compose.material.icons.rounded.ChangeHistory
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -45,13 +44,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.ProblemUploadState
 import icu.freefeng.singleentry.data.ProblemIssueDraft
+import icu.freefeng.singleentry.ui.DialogSectionSpacing
 import icu.freefeng.singleentry.ui.GlassAlertDialog
+import icu.freefeng.singleentry.ui.glassDialogOutlineColor
+import icu.freefeng.singleentry.ui.glassDialogFieldColors
 
 private data class IssueEditor(
     val id: Int,
@@ -86,37 +90,36 @@ fun ProblemFeedbackDialog(
     GlassAlertDialog(
         onDismissRequest = { if (!uploading) onDismiss() },
         modifier = Modifier.heightIn(max = 760.dp),
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (showHistory) {
-                    IconButton(onClick = { showHistory = false }) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回反馈问题")
-                    }
-                    Text("历史反馈", modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold)
-                } else {
+        sectionSpacing = if (showHistory) DialogSectionSpacing else 8.dp,
+        titleSpacing = 2.dp,
+        title = if (showHistory) null else {
+            {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("反馈问题", modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold)
-                    IconButton(enabled = !uploading, onClick = { showHistory = true }) {
-                        Icon(Icons.Rounded.ChangeHistory, "查看历史反馈")
+                    IconButton(
+                        enabled = !uploading,
+                        onClick = { showHistory = true },
+                        modifier = Modifier.semantics { contentDescription = "查看历史反馈" }
+                    ) {
+                        RoundedTriangleIcon(
+                            modifier = Modifier.size(24.dp),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            filled = false
+                        )
                     }
                 }
             }
         },
         text = {
             if (showHistory) {
-                ProblemFeedbackHistoryPage()
+                ProblemFeedbackHistoryPage(onBack = { showHistory = false })
             } else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                when (state) {
-                    is ProblemUploadState.Error -> Text(
+                if (state is ProblemUploadState.Error) {
+                    Text(
                         state.message,
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall
                     )
-                    is ProblemUploadState.Success -> Text(
-                        state.message,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    else -> Unit
                 }
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 500.dp),
@@ -153,6 +156,7 @@ fun ProblemFeedbackDialog(
                             }
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 OutlinedTextField(
+                                    colors = glassDialogFieldColors(),
                                     value = issue.text,
                                     onValueChange = { value -> issues[index] = issue.copy(text = value.take(2_000)) },
                                     modifier = Modifier.fillMaxWidth(),
@@ -195,30 +199,23 @@ fun ProblemFeedbackDialog(
                         }
                     }
                     item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            OutlinedButton(
-                                enabled = !uploading && issues.size < 20,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
-                                ),
-                                shape = LedgerControlShape,
-                                onClick = {
-                                    issues += IssueEditor(nextId)
-                                    nextId++
-                                }
-                            ) {
-                                Text(
-                                    "另一个问题",
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
+                        OutlinedButton(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            enabled = !uploading && issues.size < 20,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            border = BorderStroke(1.dp, glassDialogOutlineColor()),
+                            shape = LedgerControlShape,
+                            onClick = {
+                                issues += IssueEditor(nextId)
+                                nextId++
                             }
+                        ) {
+                            Text(
+                                "另一个问题",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
                         }
                     }
                 }
@@ -231,7 +228,7 @@ fun ProblemFeedbackDialog(
             TextButton(
                 enabled = !uploading,
                 onClick = {
-                    if (state is ProblemUploadState.Success) {
+                    if (state == ProblemUploadState.Success) {
                         onDismissState()
                         onDismiss()
                     } else {
@@ -241,7 +238,7 @@ fun ProblemFeedbackDialog(
                 }
             ) {
                 if (uploading) CircularProgressIndicator(modifier = Modifier.padding(5.dp), strokeWidth = 2.dp)
-                else Text(if (state is ProblemUploadState.Success) "完成" else "上传")
+                else Text(if (state == ProblemUploadState.Success) "完成" else "上传")
             }
             }
         },

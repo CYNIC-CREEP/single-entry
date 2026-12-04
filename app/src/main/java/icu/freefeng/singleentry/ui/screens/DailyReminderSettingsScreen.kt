@@ -2,7 +2,6 @@ package icu.freefeng.singleentry.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +17,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
 import icu.freefeng.singleentry.ui.plus
+import icu.freefeng.singleentry.ui.ledgerPagePadding
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,7 +63,7 @@ internal fun DailyReminderSettingsScreen(
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 120.dp) + padding,
+            contentPadding = ledgerPagePadding(top = 8.dp, bottom = 120.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {

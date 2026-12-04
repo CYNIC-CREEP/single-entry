@@ -10,9 +10,9 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 class BottomLensGeometryTest {
-    private val bar = Size(176f, 56f)
-    private val leftSlot = Rect(4f, 4f, 88f, 52f)
-    private val rightSlot = Rect(88f, 4f, 172f, 52f)
+    private val bar = Size(144f, 56f)
+    private val leftSlot = Rect(4f, 4f, 72f, 52f)
+    private val rightSlot = Rect(72f, 4f, 140f, 52f)
 
     private fun lens(slot: Rect, pressure: Float, density: Float = 1f, x: Float = slot.center.x): Rect {
         val size = Size(bar.width * density, bar.height * density)
@@ -93,7 +93,7 @@ class BottomLensGeometryTest {
     @Test
     fun growthKeepsTheSameProportionsWhenDensityDoubles() {
         val result = lens(leftSlot, 0.9f, x = bar.width / 2f)
-        val doubled = lens(Rect(8f, 8f, 176f, 104f), 0.9f, density = 2f, x = bar.width)
+        val doubled = lens(Rect(8f, 8f, 144f, 104f), 0.9f, density = 2f, x = bar.width)
         assertEquals(result.width * 2, doubled.width, 0.001f)
         assertEquals(result.height * 2, doubled.height, 0.001f)
     }
@@ -117,8 +117,8 @@ class BottomLensGeometryTest {
         val right = rightSlot
         val ltr = mapOf(RootTab.HOME to left, RootTab.PROFILE to right)
         val rtl = mapOf(RootTab.HOME to right, RootTab.PROFILE to left)
-        val drag = bottomBarDragCenter(ltr, right.center.x, -48f)
-        assertEquals(82f, drag, 0f)
+        val drag = bottomBarDragCenter(ltr, right.center.x, -40f)
+        assertEquals(66f, drag, 0f)
         assertEquals(drag, lens(left, 1f, x = drag).center.x, 0.001f)
         assertEquals(RootTab.HOME, bottomBarTargetAt(ltr, drag))
         val leftEnd = bottomBarDragCenter(ltr, right.center.x, -500f)

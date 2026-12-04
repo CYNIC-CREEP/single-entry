@@ -15,11 +15,7 @@ class CategoryMarkerArtTest {
     fun frequentlySeenRedrawsAndFallbacksResolveToObjectSilhouettes() {
         val samples = listOf(
             Triple("meals", "家常餐", "home_meal"),
-            Triple("meals", "麻辣烫", "malatang"),
-            Triple("groceries", "方便面", "noodle_cup"),
-            Triple("groceries", "米线", "dry_noodle"),
-            Triple("groceries", "其他用品", "other_use"),
-            Triple("home_daily", "其他用品", "other_use")
+            Triple("meals", "麻辣烫", "malatang")
         )
         val refined = allMultiExpenseItems.associate { item ->
             item.id to refinedCategoryMarkerKind(multiLeafIconKindFor(item))
@@ -27,17 +23,30 @@ class CategoryMarkerArtTest {
         for ((group, label, painter) in samples) {
             assertEquals(label, painter, refined[MultiExpenseItem(group, label).id])
         }
-        val miscellaneousGroup = requireNotNull(multiExpenseGroupOf("misc"))
-        assertEquals("misc_flower", refinedCategoryMarkerKind(miscellaneousGroup.iconKind))
     }
 
     @Test
-    fun preferredSilhouettesKeepTheirOwnOriginalPainter() {
+    fun miscellaneousGroupAndEveryLeafResolveToIndependentColoredIllustrations() {
+        val group = requireNotNull(multiExpenseGroupOf("misc"))
+        val leafKinds = group.items.map(::multiLeafIconKindFor)
+        assertEquals(14, leafKinds.size)
+        assertEquals(14, leafKinds.toSet().size)
+        assertEquals(miscIllustrationKinds.keys + "办证费", group.items.map { it.label }.toSet())
+        (leafKinds + "misc_group").forEach { kind ->
+            assertTrue(kind, kind in illustratedCategoryMarkerKinds)
+            assertTrue(kind, (miscIllustrations + serviceIllustrations).getValue(kind).any { it.fill.alpha == 1f })
+        }
+        assertEquals("misc_item_parcel_locker", multiLeafIconKindFor(MultiExpenseItem("misc", "快递保管")))
+        assertEquals("misc_item_parcel_locker", multiLeafIconKindFor(MultiExpenseItem("misc", "快递保管费")))
+    }
+
+    @Test
+    fun preferredSilhouettesRetainDedicatedPainters() {
         val preferred = listOf(
             Triple("meals", "薯条", "fries"),
             Triple("meals", "切饼", "cut_cake"),
-            Triple("drinks", "奶茶", "cup"),
-            Triple("housing", "电费", "electric_fee")
+            Triple("drinks", "奶茶", "drink_milk_tea"),
+            Triple("housing", "电费", "housing_item_electric_meter")
         )
         for ((group, label, expectedKind) in preferred) {
             val kind = multiLeafIconKindFor(MultiExpenseItem(group, label))

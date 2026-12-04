@@ -47,10 +47,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import icu.freefeng.singleentry.LedgerAssistantViewModel
 import icu.freefeng.singleentry.data.*
+import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.ui.SubpageBackHandler
 import icu.freefeng.singleentry.ui.formatMoney
 import icu.freefeng.singleentry.ui.rememberRootMotionEnabled
+import icu.freefeng.singleentry.ui.glassDialogFieldColors
+import icu.freefeng.singleentry.ui.ledgerModuleShadow
+import icu.freefeng.singleentry.ui.ledgerPagePadding
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -58,9 +62,10 @@ import java.util.Locale
 internal fun AssistantRelatedEntries(evidence: AssistantLedgerEvidence, initiallyExpanded: Boolean) {
     val entries = evidence.entries
     var expanded by rememberSaveable { mutableStateOf(initiallyExpanded) }
+    val shape = RoundedCornerShape(20.dp)
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth().ledgerModuleShadow(shape, strength = 0.68f),
+        shape = shape,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f))
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -243,7 +248,7 @@ internal fun AssistantSettingsScreen(onBack: () -> Unit) {
         }) { topInset ->
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = topInset + 8.dp, bottom = 24.dp),
+                contentPadding = ledgerPagePadding(top = topInset + 8.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (!assistant.modelSettingsReady) {
@@ -264,8 +269,15 @@ internal fun AssistantSettingsScreen(onBack: () -> Unit) {
                     }
                 } else {
                     item(key = "current-model") {
-                        AssistantPreferenceField("当前模型", selected?.model ?: "不使用模型", enabled = !assistant.busy) {
-                            choosingSavedModel = true
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AssistantPreferenceField("当前模型", selected?.model ?: "不使用模型", enabled = !assistant.busy) {
+                                choosingSavedModel = true
+                            }
+                            Text(
+                                "账目在手机上筛选。问到店铺或商品时，少量匹配名称会发给所选模型。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                     item(key = "thinking") {
@@ -322,7 +334,7 @@ internal fun AssistantSettingsScreen(onBack: () -> Unit) {
     }
     val toDelete = profiles.firstOrNull { it.id == deletionCandidate }
     if (toDelete != null) {
-        AlertDialog(
+        GlassAlertDialog(
             onDismissRequest = { deletionCandidate = null },
             title = { Text("删除模型？") },
             text = { Text(toDelete.model) },
@@ -606,7 +618,7 @@ private fun ModelIdPickerSheet(ids: List<String>, selected: String, onDismiss: (
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("选择模型", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), shape = LedgerControlShape,
-                label = { Text("搜索模型") }, singleLine = true)
+                label = { Text("搜索模型") }, singleLine = true, colors = glassDialogFieldColors())
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
                 items(ids.filter { it.contains(search, ignoreCase = true) }, key = { it }) { id ->
                     TextButton(onClick = { onSelect(id) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {

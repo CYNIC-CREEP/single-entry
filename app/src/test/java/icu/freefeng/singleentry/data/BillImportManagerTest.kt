@@ -35,7 +35,9 @@ class BillImportManagerTest {
         assertEquals(19_50L, preview.entries.filter { it.type == EntryType.INCOME }.sumOf { it.amountCents })
         assertEquals(223_11L, preview.entries.filter { it.type == EntryType.EXPENSE }.sumOf { it.amountCents })
         assertEquals(26_60L, preview.entries.first { it.title == "螺蛳粉" }.amountCents)
-        assertEquals("token", preview.entries.first { "chatgpt" in it.title }.category)
+        val apiExpense = preview.entries.first { "chatgpt" in it.title }
+        assertTrue(apiExpense.category.startsWith("multi:subscriptions:"))
+        assertEquals(listOf(apiExpense.category), apiExpense.multiLevelCategories)
         assertEquals("lottery", preview.entries.first { it.type == EntryType.INCOME }.incomeSource)
         val days = preview.entries.map {
             Instant.ofEpochMilli(it.timestamp).atZone(ZoneId.systemDefault()).dayOfMonth

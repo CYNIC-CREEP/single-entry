@@ -98,7 +98,7 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                     multiLevelCategories = decodeMultiCategories(cursor.nullableString("multi_level_categories")),
                     routeOrigin = cursor.nullableString("route_origin"),
                     routeDestination = cursor.nullableString("route_destination")
-                ).withCurrentBookSubscriptionCategory()
+                ).withMultiExpenseTags()
             }
         }
         return result
@@ -120,7 +120,8 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
         return result
     }
 
-    fun saveEntry(entry: LedgerEntry): Long {
+    fun saveEntry(value: LedgerEntry): Long {
+        val entry = value.withMultiExpenseTags()
         val values = ContentValues().apply {
             put("title", entry.title.trim())
             put("amount_cents", entry.amountCents)
@@ -206,7 +207,7 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                         multiLevelCategories = decodeMultiCategories(cursor.nullableString("multi_level_categories")),
                         routeOrigin = cursor.nullableString("route_origin"),
                         routeDestination = cursor.nullableString("route_destination")
-                    ).withCurrentBookSubscriptionCategory()
+                    ).withMultiExpenseTags()
                 )
             }
         }
@@ -292,45 +293,6 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
         }
     }
 
-    fun migrateLegacyEntryCategories() {
-        allEntries().asSequence()
-            .filter { it.type == EntryType.EXPENSE && it.category in setOf("food", "daily", "fun") }
-            .forEach { entry ->
-                val detected = EntryClassifier.classifyExpense("${entry.title} ${entry.note}")
-                val migrated = when (entry.category) {
-                    "food" -> if (detected == "drink") "drink" else "meal"
-                    "daily" -> if (detected == "skincare") "skincare" else "daily"
-                    "fun" -> if (detected == "travel") "travel" else "fun"
-                    else -> entry.category
-                }
-                if (migrated != entry.category) saveEntry(entry.copy(category = migrated))
-            }
-    }
-
-    /**
-     * Re-runs the current high-confidence classifier for a one-time app migration.
-     * The caller records a migration version so later manual choices stay intact.
-     */
-    fun reclassifyRecognizedExpenseCategories(): Int {
-        val updates = allEntries().mapNotNull { entry ->
-            if (entry.type != EntryType.EXPENSE) return@mapNotNull null
-            val detected = EntryClassifier.classifyExpense("${entry.title} ${entry.note}")
-            detected.takeIf { it != "other" && it != entry.category }?.let { entry.id to it }
-        }
-        if (updates.isEmpty()) return 0
-        writableDatabase.transaction {
-            updates.forEach { (id, category) ->
-                update(
-                    "ledger_entries",
-                    ContentValues().apply { put("category", category) },
-                    "id = ?",
-                    arrayOf(id.toString())
-                )
-            }
-        }
-        return updates.size
-    }
-
     fun clearEntries() {
         writableDatabase.delete("ledger_entries", null, null)
     }
@@ -350,7 +312,8 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                     put("aliases", encodePlaceAliases(place.aliases))
                 })
             }
-            entries.forEach { entry ->
+            entries.forEach { item ->
+                val entry = item.withMultiExpenseTags()
                 insertOrThrow("ledger_entries", null, ContentValues().apply {
                     put("id", entry.id)
                     put("title", entry.title)
@@ -370,41 +333,6 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
                 })
             }
         }
-    }
-
-    /** Switches the active category namespace without losing either choice. */
-    fun switchExpenseCategoryMode(enableMultiLevel: Boolean): Int {
-        val updates = allEntries().mapNotNull { entry ->
-            if (entry.type != EntryType.EXPENSE) return@mapNotNull null
-            val text = "${entry.title} ${entry.note}"
-            if (enableMultiLevel) {
-                val single = entry.singleLevelCategory
-                    ?: entry.category.takeUnless(::isMultiExpenseCategory)
-                    ?: EntryClassifier.classifyExpense(text)
-                val multi = entry.multiLevelCategory?.takeIf(::isMultiExpenseCategory)
-                    ?: classifyMultiExpense(text)
-                    ?: singleCategoryToMultiExpense(single)
-                val categories = entry.multiLevelCategories
-                    .filter(::isMultiExpenseCategory)
-                    .takeIf { multi in it }
-                    ?: listOf(multi)
-                entry.copy(
-                    category = multi,
-                    singleLevelCategory = single,
-                    multiLevelCategory = multi,
-                    multiLevelCategories = categories
-                )
-            } else {
-                val multi = entry.multiLevelCategory
-                    ?: entry.category.takeIf(::isMultiExpenseCategory)
-                val single = entry.singleLevelCategory?.takeUnless(::isMultiExpenseCategory)
-                    ?: EntryClassifier.classifyExpense(text)
-                entry.copy(category = single, singleLevelCategory = single, multiLevelCategory = multi)
-            }.takeIf { switched -> switched != entry }
-        }
-        if (updates.isEmpty()) return 0
-        writableDatabase.transaction { updates.forEach(::saveEntry) }
-        return updates.size
     }
 
     companion object {

@@ -45,6 +45,7 @@ import icu.freefeng.singleentry.data.canonicalPlaceKey
 import icu.freefeng.singleentry.ui.GlassDialogWindowEffect
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.ui.glassDialogContainerColor
+import icu.freefeng.singleentry.ui.glassDialogFieldColors
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import java.nio.charset.Charset
@@ -88,7 +89,7 @@ fun PlacePickerDialog(
     }
 
     Dialog(onDismissRequest = onDismiss) {
-        GlassDialogWindowEffect(nativeDepthBlur = true)
+        GlassDialogWindowEffect(dimBackground = true)
         Card(
             modifier = Modifier.fillMaxWidth().fillMaxHeight(0.86f),
             shape = MaterialTheme.shapes.extraLarge,
@@ -103,6 +104,7 @@ fun PlacePickerDialog(
                     TextButton(onClick = onDismiss) { Text("关闭") }
                 }
                 OutlinedTextField(
+                    colors = glassDialogFieldColors(),
                     value = query,
                     onValueChange = { query = it.take(30) },
                     modifier = Modifier.fillMaxWidth().padding(top = 10.dp, end = 8.dp),
@@ -130,7 +132,7 @@ fun PlacePickerDialog(
                 Box(Modifier.fillMaxSize().padding(top = 6.dp)) {
                     if (filtered.isEmpty()) {
                         Box(Modifier.fillMaxSize().padding(end = 30.dp), contentAlignment = Alignment.Center) {
-                            Text("没有找到匹配的地点", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("没有找到匹配的地点喔。", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     } else {
                         LazyColumn(

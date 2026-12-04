@@ -34,8 +34,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.AddCircleOutline
@@ -85,6 +83,10 @@ import icu.freefeng.singleentry.data.canonicalPlaceKey
 import icu.freefeng.singleentry.data.findPlaceNameConflict
 import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
+import icu.freefeng.singleentry.ui.glassDialogFieldColors
+import icu.freefeng.singleentry.ui.ledgerModuleShadow
+import icu.freefeng.singleentry.ui.ledgerPageGutter
+import icu.freefeng.singleentry.ui.ledgerPagePadding
 import java.text.Collator
 import java.util.Locale
 import kotlinx.coroutines.launch
@@ -126,6 +128,7 @@ fun PlaceManagerScreen(
     var showCatalog by remember { mutableStateOf(false) }
     var selectedPlace by remember { mutableStateOf<Place?>(null) }
     var editingPlaceEntry by remember { mutableStateOf<LedgerEntry?>(null) }
+    var activePlaceSwipeId by remember { mutableStateOf<Long?>(null) }
     var alphabeticalOrder by rememberSaveable { mutableStateOf(true) }
     val visibleKinds = remember {
         listOf(PlaceKind.RESTAURANT, PlaceKind.TEA_DRINK, PlaceKind.SUPERMARKET, PlaceKind.BAKERY, PlaceKind.OTHER)
@@ -253,16 +256,16 @@ fun PlaceManagerScreen(
                                 state = listState,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(horizontal = 18.dp)
                                     .elasticVerticalOverscroll(),
-                                contentPadding = PaddingValues(bottom = bottomClearance - navigationBottom),
+                                contentPadding = ledgerPagePadding(bottom = bottomClearance - navigationBottom),
                                 verticalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
                                 if (group.isEmpty()) {
                                     item {
+                                        val shape = RoundedCornerShape(24.dp)
                                         Card(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            shape = RoundedCornerShape(24.dp),
+                                            modifier = Modifier.fillMaxWidth().ledgerModuleShadow(shape),
+                                            shape = shape,
                                             colors = CardDefaults.cardColors(containerColor = placeCardColor(0.18f))
                                         ) {
                                             Column(
@@ -271,7 +274,6 @@ fun PlaceManagerScreen(
                                             ) {
                                                 PlaceKindIcon(kind, Modifier.size(42.dp))
                                                 Text("还没有${kind.label}地点", fontWeight = FontWeight.Bold)
-                                                Text("左右滑动可切换地点类型", color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 Button(onClick = { editing = null; newPlaceKind = kind; showEditor = true }, modifier = Modifier.padding(top = 14.dp)) {
                                                     Text("添加${kind.label}")
                                                 }
@@ -280,47 +282,25 @@ fun PlaceManagerScreen(
                                     }
                                 } else {
                                     items(group, key = { it.id }) { place ->
-                                        Card(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable { selectedPlace = place },
-                                            shape = RoundedCornerShape(17.dp),
-                                            colors = CardDefaults.cardColors(containerColor = placeCardColor())
-                                        ) {
-                                            Row(
-                                                Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.size(36.dp)) {
-                                                    Box(contentAlignment = Alignment.Center) { PlaceKindIcon(place.kind, Modifier.size(25.dp)) }
-                                                }
-                                                Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                                                    Text(place.name, fontWeight = FontWeight.SemiBold)
-                                                    if (place.aliases.isNotEmpty()) {
-                                                        Text(
-                                                            "别名：${place.aliases.joinToString("、")}",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            maxLines = 1
-                                                        )
-                                                    }
-                                                }
-                                                IconButton(
-                                                    onClick = { editing = place; showEditor = true },
-                                                    modifier = Modifier.size(40.dp)
-                                                ) {
-                                                    Icon(Icons.Rounded.Edit, "修改", modifier = Modifier.size(21.dp))
-                                                }
-                                                IconButton(onClick = { deleting = place }, modifier = Modifier.size(40.dp)) {
-                                                    Icon(
-                                                        Icons.Rounded.DeleteOutline,
-                                                        "删除",
-                                                        modifier = Modifier.size(21.dp),
-                                                        tint = MaterialTheme.colorScheme.error
-                                                    )
-                                                }
+                                        PlaceSwipeRow(
+                                            place = place,
+                                            containerColor = placeCardColor(),
+                                            active = page == pagerState.currentPage && activePlaceSwipeId == place.id,
+                                            onActivate = { activePlaceSwipeId = place.id },
+                                            onOpen = {
+                                                activePlaceSwipeId = null
+                                                selectedPlace = place
+                                            },
+                                            onEdit = {
+                                                activePlaceSwipeId = null
+                                                editing = place
+                                                showEditor = true
+                                            },
+                                            onRequestDelete = {
+                                                activePlaceSwipeId = null
+                                                deleting = place
                                             }
-                                        }
+                                        )
                                     }
                                 }
                             }
@@ -430,7 +410,7 @@ private fun PlaceTypeOverview(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .padding(horizontal = ledgerPageGutter(), vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         kinds.forEachIndexed { index, kind ->
@@ -543,6 +523,7 @@ private fun PlaceCatalogDialog(
         text = {
             Column {
                 OutlinedTextField(
+                    colors = glassDialogFieldColors(),
                     value = query,
                     onValueChange = { query = it.take(40) },
                     modifier = Modifier.fillMaxWidth(),
@@ -595,7 +576,7 @@ private fun PlaceCatalogDialog(
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     if (results.isEmpty()) {
-                        item { Text("没有找到，可以使用右下角 + 自定义添加", modifier = Modifier.padding(18.dp)) }
+                        item { Text("没有找到匹配的地点，可以用右下角的加号添加喔。", modifier = Modifier.padding(18.dp)) }
                     }
                     items(results, key = { "${it.kind.value}-${it.name}" }) { item ->
                         val key = canonicalPlaceKey(item.name, item.kind)
@@ -627,9 +608,8 @@ private fun PlaceCatalogDialog(
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
-        nativeDepthBlur = false,
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-        textButtonSpacing = 10.dp
+        sectionSpacing = 10.dp
     )
 }
 
@@ -683,12 +663,14 @@ internal fun PlaceEditorDialog(
         text = {
             Column {
                 OutlinedTextField(
+                    colors = glassDialogFieldColors(),
                     value = name, onValueChange = { if (it.length <= 40) name = it },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("地点名称") }, placeholder = { Text("例如：巷口小馆") }, singleLine = true,
                     shape = RoundedCornerShape(16.dp)
                 )
                 OutlinedTextField(
+                    colors = glassDialogFieldColors(),
                     value = aliasesText,
                     onValueChange = { if (it.length <= 160) aliasesText = it },
                     modifier = Modifier.fillMaxWidth().padding(top = 9.dp),
@@ -738,7 +720,7 @@ internal fun PlaceEditorDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        textButtonSpacing = 4.dp
+        sectionSpacing = 4.dp
     )
     pendingConflict?.let { conflict ->
         val isExact = conflict.type == PlaceNameConflictType.EXACT

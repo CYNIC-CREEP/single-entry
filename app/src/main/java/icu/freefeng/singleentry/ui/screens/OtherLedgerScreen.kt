@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -41,6 +42,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.NoteAlt
@@ -72,7 +74,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -94,8 +95,13 @@ import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.ui.LedgerPanelCorner
 import icu.freefeng.singleentry.ui.LocalLedgerDockHeight
+import icu.freefeng.singleentry.ui.LocalPageBackgroundColor
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.ui.formatMoney
+import icu.freefeng.singleentry.ui.formatSignedMoney
+import icu.freefeng.singleentry.ui.glassDialogFieldColors
+import icu.freefeng.singleentry.ui.ledgerPagePadding
+import icu.freefeng.singleentry.ui.softCardShadow
 import java.math.RoundingMode
 
 /**
@@ -114,10 +120,7 @@ fun OtherLedgerDestination(onDismiss: () -> Unit) {
         FullScreenOtherLedgerWindowEffect()
         Surface(
             modifier = Modifier.fillMaxSize(),
-            // The app-level background role is intentionally transparent so
-            // ordinary destinations reveal the themed canvas. A Dialog lives
-            // in a different window, however, so it needs its own opaque page
-            // paint or the Today screen underneath will show through.
+            // A separate window paints the same opaque background as the home canvas.
             color = otherLedgerPageColor()
         ) {
             CompositionLocalProvider(LocalLedgerDockHeight provides null) {
@@ -157,11 +160,7 @@ private fun FullScreenOtherLedgerWindowEffect() {
 }
 
 @Composable
-private fun otherLedgerPageColor() = lerp(
-    MaterialTheme.colorScheme.surface,
-    MaterialTheme.colorScheme.surfaceVariant,
-    0.08f
-).copy(alpha = 1f)
+private fun otherLedgerPageColor() = LocalPageBackgroundColor.current.copy(alpha = 1f)
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -215,11 +214,20 @@ fun OtherLedgerScreen(
                     fontWeight = FontWeight.ExtraBold
                 )
                 if (pagerState.currentPage < books.size) {
-                    Text(
-                        "${pagerState.currentPage + 1}/${books.size.coerceAtLeast(1)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    val colors = MaterialTheme.colorScheme
+                    Surface(
+                        modifier = Modifier.softCardShadow(LedgerControlShape, strength = 0.65f),
+                        shape = LedgerControlShape,
+                        color = colors.surface,
+                        contentColor = colors.onSurfaceVariant,
+                    ) {
+                        Text(
+                            "${pagerState.currentPage + 1}/${books.size}",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
 
@@ -350,7 +358,7 @@ fun OtherLedgerScreen(
             properties = DialogProperties(decorFitsSystemWindows = false),
             shape = MaterialTheme.shapes.extraLarge,
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-            textButtonSpacing = 8.dp,
+            sectionSpacing = 8.dp,
             title = {
                 Text(
                     "删除“${book.title}”？",
@@ -459,14 +467,15 @@ private fun OtherLedgerPage(
     ) { viewport, bottomClearance ->
         LazyColumn(
             modifier = viewport.elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(start = 18.dp, top = 4.dp, end = 18.dp, bottom = bottomClearance + 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = ledgerPagePadding(top = 4.dp, bottom = bottomClearance + 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             item(key = "summary-${book.id}") {
                 OtSummaryCard(
                     book = book,
                     expense = expense,
                     income = income,
+                    modifier = Modifier.padding(bottom = if (entries.isEmpty()) 0.dp else 4.dp),
                     onEdit = onEditBook
                 )
             }
@@ -506,101 +515,83 @@ private fun OtSummaryCard(
     book: OtherLedgerBook,
     expense: Long,
     income: Long,
+    modifier: Modifier,
     onEdit: () -> Unit
 ) {
-    val balance = income - expense
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(
-            containerColor = lerp(
-                MaterialTheme.colorScheme.surface,
-                MaterialTheme.colorScheme.primaryContainer,
-                0.72f
-            )
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    val shape = RoundedCornerShape(LedgerPanelCorner + 4.dp)
+    val colors = MaterialTheme.colorScheme
+    LedgerTotalsCard(
+        stateKey = book.id,
+        expense = expense,
+        income = income,
+        modifier = modifier
+            .softCardShadow(shape, strength = 0.72f)
+            .border(1.dp, colors.outlineVariant.copy(alpha = 0.72f), shape),
+        containerColor = colors.primaryContainer,
+        shape = shape
     ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        book.title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (book.note.isNotBlank()) {
-                        Text(
-                            book.note,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+        Column(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    book.title,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 IconButton(onClick = onEdit) {
                     Icon(Icons.Rounded.Edit, contentDescription = "修改账本名称和备注")
                 }
             }
-            OtStatLine("结余", signedOtMoney(balance))
-            OtStatLine("支出", "￥-${formatMoney(expense)}")
-            OtStatLine("收入", "￥+${formatMoney(income)}")
-        }
-    }
-}
-
-@Composable
-private fun OtStatLine(label: String, value: String) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.76f),
-        shape = MaterialTheme.shapes.medium
-    ) {
-        Row(
-            Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, fontWeight = FontWeight.Bold)
+            if (book.note.isNotBlank()) {
+                Text(
+                    book.note,
+                    modifier = Modifier.padding(bottom = 6.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun OtEntryRow(entry: OtherLedgerEntry, modifier: Modifier = Modifier, onClick: () -> Unit, onDelete: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
     SwipeRevealContainer(
         modifier = modifier,
         enabled = true,
-        onDelete = onDelete
+        onDelete = onDelete,
+        shadowShape = MaterialTheme.shapes.medium
     ) { foregroundModifier, handleModifier ->
         Card(
             modifier = foregroundModifier
                 .fillMaxWidth()
                 .combinedClickable(onClick = onClick, onLongClick = onClick),
             shape = MaterialTheme.shapes.medium,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+            colors = CardDefaults.cardColors(containerColor = colors.surface)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 13.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    modifier = handleModifier.size(42.dp),
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.56f)
+                    modifier = handleModifier.size(36.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.secondaryContainer.copy(alpha = 0.68f)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             if (entry.type == OtherLedgerEntryType.NOTE) Icons.Rounded.NoteAlt else Icons.Rounded.ReceiptLong,
                             contentDescription = null,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Column(Modifier.weight(1f).padding(horizontal = 11.dp)) {
                     Text(entry.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (entry.note.isNotBlank()) {
                         Text(
@@ -612,14 +603,20 @@ private fun OtEntryRow(entry: OtherLedgerEntry, modifier: Modifier = Modifier, o
                         )
                     }
                 }
-                if (entry.type != OtherLedgerEntryType.NOTE) {
-                    Text(
-                        when (entry.type) {
-                            OtherLedgerEntryType.EXPENSE -> "￥-${formatMoney(entry.amountCents)}"
-                            OtherLedgerEntryType.INCOME -> "￥+${formatMoney(entry.amountCents)}"
-                            OtherLedgerEntryType.NOTE -> ""
-                        },
-                        fontWeight = FontWeight.Bold
+                Column(horizontalAlignment = Alignment.End) {
+                    if (entry.type != OtherLedgerEntryType.NOTE) {
+                        val isExpense = entry.type == OtherLedgerEntryType.EXPENSE
+                        Text(
+                            formatSignedMoney(if (isExpense) -entry.amountCents else entry.amountCents),
+                            color = if (isExpense) colors.onSurface else colors.secondary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Icon(
+                        Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = colors.outline.copy(alpha = 0.62f),
+                        modifier = Modifier.size(15.dp)
                     )
                 }
             }
@@ -697,6 +694,7 @@ private fun OtherEntryEditorSheet(
                 }
             }
             OutlinedTextField(
+                colors = glassDialogFieldColors(),
                 value = title,
                 onValueChange = { title = it },
                 modifier = Modifier.fillMaxWidth(),
@@ -710,6 +708,7 @@ private fun OtherEntryEditorSheet(
                 exit = fadeOut()
             ) {
                 OutlinedTextField(
+                    colors = glassDialogFieldColors(),
                     value = amount,
                     onValueChange = { value -> amount = value.filter { it.isDigit() || it == '.' }.take(16) },
                     modifier = Modifier.fillMaxWidth(),
@@ -720,6 +719,7 @@ private fun OtherEntryEditorSheet(
                 )
             }
             OutlinedTextField(
+                colors = glassDialogFieldColors(),
                 value = note,
                 onValueChange = { note = it },
                 modifier = Modifier.fillMaxWidth(),
@@ -775,6 +775,7 @@ private fun EditOtherBookDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
+                    colors = glassDialogFieldColors(),
                     value = title,
                     onValueChange = { title = it.take(28) },
                     modifier = Modifier.fillMaxWidth(),
@@ -783,6 +784,7 @@ private fun EditOtherBookDialog(
                     shape = LedgerControlShape
                 )
                 OutlinedTextField(
+                    colors = glassDialogFieldColors(),
                     value = note,
                     onValueChange = { note = it.take(120) },
                     modifier = Modifier.fillMaxWidth(),
@@ -826,9 +828,3 @@ private fun String.toAmountCents(): Long = runCatching {
         .movePointRight(2)
         .longValueExact()
 }.getOrDefault(0L)
-
-private fun signedOtMoney(cents: Long): String = when {
-    cents > 0 -> "￥+${formatMoney(cents)}"
-    cents < 0 -> "￥-${formatMoney(-cents)}"
-    else -> "￥0.00"
-}

@@ -37,17 +37,15 @@ import androidx.compose.material3.MaterialTheme
 import icu.freefeng.singleentry.ui.LedgerPanelCorner
 import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
 import icu.freefeng.singleentry.ui.plus
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHostState
+import icu.freefeng.singleentry.ui.ledgerPagePadding
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -64,18 +62,14 @@ import icu.freefeng.singleentry.ui.SubpageTransitionHost
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.DailyReminderManager
-import icu.freefeng.singleentry.data.LedgerEntry
-import kotlinx.coroutines.withTimeoutOrNull
 
 private enum class MorePage { HOME, TAGS, REMINDER, ASSISTANT }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MoreFeaturesScreen(
-    entries: List<LedgerEntry>,
     preferences: AppPreferences,
     onPreferencesChanged: (AppPreferences) -> Unit,
-    onNavigateLedgerDay: (Long) -> Unit,
     state: MoreFeatureState,
     onBack: () -> Unit,
     onPreview: (MoreFeatureAction) -> Unit,
@@ -101,28 +95,6 @@ fun MoreFeaturesScreen(
             onPreferencesChanged(preferences.copy(dailyReminderEnabled = false))
         }
     }
-    val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(state, active) {
-        if (!active) return@LaunchedEffect
-        val uploadMessage = when (state) {
-            is MoreFeatureState.Success -> state.message.takeIf {
-                state.action == MoreFeatureAction.UPLOAD_LOGS
-            }
-            is MoreFeatureState.Error -> state.message.takeIf {
-                state.action == MoreFeatureAction.UPLOAD_LOGS
-            }
-            else -> null
-        }
-        if (uploadMessage != null) {
-            withTimeoutOrNull(2_000L) {
-                snackbarHostState.showSnackbar(
-                    message = uploadMessage,
-                    duration = SnackbarDuration.Indefinite
-                )
-            }
-            onDismissState()
-        }
-    }
     SubpageBackHandler(enabled = selectedPage != MorePage.HOME) { selectedPage = MorePage.HOME }
     SubpageTransitionHost(
         route = selectedPage,
@@ -130,10 +102,8 @@ fun MoreFeaturesScreen(
     ) { page ->
         if (page == MorePage.TAGS) {
             TagManagementFlow(
-                entries = entries,
                 preferences = preferences,
                 onPreferencesChanged = onPreferencesChanged,
-                onNavigateLedgerDay = onNavigateLedgerDay,
                 onClose = { selectedPage = MorePage.HOME }
             )
         } else if (page == MorePage.REMINDER) {
@@ -164,12 +134,6 @@ fun MoreFeaturesScreen(
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
                 containerColor = MaterialTheme.colorScheme.background,
-                snackbarHost = {
-                    LedgerSnackbarHost(
-                        hostState = snackbarHostState,
-                        modifier = Modifier.padding(bottom = 104.dp)
-                    )
-                },
                 topBar = {
                     TopAppBar(
                         title = { Text("更多功能", fontWeight = FontWeight.Bold) },
@@ -187,23 +151,9 @@ fun MoreFeaturesScreen(
             ) { padding ->
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
-                    contentPadding = PaddingValues(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 120.dp) + padding,
+                    contentPadding = ledgerPagePadding(top = 8.dp, bottom = 120.dp) + padding,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    item {
-                        SettingsCard {
-                            SettingsSubpageRow(MorePage.ASSISTANT, Icons.Rounded.AutoAwesome, "智能助手", "模型连接与本机配置", radius = LedgerPanelCorner) {
-                                selectedPage = MorePage.ASSISTANT
-                            }
-                        }
-                    }
-                    item {
-                        SettingsCard {
-                            SettingsSubpageRow(MorePage.REMINDER, Icons.Rounded.Notifications, "记账提醒", "每天在设定时间提醒记账", radius = LedgerPanelCorner) {
-                                selectedPage = MorePage.REMINDER
-                            }
-                        }
-                    }
                     item { SectionTitle("标签与地点") }
                     item {
                         SettingsCard {
@@ -223,12 +173,24 @@ fun MoreFeaturesScreen(
                                 onPreview(MoreFeatureAction.SYNC_TAGS)
                             }
                             SettingsDivider()
-                            SettingsRow(Icons.Rounded.CloudUpload, "同步常去地点到云端", "") {
-                                onPreview(MoreFeatureAction.SYNC_PLACES)
+                            SettingsRow(Icons.Rounded.CloudUpload, "同步地点与标签到云端", "") {
+                                onPreview(MoreFeatureAction.SYNC_CLOUD)
                             }
-                            SettingsDivider()
-                            SettingsRow(Icons.Rounded.CloudUpload, "上传日志", "") {
-                                onPreview(MoreFeatureAction.UPLOAD_LOGS)
+                        }
+                    }
+                    item { SectionTitle("智能助手") }
+                    item {
+                        SettingsCard {
+                            SettingsSubpageRow(MorePage.ASSISTANT, Icons.Rounded.AutoAwesome, "智能助手", "模型连接与本机配置", radius = LedgerPanelCorner) {
+                                selectedPage = MorePage.ASSISTANT
+                            }
+                        }
+                    }
+                    item { SectionTitle("提醒") }
+                    item {
+                        SettingsCard {
+                            SettingsSubpageRow(MorePage.REMINDER, Icons.Rounded.Notifications, "记账提醒", "每天在设定时间提醒记账", radius = LedgerPanelCorner) {
+                                selectedPage = MorePage.REMINDER
                             }
                         }
                     }
@@ -245,15 +207,9 @@ fun MoreFeaturesScreen(
             onDismissItem = onDismissPreviewItem,
             onDismiss = onDismissState
         )
-        is MoreFeatureState.Running -> if (state.action != MoreFeatureAction.UPLOAD_LOGS) {
-            MoreFeatureProgressDialog(state, onCancel)
-        }
-        is MoreFeatureState.Success -> if (state.action != MoreFeatureAction.UPLOAD_LOGS) {
-            MoreFeatureMessageDialog("处理完成", state.message, onDismissState)
-        }
-        is MoreFeatureState.Error -> if (state.action != MoreFeatureAction.UPLOAD_LOGS) {
-            MoreFeatureMessageDialog("处理未完成", state.message, onDismissState)
-        }
+        is MoreFeatureState.Running -> MoreFeatureProgressDialog(state, onCancel)
+        is MoreFeatureState.Success -> MoreFeatureMessageDialog("处理完成", state.message, onDismissState)
+        is MoreFeatureState.Error -> MoreFeatureMessageDialog("处理未完成", state.message, onDismissState)
     }
 }
 
@@ -268,26 +224,36 @@ private fun MoreFeaturePreviewDialog(
         MoreFeatureAction.RECOGNIZE_TAGS -> "标签识别结果"
         MoreFeatureAction.RECOGNIZE_PLACES -> "店铺识别结果"
         MoreFeatureAction.SYNC_TAGS -> "同步标签"
-        MoreFeatureAction.SYNC_PLACES -> "同步常去地点"
-        MoreFeatureAction.UPLOAD_LOGS -> "上传日志"
+        MoreFeatureAction.SYNC_CLOUD -> "同步地点与标签"
     }
     val emptyMessage = when (state.action) {
-        MoreFeatureAction.SYNC_TAGS -> "暂时没有需要同步的标签"
-        MoreFeatureAction.SYNC_PLACES -> "暂时没有需要同步的地点"
-        else -> "暂时没有需要处理的内容"
+        MoreFeatureAction.SYNC_TAGS -> "嗯暂时没有需要同步到标签喔。"
+        MoreFeatureAction.SYNC_CLOUD -> "暂时没有可同步的地点或标签识别词喔。"
+        else -> "暂时没有需要处理的内容喔。"
+    }
+    val uploadDetails = if (state.action == MoreFeatureAction.SYNC_CLOUD) {
+        "确认后会提交选中的地点名称和类型，以及标签识别词和对应类别。请移除含私人信息的项目。"
+    } else {
+        null
     }
     GlassAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                state.notice?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (state.items.isNotEmpty() && uploadDetails != null) {
+                    Text(uploadDetails, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (state.items.isEmpty()) {
-                    Text(
-                        emptyMessage,
-                        modifier = Modifier.padding(vertical = 12.dp),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (state.notice == null) {
+                        Text(
+                            emptyMessage,
+                            modifier = Modifier.padding(vertical = 12.dp),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 } else {
                     Text(
                         "共 ${state.items.size} 项",
@@ -320,11 +286,11 @@ private fun MoreFeaturePreviewDialog(
                                         Text(item.title, fontWeight = FontWeight.SemiBold)
                                         Text(item.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    if (state.action == MoreFeatureAction.RECOGNIZE_TAGS) {
+                                    if (state.action == MoreFeatureAction.RECOGNIZE_TAGS || uploadDetails != null) {
                                         IconButton(onClick = { onDismissItem(item.key) }) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Close,
-                                                contentDescription = "忽略这条识别结果",
+                                                contentDescription = if (uploadDetails == null) "忽略这条识别结果" else "移除此项",
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
@@ -338,13 +304,19 @@ private fun MoreFeaturePreviewDialog(
         },
         confirmButton = {
             TextButton(onClick = if (state.items.isEmpty()) onDismiss else onConfirm) {
-                Text(if (state.items.isEmpty()) "关闭" else "开始")
+                Text(when {
+                    state.items.isEmpty() -> "关闭"
+                    uploadDetails != null -> "确认上传"
+                    else -> "开始"
+                })
             }
         },
         dismissButton = if (state.items.isEmpty()) null else {
             { TextButton(onClick = onDismiss) { Text("取消") } }
         },
-        textButtonSpacing = 8.dp
+        sectionSpacing = 8.dp,
+        // The title line's lower whitespace contributes to its visible gap.
+        titleSpacing = if (state.action == MoreFeatureAction.SYNC_TAGS && state.items.isEmpty()) 4.dp else 8.dp
     )
 }
 
@@ -355,8 +327,7 @@ private fun MoreFeatureProgressDialog(state: MoreFeatureState.Running, onCancel:
         MoreFeatureAction.RECOGNIZE_TAGS -> "正在分析标签"
         MoreFeatureAction.RECOGNIZE_PLACES -> "正在识别店铺"
         MoreFeatureAction.SYNC_TAGS,
-        MoreFeatureAction.SYNC_PLACES -> "正在同步"
-        MoreFeatureAction.UPLOAD_LOGS -> "正在上传日志"
+        MoreFeatureAction.SYNC_CLOUD -> "正在同步"
     }
     GlassAlertDialog(
         onDismissRequest = onCancel,

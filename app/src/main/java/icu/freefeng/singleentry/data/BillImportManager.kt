@@ -151,10 +151,10 @@ object BillImportManager {
         title = title.take(80),
         amountCents = cents,
         type = type,
-        category = if (type == EntryType.INCOME) "income" else EntryClassifier.classifyExpense(title),
+        category = if (type == EntryType.INCOME) "income" else classifyMultiExpense(title) ?: multiExpenseGroupCategory("misc"),
         incomeSource = if (type == EntryType.INCOME) EntryClassifier.classifyIncome(title) else null,
         timestamp = date.atTime(12, 0, (order % 59)).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-    )
+    ).withMultiExpenseTags()
 
     private fun parseStructuredTable(rows: List<List<String>>, today: LocalDate): StructuredResult {
         val headerIndex = rows.indexOfFirst { row ->

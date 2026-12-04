@@ -13,63 +13,68 @@ internal fun mergeRemoteProblem(local: ProblemFeedbackHistory, remote: JSONObjec
     val remoteId = remote.optString("uploadId")
     require(remoteId.isBlank() || remoteId == local.uploadId) { "反馈记录不匹配" }
     require(remote.optString("kind").let { it.isBlank() || it == "problem-feedback" }) { "反馈记录类型不匹配" }
-    val statuses = remoteProblemStatuses(remote)
-    val status = statuses.firstOrNull().orEmpty()
-    val known = setOf("pending", "completed", "complete", "processed", "done", "resolved", "finished", "closed")
-    require(statuses.all { it in known }) { "暂时无法识别反馈处理状态" }
-    // During the server's status migration, old `status=pending` may coexist
-    // with a newer completion field. Prefer any explicit completion signal so
-    // a completed report cannot remain stuck at “待处理” just because the
-    // legacy field appears first in the JSON object.
-    val completed = statuses.any { it in setOf("completed", "complete", "processed", "done", "resolved", "finished", "closed") } ||
-        remote.optBoolean("completed") ||
-        remote.optBoolean("isCompleted") ||
-        remote.optBoolean("resolved") ||
-        remote.optBoolean("handled") ||
-        remote.optBoolean("processed") ||
-        remote.optBoolean("done")
+    val statuses = listOf("status", "feedbackStatus", "processingStatus", "state")
+        .map(remote::problemStatusText)
+        .filter(String::isNotBlank)
+        .map { raw ->
+            requireNotNull(ProblemFeedbackStatus.fromOrNull(raw)) { "暂时无法识别反馈处理状态" }
+        }
+    val completed = ProblemFeedbackStatus.COMPLETED in statuses || completionFlags.any { remote.optBoolean(it) }
+    // Legacy “not completed” flags can coexist with an explicit in-progress state.
+    val status = when {
+        ProblemFeedbackStatus.DELETED in statuses -> ProblemFeedbackStatus.DELETED
+        completed -> ProblemFeedbackStatus.COMPLETED
+        ProblemFeedbackStatus.PROCESSING in statuses -> ProblemFeedbackStatus.PROCESSING
+        ProblemFeedbackStatus.PENDING in statuses || completionFlags.any { remote.opt(it) == false } ->
+            ProblemFeedbackStatus.PENDING
+        else -> error("云端尚未提供反馈处理状态")
+    }
+    val resolved = status == ProblemFeedbackStatus.COMPLETED
     return local.copy(
-        status = when {
-            completed -> ProblemFeedbackStatus.COMPLETED
-            status.isNotBlank() -> ProblemFeedbackStatus.from(status)
-            else -> local.status
-        },
-        issues = parseIssues(remote.optJSONArray("issues")).ifEmpty { local.issues }
+        status = status,
+        issues = parseIssues(remote.optJSONArray("issues")).ifEmpty { local.issues },
+        resolution = if (resolved) remote.problemStatusText("resolution").ifBlank { local.resolution } else "",
+        fixedInVersion = if (resolved) remote.problemStatusText("fixedInVersion").ifBlank { local.fixedInVersion } else "",
+        completedAt = if (resolved) remote.optLong("completedAt").takeIf { it > 0 } ?: local.completedAt else null
     )
 }
 
-/**
- * The feedback service has used a few field names while its records were migrated.
- * Normalize those aliases here so an already verified record cannot appear as pending
- * merely because the old client only inspected `status`.
- */
-private fun remoteProblemStatuses(remote: JSONObject): List<String> = listOf(
-    remote.optString("status"),
-    remote.optString("feedbackStatus"),
-    remote.optString("processingStatus"),
-    remote.optString("state")
-).filter { it.isNotBlank() }.map { raw ->
-    if (raw.any { it.code > 127 }) raw.trim() else raw.trim().lowercase()
-    }.map {
-        it.replace(' ', '_').replace('-', '_').let { normalized ->
-            when (normalized) {
-                "待处理", "待审核", "pending_review", "open", "new" -> "pending"
-                "已完成", "已解决", "已处理", "完成", "解决", "处理完成", "处理完毕" -> "completed"
-                else -> normalized
-            }
-        }
-    }
+private val completionFlags = listOf("completed", "isCompleted", "resolved", "handled", "processed", "done")
 
 internal fun refreshProblemRecords(
     records: List<ProblemFeedbackHistory>,
     read: (String) -> JSONObject,
-    save: (ProblemFeedbackHistory) -> Unit
+    save: (ProblemFeedbackHistory) -> Unit,
+    remove: (String) -> Unit = {}
 ): ProblemHistoryRefreshResult {
     val failed = mutableSetOf<String>()
-    val refreshed = records.map { local ->
-        try { mergeRemoteProblem(local, read(local.remoteName)).also(save) }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { failed += local.remoteName; local }
+    val refreshed = records.mapNotNull { local ->
+        try {
+            val merged = mergeRemoteProblem(local, read(local.remoteName))
+            if (merged.status == ProblemFeedbackStatus.DELETED) {
+                remove(local.uploadId)
+                null
+            } else {
+                if (merged != local) save(merged)
+                merged
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed += local.remoteName
+            local
+        }
     }
     return ProblemHistoryRefreshResult(refreshed.sortedByDescending { it.createdAt }, failed)
+}
+
+internal fun JSONObject.replaceProblemIssueTexts(issues: List<ProblemHistoryIssue>) {
+    val source = optJSONArray("issues")
+    if (source == null) {
+        put("issues", issues.toJson())
+        return
+    }
+    val items = (0 until source.length()).mapNotNull(source::optJSONObject)
+    require(items.size == issues.size) { "云端问题明细已变更，请刷新后重试" }
+    items.zip(issues).forEach { (item, issue) -> item.put("text", issue.text) }
 }

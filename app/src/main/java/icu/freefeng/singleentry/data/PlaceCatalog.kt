@@ -64,7 +64,8 @@ object PlaceCatalog {
             teaDrinkNames.distinct().map { CatalogPlace(it, PlaceKind.TEA_DRINK, if (it.startsWith("阜阳")) "阜阳 茶饮 咖啡" else "奶茶 咖啡 饮品") } +
             bakeryNames.distinct().map { CatalogPlace(it, PlaceKind.BAKERY, "烘焙 蛋糕 面包 糕点 甜品") } +
             supermarketNames.distinct().map { CatalogPlace(it, PlaceKind.SUPERMARKET) } +
-            fuyangSupermarketNames.distinct().map { CatalogPlace(it, PlaceKind.SUPERMARKET, "阜阳 商超 便利店 菜市场") }
+            fuyangSupermarketNames.distinct().map { CatalogPlace(it, PlaceKind.SUPERMARKET, "阜阳 商超 便利店 菜市场") } +
+            reviewedCommunityPlaces
         ).distinctBy { canonicalPlaceKey(it.name, it.kind) }
 
     /** Built-ins plus anonymous community additions fetched from OpenList. */

@@ -24,7 +24,6 @@ internal val everydaySemanticLeafKinds = setOf(
     "home_mouthwash","home_handsoap","home_facewash","home_makeup_remover","home_laundry_liquid","home_disinfectant","home_collar_cleaner","home_roll_paper","home_tissue","home_kitchen_paper","home_wet_wipe","home_mop","home_broom","home_dustpan","home_cloth","home_steel_wool","home_toilet_brush","home_storage_box","home_storage_bin","home_hanger","home_drying_rack","home_hook","home_screwdriver","home_wrench","home_bedsheet","home_duvet_cover","home_cushion","home_bucket_basin","home_umbrella","home_eye_mask","home_cutting_board","home_spatula","home_ladle","home_skimmer","home_peeler",
     "housing_rent","housing_mortgage","housing_heating","housing_property","housing_garbage","housing_other",
     "housing_carpet","housing_light_repair","housing_curtain","housing_screen",
-    "fashion_coat","fashion_trench","fashion_sweater","fashion_hoodie","fashion_tshirt","fashion_shirt","fashion_blouse","fashion_nightdress","fashion_vest","fashion_pajamas","fashion_down_coat","fashion_shoes","fashion_haircut","fashion_hairdye","fashion_manicure","fashion_nail_polish","fashion_beauty","fashion_sneaker","fashion_leather_shoe","fashion_sandal","fashion_slipper","fashion_cleanser","fashion_lotion","fashion_cream","fashion_eyecream","fashion_serum","fashion_shaving_foam","fashion_foundation","fashion_eyeshadow","fashion_costume",
     "travel_highspeed","travel_train","travel_plane","travel_coach","travel_ship","travel_ferry","travel_taxi","travel_ride","travel_rental","travel_bus","travel_metro","travel_bus_card","travel_metro_card","travel_bicycle","travel_scooter","travel_fuel","travel_charge","travel_carwash","travel_parking","travel_toll","travel_etc","travel_inspection","travel_repair","travel_service","travel_change_fee","travel_refund_fee","travel_hotel","travel_homestay","travel_hostel","travel_ticket","travel_cablecar","travel_ferris","travel_waterpark","travel_souvenir","travel_local","travel_dutyfree","travel_group","travel_luggage",
     "digital_phone","digital_tablet","digital_laptop","digital_camera","digital_camcorder","digital_headphones","digital_charger","digital_cable","digital_powerbank","digital_wireless","digital_phone_case","digital_tablet_case","digital_phone_film","digital_computer_film","digital_fan","digital_keyboard","digital_mouse","digital_mousepad","digital_monitor","digital_phone_stand","digital_tablet_stand","digital_computer_stand","digital_speaker","digital_microphone","digital_soundcard","digital_drive","digital_external_drive","digital_usb","digital_tf","digital_reader","digital_usbcase","digital_ink","digital_toner","digital_a4_paper","digital_photo_paper","digital_label_paper","digital_printhead","digital_carcharger","digital_dock","digital_phonefee","digital_signal","digital_broadband","digital_router","digital_network","digital_watch","digital_band","digital_watch_strap","digital_vr","digital_gimbal","digital_accessory",
     "health_registration","health_doctor","health_checkup","health_vaccine","health_tooth","health_cold","health_stomach","health_fever","health_cough","health_eye","health_bandage","health_iodine","health_roll","health_mask","health_swab","health_supplement","health_bone","health_vitamin","health_fishoil","health_protein","health_tuina","health_acupuncture","health_cupping","health_therapy","health_massage","health_gym","health_trainer","health_yoga","health_dumbbell","health_kit",
@@ -37,7 +36,6 @@ internal fun DrawScope.drawEverydaySemanticLeafIcon(kind: String, accent: Color,
         kind.startsWith("travel_") -> p.travel(kind.removePrefix("travel_"))
         kind.startsWith("digital_") -> p.digital(kind.removePrefix("digital_"))
         kind.startsWith("health_") -> p.health(kind.removePrefix("health_"))
-        kind.startsWith("fashion_") -> p.fashion(kind.removePrefix("fashion_"))
         kind.startsWith("home_") -> p.home(kind.removePrefix("home_"))
         kind.startsWith("groceries_") -> p.groceries(kind.removePrefix("groceries_"))
         kind.startsWith("fruit_") -> p.fruit(kind.removePrefix("fruit_"))
@@ -282,104 +280,6 @@ private class EverydayIconPainter(
         "trainer" -> { circle(12f,5f,3f,pale,true);line(12f,8f,12f,16f,accent,2f);line(12f,10f,5f,13f);line(12f,10f,19f,13f);line(12f,16f,7f,22f);line(12f,16f,17f,22f) }
         "yoga" -> { rect(3f,16f,18f,5f,pale,2f,true);circle(12f,6f,2.5f,accent.copy(alpha=.4f));arc(200f,140f,5f,7f,14f,10f,ink,1.6f);line(8f,14f,4f,18f);line(16f,14f,20f,18f) }
         else -> firstAidKit()
-    }
-
-    fun fashion(kind: String) = when (kind) {
-        "coat", "trench" -> {
-            longTop(kind == "trench")
-            // A real outer coat has lapels, a centre opening and buttons.
-            line(9f,5f,12f,10f,accent,1.2f); line(15f,5f,12f,10f,accent,1.2f)
-            line(12f,10f,12f,21f,ink,.9f)
-            circle(14f,13f,.7f,accent); circle(14f,17f,.7f,accent)
-        }
-        "sweater", "hoodie" -> {
-            longTop(kind == "hoodie", knit = kind == "sweater")
-            if (kind == "sweater") {
-                arc(0f,180f,9f,3f,6f,5f,accent,1.2f)
-                line(8f,19.5f,16f,19.5f,accent,1.1f)
-            }
-            Unit
-        }
-        "tshirt", "shirt" -> shortTop(kind == "shirt")
-        "blouse" -> {
-            longTop(false)
-            arc(180f,180f,8f,4f,8f,6f,accent,1.4f)
-            repeat(3){i->circle(12f,11f+i*3f,.65f,accent)}
-            line(7f,18f,17f,18f,accent,1f)
-        }
-        "nightdress" -> {
-            path(Color(0xFFF2D5E5).copy(alpha=.58f)) {
-                moveTo(p(9f,3f).x,p(9f,3f).y); lineTo(p(15f,3f).x,p(15f,3f).y)
-                lineTo(p(16f,8f).x,p(16f,8f).y); lineTo(p(21f,21f).x,p(21f,21f).y)
-                lineTo(p(3f,21f).x,p(3f,21f).y); lineTo(p(8f,8f).x,p(8f,8f).y); close()
-            }
-            arc(0f,180f,9f,2f,6f,5f,accent,1.2f)
-            line(6f,17f,18f,17f,accent,1.1f)
-        }
-        "vest" -> {
-            path {
-                moveTo(p(8f,3f).x,p(8f,3f).y); lineTo(p(16f,3f).x,p(16f,3f).y)
-                lineTo(p(18f,7f).x,p(18f,7f).y); lineTo(p(16f,21f).x,p(16f,21f).y)
-                lineTo(p(8f,21f).x,p(8f,21f).y); lineTo(p(6f,7f).x,p(6f,7f).y); close()
-            }
-            arc(180f,180f,5.5f,4f,5f,8f,accent,1.4f); arc(180f,180f,13.5f,4f,5f,8f,accent,1.4f)
-            line(12f,7f,12f,20f,ink,.9f)
-        }
-        "pajamas" -> {
-            // Buttoned long-sleeve top plus a separate pair of trousers.
-            path {
-                moveTo(p(5f,3f).x,p(5f,3f).y); lineTo(p(1f,7f).x,p(1f,7f).y)
-                lineTo(p(3f,11f).x,p(3f,11f).y); lineTo(p(5f,9f).x,p(5f,9f).y)
-                lineTo(p(5f,15f).x,p(5f,15f).y); lineTo(p(12f,15f).x,p(12f,15f).y)
-                lineTo(p(12f,9f).x,p(12f,9f).y); lineTo(p(14f,11f).x,p(14f,11f).y)
-                lineTo(p(16f,7f).x,p(16f,7f).y); lineTo(p(12f,3f).x,p(12f,3f).y); close()
-            }
-            line(8.5f,7f,8.5f,14f,accent,1f); circle(10f,9f,.55f,accent); circle(10f,12f,.55f,accent)
-            path(accent.copy(alpha=.18f)) {
-                moveTo(p(15f,10f).x,p(15f,10f).y); lineTo(p(22f,10f).x,p(22f,10f).y)
-                lineTo(p(21f,22f).x,p(21f,22f).y); lineTo(p(18.5f,22f).x,p(18.5f,22f).y)
-                lineTo(p(18f,15f).x,p(18f,15f).y); lineTo(p(17.5f,22f).x,p(17.5f,22f).y)
-                lineTo(p(15f,22f).x,p(15f,22f).y); close()
-            }
-        }
-        "down_coat" -> {
-            longTop(false)
-            repeat(4){i->line(8f,9f+i*3f,16f,9f+i*3f,accent,1f)}
-            line(12f,7f,12f,22f,ink,1f)
-            arc(180f,180f,8f,1f,8f,7f,accent,1.5f)
-        }
-        "shoes" -> shoe("sneaker")
-        "haircut" -> { circle(12f,10f,6f,pale,true);arc(190f,160f,6f,4f,12f,8f,accent,2f);line(5f,21f,19f,7f,ink,1.8f);circle(5f,21f,2.2f,Color.Transparent,true);circle(8f,20f,2.2f,Color.Transparent,true) }
-        "hairdye" -> { circle(10f,10f,6f,pale,true);arc(190f,160f,4f,3f,12f,10f,accent,2.4f);line(15f,20f,20f,5f,ink,2f);rect(17f,3f,5f,5f,accent.copy(alpha=.35f),1f,true);repeat(3){i->line(18f+i*1.5f,3f,18f+i*1.5f,1f,accent,.8f)} }
-        "manicure" -> { path {moveTo(p(7f,21f).x,p(7f,21f).y);lineTo(p(5f,10f).x,p(5f,10f).y);cubicTo(p(5f,7f).x,p(5f,7f).y,p(8f,8f).x,p(8f,8f).y,p(8f,10f).x,p(8f,10f).y);lineTo(p(8f,4f).x,p(8f,4f).y);lineTo(p(11f,4f).x,p(11f,4f).y);lineTo(p(11f,9f).x,p(11f,9f).y);lineTo(p(12f,3f).x,p(12f,3f).y);lineTo(p(15f,3f).x,p(15f,3f).y);lineTo(p(15f,10f).x,p(15f,10f).y);lineTo(p(17f,6f).x,p(17f,6f).y);lineTo(p(20f,7f).x,p(20f,7f).y);lineTo(p(18f,18f).x,p(18f,18f).y);close()};repeat(3){i->rect(8f+i*3.5f,3f,2f,3f,Color(0xFFE06B9A),1f)} }
-        "nail_polish" -> {
-            // Coloured glass bottle, long cap and the brush visible inside.
-            rect(7f,9f,10f,12f,Color(0xFFE88AA9).copy(alpha=.68f),2.5f,true)
-            rect(9f,2f,6f,8f,ink.copy(alpha=.78f),1.5f,true)
-            line(12f,9f,12f,15f,Color(0xFFF8FAFC),.9f)
-            circle(12f,17f,2.5f,Color(0xFFD94B7D),true)
-            line(8.5f,20f,15.5f,20f,accent,1f)
-        }
-        "beauty" -> { circle(12f,11f,8f,pale,true);arc(200f,140f,7f,4f,10f,8f,accent,2f);circle(9f,11f,1f,ink);circle(15f,11f,1f,ink);arc(20f,140f,9f,13f,6f,4f,accent);repeat(3){i->circle(19f+i*.8f,5f-i*1.2f,.8f,accent)} }
-        "cleanser" -> { scope.rotate(-12f,p(12f,12f)){path {moveTo(p(8f,3f).x,p(8f,3f).y);lineTo(p(16f,3f).x,p(16f,3f).y);lineTo(p(18f,21f).x,p(18f,21f).y);lineTo(p(6f,21f).x,p(6f,21f).y);close()};line(8f,8f,16f,8f,accent);circle(12f,14f,2f,accent.copy(alpha=.35f))} }
-        "lotion" -> { rect(7f,6f,10f,15f,pale,2.5f,true);rect(9f,3f,6f,4f,accent.copy(alpha=.35f),1f,true);line(12f,10f,12f,17f,accent,1.4f);circle(12f,18f,1.2f,accent.copy(alpha=.5f)) }
-        "cream", "eyecream" -> { circle(12f,14f,7f,pale,true);rect(5f,7f,14f,5f,accent.copy(alpha=.3f),2f,true);if(kind=="eyecream"){arc(205f,130f,7f,12f,10f,6f,ink,1.4f);circle(12f,15f,1.2f,accent)}else circle(12f,15f,2f,accent.copy(alpha=.4f)) }
-        "serum" -> { rect(7f,8f,10f,13f,pale,2f,true);line(12f,8f,12f,3f,accent,1.7f);circle(12f,2f,2f,accent.copy(alpha=.35f));path(accent){moveTo(p(12f,11f).x,p(12f,11f).y);cubicTo(p(7f,17f).x,p(7f,17f).y,p(17f,18f).x,p(17f,18f).y,p(12f,11f).x,p(12f,11f).y)} }
-        "shaving_foam" -> {
-            // Pressurised shaving-foam can with a soft foam cap, kept distinct
-            // from the pump bottles used by ordinary skincare products.
-            rect(7f,7f,10f,14f,Color(0xFFE7EEF3),2.5f,true)
-            rect(9f,3f,6f,5f,accent.copy(alpha=.36f),1.2f,true)
-            line(12f,3f,12f,1.8f,ink,1.1f); line(12f,1.8f,16f,1.8f,ink,1.1f)
-            circle(9f,7f,2.1f,Color(0xFFFFFBF2)); circle(12f,6f,2.8f,Color(0xFFFFFBF2)); circle(15f,7f,2.1f,Color(0xFFFFFBF2))
-            arc(205f,130f,8f,12f,8f,6f,accent,1.35f)
-            line(9f,18f,15f,18f,accent,1f)
-        }
-        "foundation" -> { rect(7f,7f,10f,14f,pale,2f,true);rect(9f,2f,6f,6f,accent.copy(alpha=.35f),1f,true);circle(12f,14f,3f,Color(0xFFD6A07D));line(9f,19f,15f,19f,accent) }
-        "eyeshadow" -> { rect(3f,7f,18f,11f,pale,2f,true);repeat(4){i->circle(6f+i*4f,12.5f,2f,listOf(Color(0xFFD88BB2),Color(0xFFB48ACB),Color(0xFFD8AA71),Color(0xFF8D7088))[i])};line(4f,6f,20f,3f,ink,1.3f) }
-        "costume" -> { shortTop(false);text("★",12f,16f,6f) }
-        "sneaker", "leather_shoe", "sandal", "slipper" -> shoe(kind)
-        else -> shortTop(false)
     }
 
     fun groceries(kind: String) = when (kind) {
@@ -1090,9 +990,6 @@ private class EverydayIconPainter(
     private fun hands(pressed: Boolean) { path {moveTo(p(3f,14f).x,p(3f,14f).y);lineTo(p(10f,8f).x,p(10f,8f).y);lineTo(p(13f,11f).x,p(13f,11f).y);lineTo(p(8f,18f).x,p(8f,18f).y);close()};path(accent.copy(alpha=.25f)){moveTo(p(21f,10f).x,p(21f,10f).y);lineTo(p(14f,16f).x,p(14f,16f).y);lineTo(p(11f,13f).x,p(11f,13f).y);lineTo(p(16f,6f).x,p(16f,6f).y);close()};if(pressed)circle(12f,12f,2f,accent) }
     private fun dumbbell() { line(5f,12f,19f,12f,ink,2f);repeat(2){i->rect(2f+i*17f,7f,3f,10f,accent.copy(alpha=.4f),1f,true);rect(5f+i*11f,9f,3f,6f,pale,1f,true)} }
     private fun firstAidKit() { rect(3f,7f,18f,14f,pale,3f,true);arc(180f,180f,8f,2f,8f,8f,accent);cross(12f,14f) }
-    private fun longTop(belt: Boolean, knit: Boolean = false) { path {moveTo(p(8f,3f).x,p(8f,3f).y);lineTo(p(3f,8f).x,p(3f,8f).y);lineTo(p(6f,12f).x,p(6f,12f).y);lineTo(p(8f,10f).x,p(8f,10f).y);lineTo(p(7f,22f).x,p(7f,22f).y);lineTo(p(17f,22f).x,p(17f,22f).y);lineTo(p(16f,10f).x,p(16f,10f).y);lineTo(p(18f,12f).x,p(18f,12f).y);lineTo(p(21f,8f).x,p(21f,8f).y);lineTo(p(16f,3f).x,p(16f,3f).y);cubicTo(p(14f,7f).x,p(14f,7f).y,p(10f,7f).x,p(10f,7f).y,p(8f,3f).x,p(8f,3f).y);close()};if(belt)line(8f,14f,16f,14f,accent,2f);if(knit)repeat(3){i->line(10f+i*2f,8f,10f+i*2f,20f,accent,.7f)} }
-    private fun shortTop(collar: Boolean) { path {moveTo(p(8f,4f).x,p(8f,4f).y);lineTo(p(3f,8f).x,p(3f,8f).y);lineTo(p(6f,13f).x,p(6f,13f).y);lineTo(p(8f,11f).x,p(8f,11f).y);lineTo(p(8f,21f).x,p(8f,21f).y);lineTo(p(16f,21f).x,p(16f,21f).y);lineTo(p(16f,11f).x,p(16f,11f).y);lineTo(p(18f,13f).x,p(18f,13f).y);lineTo(p(21f,8f).x,p(21f,8f).y);lineTo(p(16f,4f).x,p(16f,4f).y);cubicTo(p(14f,8f).x,p(14f,8f).y,p(10f,8f).x,p(10f,8f).y,p(8f,4f).x,p(8f,4f).y);close()};if(collar){line(9f,5f,12f,10f,accent);line(15f,5f,12f,10f,accent);line(12f,10f,12f,20f)} }
-    private fun shoe(kind: String) { when(kind){"sandal"->{line(4f,17f,20f,17f,ink,2f);arc(180f,180f,7f,7f,10f,10f,accent,2f);line(8f,12f,16f,12f)};"slipper"->{path {moveTo(p(4f,17f).x,p(4f,17f).y);cubicTo(p(10f,5f).x,p(10f,5f).y,p(19f,9f).x,p(19f,9f).y,p(21f,17f).x,p(21f,17f).y);close()};line(8f,12f,17f,16f,accent,2f)};else->{path {moveTo(p(3f,13f).x,p(3f,13f).y);lineTo(p(10f,5f).x,p(10f,5f).y);cubicTo(p(12f,13f).x,p(12f,13f).y,p(21f,12f).x,p(21f,12f).y,p(21f,18f).x,p(21f,18f).y);lineTo(p(3f,18f).x,p(3f,18f).y);close()};if(kind=="sneaker")repeat(3){i->line(9f+i*2f,10f,12f+i*2f,12f,accent)}else line(8f,14f,18f,14f,accent)}} }
     private fun bottleShape() { rect(7f,7f,10f,14f,pale,2f,true);rect(9f,3f,6f,5f,accent.copy(alpha=.35f),1f,true);line(9f,12f,15f,12f,accent) }
     private fun squareSymbol(mark: String, textSize: Float = 7f) { rect(3f,3f,18f,18f,accent.copy(alpha=.14f),2f,true);text(mark,12f,15f,textSize) }
     private fun animalMeat(kind: String) { val body=when(kind){"pork"->Color(0xFFF0A3A3);"beef"->Color(0xFFB96A5D);else->Color(0xFFD5B18A)};circle(12f,12f,8f,body);when(kind){"pork"->{circle(8f,5f,2f,body);circle(16f,5f,2f,body);circle(12f,14f,3f,Color(0xFFF7C5C5));circle(11f,14f,.6f,ink);circle(13f,14f,.6f,ink)};"beef"->{arc(180f,150f,3f,1f,8f,8f,ink,1.5f);arc(210f,150f,13f,1f,8f,8f,ink,1.5f);circle(12f,15f,2f,Color(0xFFE1A497))};else->{arc(190f,160f,2f,1f,8f,10f,ink,1.7f);arc(190f,160f,14f,1f,8f,10f,ink,1.7f);circle(12f,15f,2f,Color(0xFFE8CDB0))}} }

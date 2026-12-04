@@ -40,6 +40,20 @@ class MonthlyBudgetTest {
     }
 
     @Test
+    fun `explicit zero month values still override changed averages`() {
+        val preferences = AppPreferences(
+            monthlyBudgetByMonth = mapOf("2026-06" to 0.0),
+            monthlyIncomeTargetByMonth = mapOf("2026-06" to 0.0),
+        ).copy(monthlyBudget = 3200.0, monthlyIncomeTarget = 1200.0)
+
+        val june = preferences.budgetForMonth(YearMonth.of(2026, 6))
+        val july = preferences.budgetForMonth(YearMonth.of(2026, 7))
+
+        assertEquals(MonthlyBudgetValues(0.0, 0.0), june)
+        assertEquals(MonthlyBudgetValues(3200.0, 1200.0), july)
+    }
+
+    @Test
     fun `month before first configured value uses average values`() {
         val preferences = AppPreferences(
             monthlyBudget = 3000.0,

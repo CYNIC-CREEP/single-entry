@@ -44,16 +44,6 @@ data class AppPreferences(
     /** Entries explicitly removed from an automatically calculated merged group. */
     val mergeExcludedEntryIds: Set<Long> = emptySet(),
     val hideEntryMarkers: Boolean = false,
-    /** User-defined marker order; an empty list means the built-in order. */
-    val expenseCategoryOrder: List<String> = emptyList(),
-    val incomeSourceOrder: List<String> = emptyList(),
-    /** Hidden markers stay valid on existing entries but disappear from pickers. */
-    val hiddenExpenseCategories: Set<String> = emptySet(),
-    val hiddenIncomeSources: Set<String> = emptySet(),
-    /** 0 = classic/normal markers, 1 = original cute marker drawings. */
-    val markerStyle: Int = 1,
-    /** Multi-level mode is deliberately independent from the single-level marker setup. */
-    val multiLevelExpenseEnabled: Boolean = false,
     /** Allows selecting and recognizing more than one secondary expense label. */
     val multiTagSelectionEnabled: Boolean = false,
     val multiExpenseGroupOrder: List<String> = emptyList(),
@@ -131,12 +121,6 @@ class PreferencesStore(context: Context) {
                 .mapNotNull(String::toLongOrNull)
                 .toSet(),
             hideEntryMarkers = preferences.getBoolean(KEY_HIDE_ENTRY_MARKERS, false),
-            expenseCategoryOrder = decodeStringList(preferences.getString(KEY_EXPENSE_CATEGORY_ORDER, null)),
-            incomeSourceOrder = decodeStringList(preferences.getString(KEY_INCOME_SOURCE_ORDER, null)),
-            hiddenExpenseCategories = preferences.getStringSet(KEY_HIDDEN_EXPENSE_CATEGORIES, emptySet()).orEmpty().toSet(),
-            hiddenIncomeSources = preferences.getStringSet(KEY_HIDDEN_INCOME_SOURCES, emptySet()).orEmpty().toSet(),
-            markerStyle = preferences.getInt(KEY_MARKER_STYLE, 1).coerceIn(0, 1),
-            multiLevelExpenseEnabled = preferences.getBoolean(KEY_MULTI_LEVEL_EXPENSE_ENABLED, false),
             multiTagSelectionEnabled = preferences.getBoolean(KEY_MULTI_TAG_SELECTION_ENABLED, false),
             multiExpenseGroupOrder = decodeStringList(preferences.getString(KEY_MULTI_EXPENSE_GROUP_ORDER, null)),
             hiddenMultiExpenseGroups = preferences.getStringSet(KEY_HIDDEN_MULTI_EXPENSE_GROUPS, emptySet()).orEmpty().toSet(),
@@ -181,12 +165,6 @@ class PreferencesStore(context: Context) {
             putBoolean(KEY_MERGE_SIMILAR_STATISTICS, value.mergeSimilarStatistics)
             putStringSet(KEY_MERGE_EXCLUDED_ENTRY_IDS, value.mergeExcludedEntryIds.map(Long::toString).toSet())
             putBoolean(KEY_HIDE_ENTRY_MARKERS, value.hideEntryMarkers)
-            putString(KEY_EXPENSE_CATEGORY_ORDER, encodeStringList(value.expenseCategoryOrder))
-            putString(KEY_INCOME_SOURCE_ORDER, encodeStringList(value.incomeSourceOrder))
-            putStringSet(KEY_HIDDEN_EXPENSE_CATEGORIES, value.hiddenExpenseCategories)
-            putStringSet(KEY_HIDDEN_INCOME_SOURCES, value.hiddenIncomeSources)
-            putInt(KEY_MARKER_STYLE, value.markerStyle.coerceIn(0, 1))
-            putBoolean(KEY_MULTI_LEVEL_EXPENSE_ENABLED, value.multiLevelExpenseEnabled)
             putBoolean(KEY_MULTI_TAG_SELECTION_ENABLED, value.multiTagSelectionEnabled)
             putString(KEY_MULTI_EXPENSE_GROUP_ORDER, encodeStringList(value.multiExpenseGroupOrder))
             putStringSet(KEY_HIDDEN_MULTI_EXPENSE_GROUPS, value.hiddenMultiExpenseGroups)
@@ -213,20 +191,6 @@ class PreferencesStore(context: Context) {
 
     internal fun acknowledgeRelease(version: String) {
         preferences.edit { putString(KEY_ACKNOWLEDGED_RELEASE, version) }
-    }
-
-    fun needsEntryCategoryMigration(version: Int): Boolean =
-        preferences.getInt(KEY_ENTRY_CATEGORY_MIGRATION, 0) < version
-
-    fun markEntryCategoryMigration(version: Int) {
-        preferences.edit { putInt(KEY_ENTRY_CATEGORY_MIGRATION, version) }
-    }
-
-    fun needsMultiExpenseAudit(version: Int): Boolean =
-        preferences.getInt(KEY_MULTI_EXPENSE_AUDIT, 0) < version
-
-    fun markMultiExpenseAudit(version: Int) {
-        preferences.edit { putInt(KEY_MULTI_EXPENSE_AUDIT, version) }
     }
 
     companion object {
@@ -257,19 +221,11 @@ class PreferencesStore(context: Context) {
         private const val KEY_MERGE_SIMILAR_STATISTICS = "merge_similar_statistics"
         private const val KEY_MERGE_EXCLUDED_ENTRY_IDS = "merge_excluded_entry_ids"
         private const val KEY_HIDE_ENTRY_MARKERS = "hide_entry_markers"
-        private const val KEY_EXPENSE_CATEGORY_ORDER = "expense_category_order"
-        private const val KEY_INCOME_SOURCE_ORDER = "income_source_order"
-        private const val KEY_HIDDEN_EXPENSE_CATEGORIES = "hidden_expense_categories"
-        private const val KEY_HIDDEN_INCOME_SOURCES = "hidden_income_sources"
-        private const val KEY_MARKER_STYLE = "marker_style"
-        private const val KEY_MULTI_LEVEL_EXPENSE_ENABLED = "multi_level_expense_enabled"
         private const val KEY_MULTI_TAG_SELECTION_ENABLED = "multi_tag_selection_enabled"
         private const val KEY_MULTI_EXPENSE_GROUP_ORDER = "multi_expense_group_order"
         private const val KEY_HIDDEN_MULTI_EXPENSE_GROUPS = "hidden_multi_expense_groups"
         private const val KEY_MULTI_EXPENSE_ITEM_ORDER = "multi_expense_item_order"
         private const val KEY_HIDDEN_MULTI_EXPENSE_ITEMS = "hidden_multi_expense_items"
-        private const val KEY_ENTRY_CATEGORY_MIGRATION = "entry_category_migration"
-        private const val KEY_MULTI_EXPENSE_AUDIT = "multi_expense_audit"
         private const val KEY_UPDATES = "auto_check_updates"
         private const val KEY_ACKNOWLEDGED_RELEASE = "acknowledged_release_version"
         private const val KEY_DAILY_REMINDER_ENABLED = "daily_reminder_enabled"

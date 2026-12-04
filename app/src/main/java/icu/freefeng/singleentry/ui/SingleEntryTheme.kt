@@ -203,7 +203,7 @@ private fun animateColorScheme(
         progress.snapTo(0f)
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(700, easing = FastOutSlowInEasing)
+            animationSpec = tween(ThemeTransitionMillis, easing = FastOutSlowInEasing)
         )
     }
     return if (revealed) target else lerpColorScheme(start, end, progress.value)

@@ -31,7 +31,10 @@ internal data class AssistantChatDay(val day: String, val turns: List<AssistantC
         } else latest.verifiedFacts
         val recent = compatible.mapNotNull { turn ->
             turn.answer?.takeIf(String::isNotBlank)?.let { reply ->
-                AssistantConversationPair(turn.question.take(240), reply.take(360))
+                val contextReply = if (assistantLedgerNameIntent(turn.question) != null) {
+                    "这一轮查过名称。具体名称需按当前范围重新查询。"
+                } else reply.take(360)
+                AssistantConversationPair(turn.question.take(240), contextReply)
             }
         }.take(4).toList().asReversed()
         return latest.copy(verifiedFacts = restoredFacts, conversation = recent, continuesQuery = restoredFacts.isNotBlank())

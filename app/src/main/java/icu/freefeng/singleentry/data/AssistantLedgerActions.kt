@@ -10,11 +10,16 @@ internal sealed interface AssistantLedgerAction {
 
 private val feedbackAction = Regex("反馈|报告问题")
 private val feedbackTopic = Regex("标签|图标|分类")
-private val changeTag = Regex("(?:改|换|重设|调整|修改|更正|重新分类|不合适|不对).{0,16}(?:标签|分类|标记)|(?:标签|分类|标记).{0,16}(?:改|换|调整|不合适|不对)")
+private val changeTag = Regex("(?:改|换|重设|调整|修改|更正).{0,12}(?:标签|分类|标记)|(?:标签|分类|标记).{0,10}(?:改|换|调整)|重新(?:分|归)类|重分类")
+private val readOnlyChangeRequest = Regex("(?:怎么|怎样|如何|为什么|为何|是否|应不应该|应该|适合|要不要).{0,15}(?:改|换|调整|分类|标签|标记)|(?:不要|别|不用|无需|不想).{0,9}(?:改|换|调整|重新分类|重分类)")
+private val otherFieldChange = Regex("(?:名字|名称|标题|备注|金额|店铺名|店铺|商家|时间|日期|地点)(?:要|想)?(?:改|换|调整|修改)")
+private val changeLead = Regex("^(?:(?:请你|请|麻烦|能不能|可以|小橘|帮我|给我|替我|我想)[，、：:\\s]*)*(?:把|将|这笔|那笔|这一笔|那一笔)")
+private val pastChange = Regex("(?:已经|已|刚才|之前|上次)(?:帮我)?(?:改|换|调整|重新分类)|(?:改成|换成|改为|换为)了")
 private val changeDestination = Regex("(?:改(?:成|为|到)|换(?:成|为|到)|归(?:到|为|入)|设为|标(?:记|成|为)为?)")
 private val subjectPrefix = Regex("^(?:(?:请|麻烦|能不能|可以|小橘|帮我|给我|把|将|一下)[，、：:\\s]*)+")
 private val subjectSuffix = Regex("(?:的)?(?:这笔|那笔)?(?:账目|订单|支出|收入|标签|分类|标记)+$")
-private val genericReference = Regex("这笔|那笔|刚才|上面|这一笔|刚刚|这条|那条|这个|那个|当前")
+private val genericReference = Regex("这笔|那笔|刚才|上面|这一笔|那一笔|刚刚|这条|那条|这个|那个|当前")
+private val bareReference = Regex("(?:(?:这笔|那笔|刚才|上面|这一笔|那一笔|刚刚|这条|那条|这个|那个|当前|的|账目|订单|标签|分类|标记|重新分类|重新归类|重分类|调整|修改|换|改)[，、：:\\s]*)+")
 
 internal fun assistantLedgerAction(question: String): AssistantLedgerAction? {
     val text = question.trim().take(800)
@@ -31,12 +36,11 @@ internal fun assistantLedgerAction(question: String): AssistantLedgerAction? {
         if (draft.isBlank()) draft = compact
         return AssistantLedgerAction.Feedback(text, draft)
     }
-    if (Regex("^(?:为什么|如何|怎么|怎样|能否|你能否|你可以).{0,10}(?:修改|改|换|设置|调整).{0,8}(?:标签|分类|标记)[？?]?$")
-            .matches(compact)) return null
+    if (readOnlyChangeRequest.containsMatchIn(compact) || pastChange.containsMatchIn(compact)) return null
     val separator = changeDestination.find(compact)
-    val explicitRecordChange = separator != null && Regex("^(?:(?:请|麻烦|能不能|可以|小橘[，、：:\\s]*|帮我|给我)[，、：:\\s]*)*(?:把|将|这笔|那笔)")
-        .containsMatchIn(compact)
+    val explicitRecordChange = separator != null && changeLead.containsMatchIn(compact)
     if (!changeTag.containsMatchIn(compact) && !explicitRecordChange) return null
+    if (otherFieldChange.containsMatchIn(compact)) return null
     val target = separator?.let {
         compact.substring(it.range.last + 1).trim(' ', '「', '」', '“', '”', '。', '？', '?', '！', '!', '，', ',')
             .removeSuffix("标签").removeSuffix("分类").trim().takeIf(String::isNotBlank)
@@ -50,10 +54,7 @@ internal data class AssistantTagOption(val id: String, val label: String, val gr
 
 internal fun assistantTagOptions(entry: LedgerEntry, preferences: AppPreferences): List<AssistantTagOption> = when {
     entry.type == EntryType.NOTE -> emptyList()
-    entry.type == EntryType.INCOME -> orderedIncomeSources(preferences)
-        .filterNot { it.value in preferences.hiddenIncomeSources }.map { AssistantTagOption(it.value, it.label) }
-    !preferences.multiLevelExpenseEnabled -> orderedExpenseCategories(preferences)
-        .filterNot { it.value in preferences.hiddenExpenseCategories }.map { AssistantTagOption(it.value, it.label) }
+    entry.type == EntryType.INCOME -> defaultIncomeSources.map { AssistantTagOption(it.value, it.label) }
     else -> orderedMultiExpenseGroups(preferences)
         .filterNot { it.id in preferences.hiddenMultiExpenseGroups }
         .flatMap { group ->
@@ -81,8 +82,7 @@ internal fun assistantLocalTagSuggestion(
 ): AssistantTagOption? {
     val predicted = when {
         entry.type == EntryType.INCOME -> EntryClassifier.classifyIncome(entry.title)
-        preferences.multiLevelExpenseEnabled -> classifyMultiExpense(entry.title)
-        else -> EntryClassifier.classifyExpense(entry.title)
+        else -> classifyMultiExpense(entry.title)
     }
     val excluded = setOf("other", "multi-group:misc", "multi:misc:其他杂项")
     return choices.firstOrNull {
@@ -110,23 +110,29 @@ internal fun findAssistantRelabelCandidates(
                 date -> (period.start == null || date >= period.start) && date <= period.end
             })
     }.toList()
-    val named = eligible.filter {
-        val title = normalizeAssistantText(it.title)
-        title.isNotEmpty() && (title == titleSubject || title.length >= 2 && title in titleSubject)
+    val named = eligible.mapNotNull { entry ->
+        val names = listOf(entry.title, entry.placeName.orEmpty()).map(::normalizeAssistantText)
+            .filter { name -> name.isNotEmpty() && (name == titleSubject || name.length >= 2 && name in titleSubject) }
+        names.takeIf { it.isNotEmpty() }?.let { entry to it }
     }
     if (named.isNotEmpty()) {
-        // Titles like "奶茶" are not also a match for "芋泥奶茶" once the more
-        // specific name has been mentioned. Distinct same-name rows still need a tap.
-        val distinctNames = named.map { normalizeAssistantText(it.title) }.distinct()
-        val mostSpecific = named.filter { candidate ->
-            val title = normalizeAssistantText(candidate.title)
-            distinctNames.none { other -> other.length > title.length && title in other }
+        // A more specific phrase narrows matching titles or shop names, but
+        // separate records with the same matching name still need selection.
+        val names = named.flatMap { it.second }.distinct()
+        val ranked = named.map { (entry, candidateNames) ->
+            entry to candidateNames.distinct().count { name ->
+                names.none { other -> other.length > name.length && name in other }
+            }
         }
+        val bestScore = ranked.maxOf { it.second }
+        val mostSpecific = ranked.filter { it.second == bestScore }.map { it.first }
         return AssistantRelabelCandidates(mostSpecific, mostSpecific.singleOrNull())
     }
     val recentIds = recent.mapTo(mutableSetOf(), LedgerEntry::id)
     val previousRows = eligible.filter { it.id in recentIds }
-    if (genericReference.containsMatchIn(subject) && !period.explicit && previousRows.isNotEmpty()) {
+    if (genericReference.containsMatchIn(subject) && (titleSubject.isBlank() || bareReference.matches(titleSubject)) &&
+        !period.explicit && previousRows.isNotEmpty()
+    ) {
         return AssistantRelabelCandidates(previousRows, previousRows.singleOrNull())
     }
     return AssistantRelabelCandidates(eligible.sortedWith(compareByDescending<LedgerEntry> { it.timestamp }.thenByDescending { it.id }))
@@ -139,7 +145,6 @@ internal data class AssistantRelabelPlan(val original: LedgerEntry, val tagId: S
         if (assistantTagOptions(current, preferences).none { it.id == tagId }) return null
         return when {
             current.type == EntryType.INCOME -> current.copy(incomeSource = tagId)
-            !preferences.multiLevelExpenseEnabled -> current.copy(category = tagId, singleLevelCategory = tagId)
             else -> {
                 val otherTags = if (!preferences.multiTagSelectionEnabled) emptyList() else current.multiLevelCategories
                     .map(::canonicalMultiExpenseCategory)

@@ -5,6 +5,16 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.Locale
 
+private fun legacyRuleTag(category: String): String =
+    if (isMultiExpenseCategory(category)) canonicalMultiExpenseCategory(category) else singleCategoryToMultiExpense(category)
+
+internal fun matchesLegacyManualExpenseTag(entry: LedgerEntry, rememberedCategory: String?): Boolean {
+    val category = entry.singleLevelCategory?.takeIf(String::isNotBlank)
+        ?: rememberedCategory?.takeIf(String::isNotBlank)
+        ?: return false
+    return legacyRuleTag(category) in entry.multiLevelCategories
+}
+
 /**
  * Remembers the user's exact-title corrections.
  *
@@ -26,28 +36,20 @@ class EntryRuleMemory(context: Context) {
         .orEmpty()
         .toMutableSet()
 
-    fun expenseCategory(title: String): String? = synchronized(lock) {
-        expenseRuleCache[normalize(title)]
-            ?.takeIf(String::isNotBlank)
-            ?.let(::canonicalMultiExpenseCategory)
-    }
-
     fun incomeSource(title: String): String? = synchronized(lock) {
         canonicalIncomeSource(incomeRuleCache[normalize(title)]?.takeIf(String::isNotBlank))
     }
 
     fun multiExpenseCategories(title: String): List<String> = synchronized(lock) {
-        multiExpenseRuleCache[normalize(title)]
+        val key = normalize(title)
+        multiExpenseRuleCache[key]
             .orEmpty()
             .split(MULTI_CATEGORY_SEPARATOR)
             .filter(String::isNotBlank)
             .map(::canonicalMultiExpenseCategory)
+            .filter(::isMultiExpenseCategory)
             .distinct()
-    }
-
-    fun rememberExpense(title: String, category: String) {
-        if (title.isBlank() || category.isBlank()) return
-        writeRule(EXPENSE_RULES, expenseRuleCache, title, canonicalMultiExpenseCategory(category))
+            .ifEmpty { listOfNotNull(expenseRuleCache[key]?.let(::legacyRuleTag)) }
     }
 
     fun rememberMultiExpense(title: String, categories: List<String>) {
@@ -69,30 +71,6 @@ class EntryRuleMemory(context: Context) {
         writeRule(INCOME_RULES, incomeRuleCache, title, canonicalIncomeSource(source) ?: source)
     }
 
-    fun expenseRules(): Map<String, String> = synchronized(lock) { expenseRuleCache.toMap() }
-
-    fun markManualCategory(entryId: Long) {
-        if (entryId > 0) addId(MANUAL_CATEGORY_IDS, entryId)
-    }
-
-    fun markManualCategories(entryIds: Collection<Long>) {
-        synchronized(lock) {
-            val changed = manualCategoryIds.addAll(entryIds.asSequence().filter { it > 0 }.map(Long::toString).toSet())
-            if (changed) preferences.edit().putStringSet(MANUAL_CATEGORY_IDS, manualCategoryIds.toSet()).apply()
-        }
-    }
-
-    fun unmarkManualCategories(entryIds: Collection<Long>) {
-        synchronized(lock) {
-            val changed = manualCategoryIds.removeAll(entryIds.asSequence().filter { it > 0 }.map(Long::toString).toSet())
-            if (changed) preferences.edit().putStringSet(MANUAL_CATEGORY_IDS, manualCategoryIds.toSet()).apply()
-        }
-    }
-
-    fun isManualCategory(entryId: Long): Boolean = entryId > 0 && synchronized(lock) {
-        entryId.toString() in manualCategoryIds
-    }
-
     fun markManualMultiCategory(entryId: Long) {
         if (entryId <= 0) return
         synchronized(lock) {
@@ -101,12 +79,18 @@ class EntryRuleMemory(context: Context) {
         }
     }
 
-    fun isManualMultiCategory(entryId: Long): Boolean = entryId > 0 && synchronized(lock) {
-        entryId.toString() in manualMultiCategoryIds
+    fun isManualMultiCategory(entry: LedgerEntry): Boolean = entry.id > 0 && synchronized(lock) {
+        val id = entry.id.toString()
+        id in manualMultiCategoryIds ||
+            id in manualCategoryIds && matchesLegacyManualExpenseTag(entry, expenseRuleCache[normalize(entry.title)])
     }
 
     fun markManualPlace(entryId: Long) {
-        if (entryId > 0) addId(MANUAL_PLACE_IDS, entryId)
+        if (entryId <= 0) return
+        synchronized(lock) {
+            manualPlaceIds += entryId.toString()
+            preferences.edit().putStringSet(MANUAL_PLACE_IDS, manualPlaceIds.toSet()).apply()
+        }
     }
 
     fun isManualPlace(entryId: Long): Boolean = entryId > 0 && synchronized(lock) {
@@ -116,19 +100,18 @@ class EntryRuleMemory(context: Context) {
     /**
      * Keeps a rejected automatic-tag proposal out of later one-click scans.
      *
-     * The key includes the ledger row, current contents, active tag mode and
+     * The key includes the ledger row, current contents and
      * complete candidate set. Editing the bill or receiving a genuinely new
      * suggestion can therefore surface a fresh proposal later.
      */
     fun dismissTagRecognitionProposal(
         entry: LedgerEntry,
-        multiLevelEnabled: Boolean,
         candidateCategories: List<String>
     ) {
         if (entry.id <= 0 || candidateCategories.none(String::isNotBlank)) return
         synchronized(lock) {
             val changed = dismissedTagRecognitionProposals.add(
-                tagRecognitionProposalKey(entry, multiLevelEnabled, candidateCategories)
+                tagRecognitionProposalKey(entry, candidateCategories)
             )
             if (changed) {
                 preferences.edit()
@@ -143,11 +126,10 @@ class EntryRuleMemory(context: Context) {
 
     fun isTagRecognitionProposalDismissed(
         entry: LedgerEntry,
-        multiLevelEnabled: Boolean,
         candidateCategories: List<String>
     ): Boolean =
         entry.id > 0 && candidateCategories.any(String::isNotBlank) && synchronized(lock) {
-            tagRecognitionProposalKey(entry, multiLevelEnabled, candidateCategories) in dismissedTagRecognitionProposals
+            tagRecognitionProposalKey(entry, candidateCategories) in dismissedTagRecognitionProposals
         }
 
     private fun writeRule(key: String, cache: MutableMap<String, String>, title: String, value: String) {
@@ -165,14 +147,6 @@ class EntryRuleMemory(context: Context) {
             }
         }
     }.getOrElse { emptyMap() }
-
-    private fun addId(key: String, entryId: Long) {
-        synchronized(lock) {
-            val ids = if (key == MANUAL_CATEGORY_IDS) manualCategoryIds else manualPlaceIds
-            ids += entryId.toString()
-            preferences.edit().putStringSet(key, ids.toSet()).apply()
-        }
-    }
 
     private fun normalize(title: String): String = title
         .trim()
@@ -193,7 +167,6 @@ class EntryRuleMemory(context: Context) {
 
 internal fun tagRecognitionProposalKey(
     entry: LedgerEntry,
-    multiLevelEnabled: Boolean,
     candidateCategories: List<String>
 ): String {
     val candidates = candidateCategories.asSequence()
@@ -215,7 +188,7 @@ internal fun tagRecognitionProposalKey(
         append("v2\u001F")
         append(entry.id)
         append('\u001F')
-        append(if (multiLevelEnabled) "multi" else "single")
+        append("multi")
         append('\u001F')
         append(fingerprint)
         append('\u001F')

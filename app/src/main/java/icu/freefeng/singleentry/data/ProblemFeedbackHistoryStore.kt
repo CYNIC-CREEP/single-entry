@@ -6,13 +6,25 @@ import org.json.JSONObject
 
 enum class ProblemFeedbackStatus(val value: String) {
     PENDING("pending"),
-    COMPLETED("completed");
+    PROCESSING("processing"),
+    COMPLETED("completed"),
+    DELETED("deleted");
+
+    internal val allowsSubmitterChanges: Boolean
+        get() = this == PENDING || this == PROCESSING
 
     companion object {
-        fun from(value: String): ProblemFeedbackStatus = when (value.lowercase()) {
-            "completed", "complete", "processed", "done", "resolved", "finished", "closed" -> COMPLETED
-            else -> PENDING
-        }
+        fun from(value: String): ProblemFeedbackStatus = fromOrNull(value) ?: PENDING
+
+        internal fun fromOrNull(value: String): ProblemFeedbackStatus? =
+            when (value.trim().lowercase().replace(' ', '_').replace('-', '_')) {
+                "pending", "pending_review", "open", "new", "待处理", "待审核" -> PENDING
+                "processing", "in_progress", "inprogress", "处理中", "正在处理" -> PROCESSING
+                "completed", "complete", "processed", "done", "resolved", "finished", "closed",
+                "已完成", "已解决", "已处理", "完成", "解决", "处理完成", "处理完毕" -> COMPLETED
+                "deleted", "已删除" -> DELETED
+                else -> null
+            }
     }
 }
 
@@ -34,7 +46,10 @@ data class ProblemFeedbackHistory(
     val createdAt: Long,
     val appVersion: String,
     val status: ProblemFeedbackStatus = ProblemFeedbackStatus.PENDING,
-    val issues: List<ProblemHistoryIssue>
+    val issues: List<ProblemHistoryIssue>,
+    val resolution: String = "",
+    val fixedInVersion: String = "",
+    val completedAt: Long? = null
 )
 
 internal object ProblemFeedbackHistoryStore {
@@ -51,7 +66,7 @@ internal object ProblemFeedbackHistoryStore {
             val array = JSONArray(raw)
             buildList {
                 repeat(array.length()) { index ->
-                    parseRecord(array.optJSONObject(index))?.let(::add)
+                    parseLocalProblemRecord(array.optJSONObject(index))?.let(::add)
                 }
             }.sortedByDescending(ProblemFeedbackHistory::createdAt)
         }.getOrDefault(emptyList())
@@ -75,22 +90,28 @@ internal object ProblemFeedbackHistoryStore {
             .putString(RECORDS_KEY, array.toString())
             .apply()
     }
-
-    private fun parseRecord(json: JSONObject?): ProblemFeedbackHistory? {
-        json ?: return null
-        val uploadId = json.optString("uploadId")
-        val remoteName = json.optString("remoteName")
-        if (uploadId.isBlank() || remoteName.isBlank()) return null
-        return ProblemFeedbackHistory(
-            uploadId = uploadId,
-            remoteName = remoteName,
-            createdAt = json.optLong("createdAt"),
-            appVersion = json.optString("appVersion"),
-            status = ProblemFeedbackStatus.from(json.optString("status")),
-            issues = parseIssues(json.optJSONArray("issues"))
-        )
-    }
 }
+
+internal fun parseLocalProblemRecord(json: JSONObject?): ProblemFeedbackHistory? {
+    json ?: return null
+    val uploadId = json.optString("uploadId")
+    val remoteName = json.optString("remoteName")
+    val status = ProblemFeedbackStatus.from(json.optString("status"))
+    if (uploadId.isBlank() || remoteName.isBlank() || status == ProblemFeedbackStatus.DELETED) return null
+    return ProblemFeedbackHistory(
+        uploadId = uploadId,
+        remoteName = remoteName,
+        createdAt = json.optLong("createdAt"),
+        appVersion = json.optString("appVersion"),
+        status = status,
+        issues = parseIssues(json.optJSONArray("issues")),
+        resolution = json.problemStatusText("resolution"),
+        fixedInVersion = json.problemStatusText("fixedInVersion"),
+        completedAt = json.optLong("completedAt").takeIf { it > 0 }
+    )
+}
+
+internal fun JSONObject.problemStatusText(key: String): String = (opt(key) as? String)?.trim().orEmpty()
 
 internal fun ProblemFeedbackHistory.toLocalJson(): JSONObject = JSONObject().apply {
     put("uploadId", uploadId)
@@ -99,6 +120,9 @@ internal fun ProblemFeedbackHistory.toLocalJson(): JSONObject = JSONObject().app
     put("appVersion", appVersion)
     put("status", status.value)
     put("issues", issues.toJson())
+    if (resolution.isNotBlank()) put("resolution", resolution)
+    if (fixedInVersion.isNotBlank()) put("fixedInVersion", fixedInVersion)
+    completedAt?.let { put("completedAt", it) }
 }
 
 internal fun List<ProblemHistoryIssue>.toJson(): JSONArray = JSONArray().apply {

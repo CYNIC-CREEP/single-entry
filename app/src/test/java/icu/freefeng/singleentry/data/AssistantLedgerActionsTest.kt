@@ -31,12 +31,31 @@ class AssistantLedgerActionsTest {
         assertEquals(original, findAssistantRelabelCandidates(relative, listOf(original), listOf(original), now, zone).autoSelect)
     }
 
+    @Test fun explicitShopRequestsRequireSelectionAndAdviceStaysReadOnly() {
+        listOf("这个分类不对", "海底捞这笔应该怎么分类？", "不要改这笔标签，只告诉我是什么分类",
+            "把海底捞的备注改成火锅", "我已经把标签改成了火锅").forEach { question ->
+            assertNull(question, assistantLedgerAction(question))
+        }
+        val first = original.copy(id = 8, title = "菌汤锅", placeName = "海底捞")
+        val second = original.copy(id = 9, title = "番茄锅", placeName = "海底捞")
+        val request = assistantLedgerAction("帮我把海底捞这笔重新分类") as AssistantLedgerAction.Relabel
+        val candidates = findAssistantRelabelCandidates(request, listOf(original, first, second), emptyList(), now, zone)
+        assertEquals(listOf(first, second), candidates.rows)
+        assertNull(candidates.autoSelect)
+        val exact = assistantLedgerAction("把海底捞的番茄锅改成火锅标签") as AssistantLedgerAction.Relabel
+        assertEquals("火锅", exact.requestedTag)
+        assertEquals(second, findAssistantRelabelCandidates(exact, listOf(first, second), emptyList(), now, zone).autoSelect)
+        val unmatched = assistantLedgerAction("把这笔没记的甜甜圈改成主食标签") as AssistantLedgerAction.Relabel
+        assertNull(findAssistantRelabelCandidates(unmatched, listOf(first), listOf(first), now, zone).autoSelect)
+    }
+
     @Test fun confirmRechecksRevisionAndOnlyChangesPermittedTagFields() {
-        val preferences = AppPreferences(multiLevelExpenseEnabled = false)
-        val plan = AssistantRelabelPlan(original, "drink")
+        val preferences = AppPreferences()
+        val plan = AssistantRelabelPlan(original, "multi-group:drinks")
         assertNull(plan.prepareConfirmed(original.copy(amountCents = 1600), preferences))
-        assertNull(plan.prepareConfirmed(original, preferences.copy(hiddenExpenseCategories = setOf("drink"))))
-        assertEquals(original.copy(category = "drink", singleLevelCategory = "drink"),
+        assertNull(plan.prepareConfirmed(original, preferences.copy(hiddenMultiExpenseGroups = setOf("drinks"))))
+        assertEquals(original.copy(category = "multi-group:drinks", multiLevelCategory = "multi-group:drinks",
+            multiLevelCategories = listOf("multi-group:drinks")),
             plan.prepareConfirmed(original, preferences))
         assertNull(plan.prepareConfirmed(original.copy(type = EntryType.NOTE), preferences))
     }

@@ -38,6 +38,7 @@ class ThemePaletteCompatibilityTest {
     @Test
     fun themeRevealCircleReachesTheCornerFurthestFromTheButton() {
         assertEquals(5f, themeRevealRadius(Offset(3f, 0f), width = 3f, height = 4f), 0.001f)
+        assertEquals(7f, themeRevealRadius(Offset(3f, 0f), width = 3f, height = 4f, fadeWidth = 2f), 0.001f)
         assertEquals(5f, themeRevealRadius(Offset(0f, 4f), width = 3f, height = 4f), 0.001f)
         assertEquals(2.5f, themeRevealRadius(Offset(1.5f, 2f), width = 3f, height = 4f), 0.001f)
     }

@@ -1,14 +1,12 @@
 package icu.freefeng.singleentry.ui.screens
 
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,8 +35,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +57,8 @@ import icu.freefeng.singleentry.data.multiExpenseGroupIdOfCategory
 import icu.freefeng.singleentry.data.multiExpenseGroupOf
 import icu.freefeng.singleentry.data.multiExpenseItemOf
 import icu.freefeng.singleentry.ui.LocalLayoutScale
+import icu.freefeng.singleentry.ui.ledgerPageGutter
+import icu.freefeng.singleentry.ui.ledgerPagePadding
 import icu.freefeng.singleentry.ui.LocalSubpageActive
 import icu.freefeng.singleentry.ui.LedgerPanelCorner
 import icu.freefeng.singleentry.ui.ScrollEdgeLayout
@@ -67,6 +71,7 @@ import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.dateTitle
 import icu.freefeng.singleentry.ui.formatMoney
 import icu.freefeng.singleentry.ui.monthKey
+import icu.freefeng.singleentry.ui.ledgerModuleShadow
 import java.time.YearMonth
 import kotlinx.coroutines.launch
 
@@ -74,6 +79,7 @@ private enum class TodayPage { HOME, DAILY, BUDGET, ANALYSIS }
 private const val HomePreviewLedgerOrigin = "home-preview-ledger"
 private const val HomePreviewHeaderOrigin = "home-preview-ledger-header"
 internal const val HomeBudgetOrigin = "home-budget"
+private val HomePreviewHeaderActionSize = 48.dp
 
 @Composable
 fun TodayScreen(
@@ -254,6 +260,7 @@ private fun TodayHome(
     val todayLabelParts = dateTitle(referenceTime).split(" ", limit = 2)
     val haptics = LocalHapticFeedback.current
     val layoutScale = LocalLayoutScale.current
+    val overviewCardInset = ledgerPageGutter()
     LedgerActionViewport(
         modifier = Modifier.statusBarsPadding(),
         action = { LedgerRecordAction(onClick = { editingEntry = null; showEditor = true }) }
@@ -262,7 +269,7 @@ private fun TodayHome(
             ScrollEdgeLayout(Modifier.fillMaxSize(), topBar = {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(
-                        start = 18.dp * layoutScale, top = 18.dp * layoutScale,
+                        start = overviewCardInset, top = 18.dp * layoutScale,
                         end = 12.dp * layoutScale, bottom = 10.dp * layoutScale
                     ),
                     verticalAlignment = Alignment.CenterVertically
@@ -287,20 +294,46 @@ private fun TodayHome(
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState(), overscrollEffect = null)
                         .padding(
-                            start = 18.dp * layoutScale, top = topInset + 2.dp * layoutScale,
-                            end = 18.dp * layoutScale, bottom = bottomClearance + 12.dp
+                            top = topInset + 2.dp * layoutScale,
+                            bottom = bottomClearance + 12.dp
                         ),
-                    verticalArrangement = Arrangement.spacedBy(14.dp * layoutScale)
+                    verticalArrangement = Arrangement.spacedBy(HomeCardSpacing)
                 ) {
-                    HomeSpendingCard(snapshot, onOpenAnalysis = onOpenAnalysis)
-                    Card(
-                        modifier = Modifier.fillMaxWidth().subpageOrigin(
-                            HomePreviewLedgerOrigin, MaterialTheme.colorScheme.surface, LedgerPanelCorner
+                    val budget = preferences.budgetForMonth(YearMonth.from(snapshot.day)).expenseBudget
+                    HomeOverviewCards(
+                        snapshot = snapshot,
+                        summary = HomeBudgetSummary(
+                            budgetCents = if (budget.isFinite()) (budget * 100).toLong().coerceAtLeast(0L) else 0L,
+                            spentCents = snapshot.monthExpenseCents
                         ),
-                        shape = MaterialTheme.shapes.large,
+                        cardInset = overviewCardInset,
+                        onOpenBudget = onOpenBudget,
+                        onOpenAnalysis = onOpenAnalysis
+                    )
+                    val previewShape = MaterialTheme.shapes.large
+                    val previewEmpty = previewEntries.isEmpty()
+                    val previewTitleStyle = MaterialTheme.typography.titleMedium
+                    // Balance the space below the invitation with the space after the header text.
+                    val previewBottomPadding = if (previewEmpty) {
+                        val lineHeight = with(LocalDensity.current) { previewTitleStyle.lineHeight.toDp() }
+                        (HomePreviewHeaderActionSize - lineHeight).coerceAtLeast(0.dp) / 2
+                    } else 12.dp
+                    Card(
+                        modifier = Modifier.padding(horizontal = overviewCardInset)
+                            .fillMaxWidth()
+                            .ledgerModuleShadow(previewShape)
+                            .subpageOrigin(
+                                HomePreviewLedgerOrigin,
+                                MaterialTheme.colorScheme.surface,
+                                LedgerPanelCorner
+                            ),
+                        shape = previewShape,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(
+                            modifier = Modifier.padding(start = 12.dp, top = 12.dp, end = 12.dp, bottom = previewBottomPadding),
+                            verticalArrangement = Arrangement.spacedBy(if (previewEmpty) 0.dp else 6.dp)
+                        ) {
                             Row(
                                 Modifier.fillMaxWidth().subpageOrigin(
                                     HomePreviewHeaderOrigin, MaterialTheme.colorScheme.surface, LedgerPanelCorner
@@ -310,23 +343,24 @@ private fun TodayHome(
                                 Text(
                                     "今日账目",
                                     Modifier.weight(1f),
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = previewTitleStyle,
                                     fontWeight = FontWeight.Bold
                                 )
                                 IconButton(
-                                    onClick = { onOpenManager(HomePreviewLedgerOrigin) }
+                                    onClick = { onOpenManager(HomePreviewLedgerOrigin) },
+                                    modifier = Modifier.size(HomePreviewHeaderActionSize)
+                                        .semantics { contentDescription = "查看全部今日账目" }
                                 ) {
-                                    Icon(
-                                        Icons.AutoMirrored.Rounded.ArrowForward,
-                                        contentDescription = "查看全部今日账目",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
+                                    RoundedTriangleIcon(
+                                        modifier = Modifier.size(20.dp).rotate(90f),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        filled = true
                                     )
                                 }
                             }
-                            if (previewEntries.isEmpty()) {
+                            if (previewEmpty) {
                                 TextButton(onClick = { editingEntry = null; showEditor = true }) {
-                                    Text("从今天的第一笔开始")
+                                    Text("从今天的第一笔开始吧~")
                                 }
                             }
                             previewEntries.forEach { entry ->
@@ -334,6 +368,7 @@ private fun TodayHome(
                                     LedgerEntryRow(
                                         entry = entry,
                                         modifier = Modifier.ledgerRowEntrance(entry.id == arrival.id),
+                                        showCardShadow = false,
                                         showSpecificTime = preferences.showSpecificTime,
                                         hideMarkers = preferences.hideEntryMarkers,
                                         onClick = { editingEntry = entry; showEditor = true },
@@ -363,14 +398,6 @@ private fun TodayHome(
                             }
                         }
                     }
-                    val budget = preferences.budgetForMonth(YearMonth.from(snapshot.day)).expenseBudget
-                    HomeBudgetCard(
-                        summary = HomeBudgetSummary(
-                            budgetCents = if (budget.isFinite()) (budget * 100).toLong().coerceAtLeast(0L) else 0L,
-                            spentCents = snapshot.monthExpenseCents
-                        ),
-                        onOpenBudget = onOpenBudget
-                    )
                 }
             }
             LedgerSnackbarHost(
@@ -405,13 +432,13 @@ private fun TodayHome(
             CategoryPickerDialog(entry, preferences, { markingEntry = null }) { category, categories ->
                 onSave(entry.copy(
                     category = category,
-                    multiLevelCategory = category.takeIf { preferences.multiLevelExpenseEnabled },
-                    multiLevelCategories = categories ?: entry.multiLevelCategories
+                    multiLevelCategory = category,
+                    multiLevelCategories = categories
                 ))
                 markingEntry = null
             }
         } else if (entry.type == EntryType.INCOME) {
-            IncomeSourcePickerDialog(entry, preferences, { markingEntry = null }) { source ->
+            IncomeSourcePickerDialog(entry, { markingEntry = null }) { source ->
                 onSave(entry.copy(incomeSource = source)); markingEntry = null
             }
         }
@@ -642,12 +669,7 @@ internal fun MergedExpenseDetailScreen(
         }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 18.dp * layoutScale,
-                top = 8.dp,
-                end = 18.dp * layoutScale,
-                bottom = 130.dp,
-            ),
+            contentPadding = ledgerPagePadding(top = 8.dp, bottom = 130.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp * layoutScale),
         ) {
             items(group.entries, key = { it.id }) { entry ->

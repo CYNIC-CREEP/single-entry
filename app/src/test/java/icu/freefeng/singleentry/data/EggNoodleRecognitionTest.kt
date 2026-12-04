@@ -31,7 +31,7 @@ class EggNoodleRecognitionTest {
         val old = LedgerEntry(id = 42, title = "鸡蛋面", amountCents = 1190,
             category = "multi:fresh:鸡蛋", multiLevelCategories = listOf("multi:fresh:鸡蛋"))
         val proposed = listOfNotNull(classifyMultiExpense(old.title))
-        val detail = tagRecognitionChangeDetail(old, proposed, true)!!
+        val detail = tagRecognitionChangeDetail(old, proposed)!!
         assertTrue(detail.substringBefore("→").contains("生鲜水果/鸡蛋"))
         assertTrue(detail.substringAfter("→").contains("正餐主食/汤面"))
         assertEquals("multi:fresh:鸡蛋", old.category)

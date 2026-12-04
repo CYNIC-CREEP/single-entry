@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,6 +22,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import icu.freefeng.singleentry.ui.LocalLedgerDockHeight
+import icu.freefeng.singleentry.ui.softCardShadow
 
 private val LedgerActionSize = 48.dp
 
@@ -79,10 +81,18 @@ internal fun LedgerFloatingAction(
 ) {
     FloatingActionButton(
         onClick = onClick,
-        modifier = modifier.size(LedgerActionSize).semantics { contentDescription = description },
+        modifier = modifier.size(LedgerActionSize)
+            .softCardShadow(CircleShape, strength = 0.85f)
+            .semantics { contentDescription = description },
         shape = CircleShape,
         containerColor = MaterialTheme.colorScheme.primaryContainer,
         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        elevation = FloatingActionButtonDefaults.elevation(
+            defaultElevation = 0.dp,
+            pressedElevation = 0.dp,
+            focusedElevation = 0.dp,
+            hoveredElevation = 0.dp
+        ),
         content = content
     )
 }

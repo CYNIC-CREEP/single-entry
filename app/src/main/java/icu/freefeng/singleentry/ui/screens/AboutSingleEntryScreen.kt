@@ -21,8 +21,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +50,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import icu.freefeng.singleentry.ui.ledgerModuleShadow
 import icu.freefeng.singleentry.BuildConfig
 import icu.freefeng.singleentry.R
 import icu.freefeng.singleentry.UpdateState
@@ -54,8 +58,21 @@ import icu.freefeng.singleentry.ProblemUploadState
 import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.ProblemIssueDraft
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
+import icu.freefeng.singleentry.ui.ledgerPageGutter
+import icu.freefeng.singleentry.ui.SubpageBackHandler
+import icu.freefeng.singleentry.ui.SubpageTransitionHost
+import icu.freefeng.singleentry.update.GITHUB_PROJECT_URL
 
 private const val AUTHOR_QQ = "3207770874"
+private enum class AboutPage { OVERVIEW, FONT_SOURCES }
+
+private data class FontSource(val name: String, val description: String, val url: String)
+
+private val fontSources = listOf(
+    FontSource("小赖手写", "小赖字体 · 内置默认 · SIL OFL 1.1", "https://github.com/lxgw/kose-font"),
+    FontSource("书卷", "Android 系统衬线字体，字形随设备与语言而异", "https://source.android.com/docs/core/fonts/custom-font-fallback"),
+    FontSource("悠哉手写", "悠哉字体 · 按需下载 · SIL OFL 1.1", "https://github.com/lxgw/yozai-font")
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,37 +86,56 @@ fun AboutSingleEntryScreen(
     onUploadProblems: (List<ProblemIssueDraft>) -> Unit,
     onDismissProblemUploadState: () -> Unit
 ) {
+    var page by rememberSaveable { mutableStateOf(AboutPage.OVERVIEW) }
+    val closeFontSources = { page = AboutPage.OVERVIEW }
+    SubpageBackHandler(page == AboutPage.FONT_SOURCES, closeFontSources)
+    SubpageTransitionHost(
+        route = page,
+        parentOf = { if (it == AboutPage.FONT_SOURCES) AboutPage.OVERVIEW else null }
+    ) { destination ->
+        when (destination) {
+            AboutPage.OVERVIEW -> AboutOverview(
+                preferences, updateState, onBack, onPreferencesChanged, onCheckUpdates,
+                problemUploadState, onUploadProblems, onDismissProblemUploadState,
+                onOpenFontSources = { page = AboutPage.FONT_SOURCES }
+            )
+            AboutPage.FONT_SOURCES -> FontSourcesScreen(onBack = closeFontSources)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AboutOverview(
+    preferences: AppPreferences,
+    updateState: UpdateState,
+    onBack: () -> Unit,
+    onPreferencesChanged: (AppPreferences) -> Unit,
+    onCheckUpdates: () -> Unit,
+    problemUploadState: ProblemUploadState,
+    onUploadProblems: (List<ProblemIssueDraft>) -> Unit,
+    onDismissProblemUploadState: () -> Unit,
+    onOpenFontSources: () -> Unit,
+) {
     val context = LocalContext.current
+    val gutter = ledgerPageGutter()
     var showProblemDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = { Text("关于 single entry", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.background
-                )
-            )
-        }
+        topBar = { AboutToolbar("关于 single entry", onBack) }
     ) { padding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 120.dp) + padding,
+            contentPadding = PaddingValues(start = gutter, end = gutter, bottom = 120.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().ledgerModuleShadow(MaterialTheme.shapes.large),
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f)
@@ -193,7 +229,7 @@ fun AboutSingleEntryScreen(
                 SettingsCard {
                     SettingsRow(
                         icon = Icons.Rounded.ChatBubble,
-                        title = "作者QQ",
+                        title = "联系作者",
                         subtitle = "",
                         onClick = { openAuthorQq(context) }
                     )
@@ -203,6 +239,25 @@ fun AboutSingleEntryScreen(
                         title = "反馈问题",
                         subtitle = "",
                         onClick = { showProblemDialog = true }
+                    )
+                }
+            }
+
+            item { SectionTitle("其他") }
+            item {
+                SettingsCard {
+                    SettingsSubpageRow(
+                        destination = AboutPage.FONT_SOURCES,
+                        icon = Icons.Rounded.TextFields,
+                        title = "字体来源",
+                        onClick = onOpenFontSources
+                    )
+                    SettingsDivider()
+                    SettingsRow(
+                        icon = Icons.Rounded.Code,
+                        title = "GitHub",
+                        subtitle = "查看项目主页",
+                        onClick = { openAboutLink(context, GITHUB_PROJECT_URL) }
                     )
                 }
             }
@@ -219,6 +274,55 @@ fun AboutSingleEntryScreen(
                 showProblemDialog = false
             }
         )
+    }
+}
+
+@Composable
+private fun FontSourcesScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val gutter = ledgerPageGutter()
+    Scaffold(topBar = { AboutToolbar("字体来源", onBack) }) { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
+            contentPadding = PaddingValues(start = gutter, end = gutter, bottom = 120.dp) + padding
+        ) {
+            item {
+                SettingsCard {
+                    fontSources.forEachIndexed { index, source ->
+                        if (index > 0) SettingsDivider()
+                        SettingsRow(
+                            icon = Icons.Rounded.TextFields,
+                            title = source.name,
+                            subtitle = source.description,
+                            onClick = { openAboutLink(context, source.url) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AboutToolbar(title: String, onBack: () -> Unit) {
+    TopAppBar(
+        title = { Text(title, fontWeight = FontWeight.Bold) },
+        navigationIcon = {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.background,
+            scrolledContainerColor = MaterialTheme.colorScheme.background
+        )
+    )
+}
+
+private fun openAboutLink(context: Context, url: String) {
+    if (!tryStartActivity(context, Intent(Intent.ACTION_VIEW, Uri.parse(url)))) {
+        Toast.makeText(context, "暂时无法打开链接", Toast.LENGTH_SHORT).show()
     }
 }
 

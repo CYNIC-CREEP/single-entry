@@ -137,6 +137,27 @@ class CloudSubmissionClientTest {
         assertTrue(storageCalled)
     }
 
+    @Test fun unusableSuccessfulProxyResponseTriesTheRawJsonWithoutCredentials() {
+        listOf("<html>Checking your browser</html>", """{"code":500,"message":"not found","data":null}""").forEach { badProxy ->
+            val downloadUrls = mutableListOf<String>()
+            val client = CloudSubmissionClient { _, url, headers, _ ->
+                when {
+                    url.endsWith("/api/auth/login") -> session
+                    url.endsWith("/api/fs/get") -> CloudReply(200, """{"code":200,"data":{"raw_url":"https://storage.example.test/feedback"}}""")
+                    else -> {
+                        downloadUrls += url
+                        assertTrue(headers.isEmpty())
+                        if (url.startsWith("$CLOUD_BASE/p/")) CloudReply(200, badProxy)
+                        else CloudReply(200, "\uFEFF" + """{"status":"completed"}""")
+                    }
+                }
+            }
+            assertEquals("completed", client.readProblem(name).getString("status"))
+            assertEquals(2, downloadUrls.size)
+            assertEquals("https://storage.example.test/feedback", downloadUrls.last())
+        }
+    }
+
     @Test fun onlyProjectSubmissionPathsAndValidRecordNamesAreAccepted() {
         var calls = 0
         val client = CloudSubmissionClient { _, _, _, _ -> calls++; success }

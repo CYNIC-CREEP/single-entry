@@ -73,6 +73,8 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
         private set
     var activeChatTurnId by mutableStateOf<String?>(null)
         private set
+    var streamingReply by mutableStateOf("")
+        private set
     var chatHistoryError by mutableStateOf("")
         private set
     var error by mutableStateOf("")
@@ -153,7 +155,10 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
                 reportError = if (!attempt.succeeded) "上次分析未完成，点击刷新后重试" else ""
             }
         }
-        boundQuestionContext = facts.questionContextFingerprint
+        if (boundQuestionContext != facts.questionContextFingerprint) {
+            boundQuestionContext = facts.questionContextFingerprint
+            invalidateActiveQuestion()
+        }
     }
 
     fun shouldAutomaticallyAnalyze(facts: LedgerAssistantFacts): Boolean {
@@ -195,6 +200,7 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
             configured = active.isConfigured
             autoAnalysisEnabled = active.autoAnalysisEnabled
             configRevision++
+            invalidateActiveQuestion()
             cache = null
             attempt = AssistantAttempt()
             boundContext = ""
@@ -304,7 +310,13 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
         updateChatDay(session.copy(turns = session.turns + turn))
     }
 
-    fun ask(facts: LedgerAssistantFacts, question: String, entries: List<LedgerEntry>, preferences: AppPreferences): Boolean {
+    fun ask(
+        facts: LedgerAssistantFacts,
+        question: String,
+        entries: List<LedgerEntry>,
+        preferences: AppPreferences,
+        places: List<Place>
+    ): Boolean {
         val text = question.trim().take(800)
         if (busy || !initialized || text.isBlank()) return false
         val requestedAt = System.currentTimeMillis()
@@ -323,9 +335,11 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
         )
         activeChatDay = day
         activeChatTurnId = pending.id
+        streamingReply = ""
         updateChatDay(session.copy(turns = session.turns + pending))
         questionJob = viewModelScope.launch {
             var draft = pending
+            val reply = StringBuilder()
             fun stillActive() = activeChatTurnId == pending.id
             fun stillCurrent() = stillActive() && ledgerContext == boundQuestionContext && settingsRevision == configRevision
             try {
@@ -336,7 +350,13 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
                             draft = draft.copy(evidence = evidence.map(AssistantChatEvidence::from))
                             saveChatTurn(day, draft)
                         }
-                    })
+                    },
+                    onDelta = { delta ->
+                        if (!stillCurrent()) throw AssistantLedgerChangedException()
+                        reply.append(delta)
+                        streamingReply = reply.toString()
+                    },
+                    places = places)
                 if (!stillCurrent()) throw AssistantLedgerChangedException()
                 saveChatTurn(day, draft.copy(answer = result.text, local = result.local, followUp = result.turn))
             } catch (cancelled: CancellationException) {
@@ -350,10 +370,24 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
                 if (stillActive()) {
                     activeChatDay = null
                     activeChatTurnId = null
+                    streamingReply = ""
                 }
             }
         }
         return true
+    }
+
+    private fun invalidateActiveQuestion() {
+        val day = activeChatDay ?: return
+        val id = activeChatTurnId ?: return
+        val turn = chatDays.firstOrNull { it.day == day }?.turns?.firstOrNull { it.id == id }
+        activeChatDay = null
+        activeChatTurnId = null
+        streamingReply = ""
+        questionJob?.cancel()
+        if (turn != null) {
+            saveChatTurn(day, turn.copy(error = friendlyError(AssistantLedgerChangedException()), evidence = emptyList()))
+        }
     }
 
     fun deleteChatDay(day: String) {
@@ -363,6 +397,7 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
         if (activeChatDay == day) {
             activeChatDay = null
             activeChatTurnId = null
+            streamingReply = ""
             questionJob?.cancel()
         }
         chatDays = chatDays.filterNot { it.day == day }

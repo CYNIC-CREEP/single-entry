@@ -19,13 +19,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import icu.freefeng.singleentry.ui.SingleEntryApp
 import icu.freefeng.singleentry.ui.SingleEntryTheme
 import icu.freefeng.singleentry.ui.themeColorScheme
-import icu.freefeng.singleentry.ui.screens.LocalMarkerStyle
 import icu.freefeng.singleentry.data.DailyReminderManager
 
 class MainActivity : ComponentActivity() {
@@ -111,9 +109,7 @@ class MainActivity : ComponentActivity() {
                 preferences = viewModel.preferences,
                 darkTheme = nightMode
             ) {
-                CompositionLocalProvider(LocalMarkerStyle provides viewModel.preferences.markerStyle) {
-                    SingleEntryApp(viewModel)
-                }
+                SingleEntryApp(viewModel)
             }
         }
     }

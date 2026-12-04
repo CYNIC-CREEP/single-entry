@@ -3,6 +3,7 @@ package icu.freefeng.singleentry.ui
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -47,6 +48,7 @@ import icu.freefeng.singleentry.ui.screens.ProfileScreen
 import icu.freefeng.singleentry.ui.screens.AssistantChatScreen
 import icu.freefeng.singleentry.ui.screens.AssistantSettingsScreen
 import icu.freefeng.singleentry.ui.screens.TodayScreen
+import icu.freefeng.singleentry.update.BAIDU_RELEASE_PAGE_URL
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineStart
@@ -78,6 +80,14 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
     fun openLedgerDay(timestamp: Long) {
         requestedLedgerDay = timestamp
         navigateRoot(RootTab.HOME)
+    }
+    fun openUpdateLink(url: String) {
+        try {
+            uriHandler.openUri(url)
+            viewModel.dismissUpdateMessage()
+        } catch (_: IllegalArgumentException) {
+            Toast.makeText(context, "暂时无法打开下载链接", Toast.LENGTH_SHORT).show()
+        }
     }
     BackHandler(enabled = assistantDestination == null && pagerState.targetPage != RootTab.HOME.ordinal) {
         navigateRoot(RootTab.HOME)
@@ -153,6 +163,7 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
             screenState.SaveableStateProvider("assistant-chat") {
                 AssistantChatScreen(
                     entries = viewModel.entries,
+                    places = viewModel.places,
                     preferences = viewModel.preferences,
                     onSaveRelabel = { original, updated ->
                         if (viewModel.entries.firstOrNull { it.id == original.id } != original) false
@@ -225,7 +236,6 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
                         onSavePlace = viewModel::savePlace,
                         onDeletePlace = viewModel::deletePlace,
                         onPreferencesChanged = viewModel::updatePreferences,
-                        onNavigateLedgerDay = ::openLedgerDay,
                         onCheckUpdates = { viewModel.checkForUpdates(showLatest = true) },
                         onBackup = { viewModel.backupData(context) },
                         onImportBackup = { viewModel.importData(context, it) },
@@ -274,7 +284,7 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
 
     val releaseHighlights = viewModel.releaseHighlights
     if (releaseHighlights != null) {
-        SimpleMessageDialog(
+        UpdateMessageDialog(
             title = "${BuildConfig.VERSION_NAME} 更新内容",
             message = releaseHighlights.joinToString("\n\n") { "• $it" },
             onDismiss = viewModel::dismissReleaseHighlights
@@ -315,28 +325,44 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
     if (viewModel.clipboardSuggestions.isEmpty()) when (val state = viewModel.updateState) {
         is UpdateState.Available -> GlassAlertDialog(
             onDismissRequest = viewModel::dismissUpdateMessage,
+            scrollText = true,
             title = { Text("发现新版本 ${state.info.versionName} 🎉") },
             text = { Text(state.info.notes + if (state.info.publishedAt.isNotBlank()) "\n\n发布于 ${state.info.publishedAt}" else "") },
             confirmButton = {
-                TextButton(onClick = {
-                    uriHandler.openUri(state.info.apkUrl)
-                    viewModel.dismissUpdateMessage()
-                }) { Text("去下载") }
+                TextButton(onClick = { openUpdateLink(state.info.apkUrl) }) { Text("去下载") }
             },
             dismissButton = { TextButton(onClick = viewModel::dismissUpdateMessage) { Text("稍后") } }
         )
-        UpdateState.Latest -> SimpleMessageDialog("已经是最新版", "当前版本很新鲜，不用更新啦。", viewModel::dismissUpdateMessage)
-        is UpdateState.Error -> SimpleMessageDialog("检查失败", "${state.message}\n请检查网络后再试。", viewModel::dismissUpdateMessage)
+        UpdateState.Latest -> UpdateMessageDialog("暂未发现新版本", "当前版本 ${BuildConfig.VERSION_NAME}", viewModel::dismissUpdateMessage)
+        is UpdateState.Error -> UpdateMessageDialog(
+            "暂时无法更新",
+            "${state.message}。可以稍后重试，或在下载目录中选择正式版 APK 覆盖安装。",
+            viewModel::dismissUpdateMessage,
+            onOpenDownloads = { openUpdateLink(BAIDU_RELEASE_PAGE_URL) }
+        )
         else -> Unit
     }
 }
 
 @Composable
-private fun SimpleMessageDialog(title: String, message: String, onDismiss: () -> Unit) {
+private fun UpdateMessageDialog(
+    title: String,
+    message: String,
+    onDismiss: () -> Unit,
+    onOpenDownloads: (() -> Unit)? = null
+) {
     GlassAlertDialog(
         onDismissRequest = onDismiss,
+        scrollText = true,
         title = { Text(title) },
         text = { Text(message) },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("知道啦") } }
+        confirmButton = {
+            TextButton(onClick = onOpenDownloads ?: onDismiss) {
+                Text(if (onOpenDownloads == null) "知道啦" else "打开下载目录")
+            }
+        },
+        dismissButton = if (onOpenDownloads != null) {
+            { TextButton(onClick = onDismiss) { Text("知道啦") } }
+        } else null
     )
 }

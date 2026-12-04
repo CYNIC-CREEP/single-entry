@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
 import icu.freefeng.singleentry.ui.plus
+import icu.freefeng.singleentry.ui.ledgerPagePadding
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.clickable
@@ -56,6 +56,7 @@ import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.ui.compactDayLabel
 import icu.freefeng.singleentry.ui.formatSignedMoney
+import icu.freefeng.singleentry.ui.ledgerModuleShadow
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
@@ -102,7 +103,7 @@ fun RecycleBinScreen(
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(start = 18.dp, top = 4.dp, end = 18.dp, bottom = 120.dp) + padding,
+            contentPadding = ledgerPagePadding(top = 4.dp, bottom = 120.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
@@ -115,21 +116,20 @@ fun RecycleBinScreen(
             }
             if (entries.isEmpty()) {
                 item {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1f),
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(
-                            5.dp,
-                            Alignment.CenterVertically
-                        )
+                    val shape = MaterialTheme.shapes.large
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                            .ledgerModuleShadow(shape),
+                        shape = shape,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)
+                        ) {
                             Text("回收站是空的", fontWeight = FontWeight.Bold)
                             Text("误删的账目会暂时出现在这里", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -166,9 +166,10 @@ private fun RecycleBinRow(item: RecycleBinEntry, onRestore: () -> Unit) {
             (60f * 60f * 1000f)
     ).toInt()
     SwipeRestoreContainer(onRestore = onRestore) { foregroundModifier ->
+        val shape = MaterialTheme.shapes.medium
         Card(
-            modifier = foregroundModifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
+            modifier = foregroundModifier.fillMaxWidth().ledgerModuleShadow(shape, strength = 0.68f),
+            shape = shape,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Row(

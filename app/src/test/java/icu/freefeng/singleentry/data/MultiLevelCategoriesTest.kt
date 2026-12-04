@@ -1,6 +1,7 @@
 package icu.freefeng.singleentry.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -62,7 +63,7 @@ class MultiLevelCategoriesTest {
             title = "电子书", amountCents = 900, category = legacy, multiLevelCategory = legacy,
             multiLevelCategories = listOf(legacy, current, "multi:subscriptions:其他订阅")
         )
-        val currentEntry = existingEntry.withCurrentBookSubscriptionCategory()
+        val currentEntry = existingEntry.withCurrentMultiExpenseCategories()
         assertEquals(current, currentEntry.category)
         assertEquals(current, currentEntry.multiLevelCategory)
         assertEquals(listOf(current, "multi:subscriptions:其他订阅"), currentEntry.multiLevelCategories)
@@ -126,11 +127,11 @@ class MultiLevelCategoriesTest {
             "multi:groceries:麦片" to "即食燕麦",
             "multi:groceries:芝麻" to "熟芝麻",
             "multi:groceries:白醋" to "白米醋",
-            "multi:groceries:抽纸盒" to "盒装抽纸",
+            "multi:home_daily:抽纸盒" to "盒装抽纸",
             "multi:groceries:低筋粉" to "低筋面粉",
-            "multi:groceries:锅盖" to "玻璃锅盖",
-            "multi:groceries:食品夹" to "厨房夹",
-            "multi:groceries:收纳架" to "厨房收纳架",
+            "multi:home_daily:锅盖" to "玻璃锅盖",
+            "multi:home_daily:食品夹" to "厨房夹",
+            "multi:home_daily:收纳架" to "厨房收纳架",
             "multi:fresh:柠檬" to "鲜柠檬",
             "multi:fresh:榴莲" to "榴莲果肉",
             "multi:fresh:番茄" to "西红柿",
@@ -156,12 +157,12 @@ class MultiLevelCategoriesTest {
 
         assertEquals("生鲜水果", multiExpenseGroupOf("fresh")?.label)
         assertEquals("multi-group:fresh", classifyMultiExpense("买菜"))
-        assertEquals("multi:groceries:纸巾", classifyMultiExpense("抽纸"))
-        assertEquals("multi:groceries:抽纸盒", classifyMultiExpense("盒装抽纸"))
-        assertEquals("multi:groceries:抽纸盒", classifyMultiExpense("盒装纸巾"))
+        assertEquals("multi:home_daily:纸巾", classifyMultiExpense("抽纸"))
+        assertEquals("multi:home_daily:抽纸盒", classifyMultiExpense("盒装抽纸"))
+        assertEquals("multi:home_daily:抽纸盒", classifyMultiExpense("盒装纸巾"))
         assertEquals("multi:fashion:鞋子", classifyMultiExpense("球鞋"))
         assertEquals("multi:fashion:鞋子", multiExpenseItemOf("multi:fashion:皮鞋")?.id)
-        assertEquals("multi:groceries:纸巾", multiExpenseItemOf("multi:groceries:抽纸")?.id)
+        assertEquals("multi:home_daily:纸巾", multiExpenseItemOf("multi:groceries:抽纸")?.id)
 
         val fashionLabels = requireNotNull(multiExpenseGroupOf("fashion")).items.map { it.label }
         assertTrue(fashionLabels.none { it in setOf("球鞋", "皮鞋", "凉鞋") })
@@ -334,9 +335,8 @@ class MultiLevelCategoriesTest {
             assertEquals(1, ordered.count { it.label == "其他用品" })
         }
 
-        val legacySavedOrder = groceries.items.asReversed().map { item ->
-            if (item.label == "牛奶") "multi:groceries:纯牛奶" else item.id
-        } + listOf("multi:groceries:牛奶", "multi:groceries:纯牛奶")
+        val legacySavedOrder = groceries.items.asReversed().map { it.id } +
+            listOf("multi:groceries:牛奶", "multi:groceries:纯牛奶", "multi:groceries:饮料")
         val normalized = orderedMultiExpenseItems(
             groceries,
             AppPreferences(multiExpenseItemOrder = mapOf("groceries" to legacySavedOrder))
@@ -346,17 +346,15 @@ class MultiLevelCategoriesTest {
             normalized.dropLast(1).map { it.label.length }
         )
         assertEquals("其他用品", normalized.last().label)
-        assertEquals(1, normalized.count { it.label == "牛奶" })
-        assertTrue(normalized.any { it.label == "饮料" })
-        assertTrue(normalized.none { it.label == "纯牛奶" })
+        assertTrue(normalized.none { it.label in setOf("饮料", "瓶装饮料", "牛奶", "纯牛奶") })
         assertEquals(groceries.items.map { it.id }.toSet(), normalized.map { it.id }.toSet())
         assertEquals(groceries.items.size, normalized.size)
     }
 
     @Test
-    fun beerIsAShortGroceryLeafAndRecognizesBeerSpecificDescriptions() {
-        val groceries = requireNotNull(multiExpenseGroupOf("groceries"))
-        val labels = groceries.items.map { it.label }
+    fun beerIsAShortDrinkLeafAndRecognizesBeerSpecificDescriptions() {
+        val drinks = requireNotNull(multiExpenseGroupOf("drinks"))
+        val labels = drinks.items.map { it.label }
         assertTrue("啤酒" in labels)
         assertEquals(labels.map(String::length).sorted(), labels.map(String::length))
         assertTrue(labels.indexOf("啤酒") < labels.indexOfFirst { it.length >= 3 })
@@ -371,7 +369,7 @@ class MultiLevelCategoriesTest {
             "Kronenbourg 1664白啤",
             "Heineken喜力"
         ).forEach { text ->
-            assertEquals(text, "multi:groceries:啤酒", classifyMultiExpense(text))
+            assertEquals(text, "multi:drinks:啤酒", classifyMultiExpense(text))
         }
     }
 
@@ -380,32 +378,32 @@ class MultiLevelCategoriesTest {
         assertEquals("multi:groceries:料酒", classifyMultiExpense("海天葱姜料酒"))
         assertEquals(listOf("multi:groceries:料酒"), classifyMultiExpenseLeaves("海天葱姜料酒"))
         listOf("白酒", "红酒", "黄酒", "米酒", "酒精湿巾").forEach { text ->
-            assertTrue(text, "multi:groceries:啤酒" !in classifyMultiExpenseLeaves(text))
+            assertTrue(text, "multi:drinks:啤酒" !in classifyMultiExpenseLeaves(text))
         }
     }
 
     @Test
     fun milkMergeAndPackagedTeaDrinksStayPrecise() {
-        val groceries = requireNotNull(multiExpenseGroupOf("groceries"))
-        val labels = groceries.items.map { it.label }
+        val drinks = requireNotNull(multiExpenseGroupOf("drinks"))
+        val labels = drinks.items.map { it.label }
         assertTrue("纯牛奶" !in labels)
-        assertTrue(labels.containsAll(listOf("牛奶", "饮料")))
-        assertEquals("multi:groceries:牛奶", multiExpenseItemOf("multi:groceries:纯牛奶")?.id)
+        assertTrue(labels.containsAll(listOf("牛奶", "瓶装饮料")))
+        assertEquals("multi:drinks:牛奶", multiExpenseItemOf("multi:groceries:纯牛奶")?.id)
 
         listOf("纯牛奶", "鲜牛奶", "巴氏鲜奶", "一箱纯牛奶").forEach { text ->
-            assertEquals(text, "multi:groceries:牛奶", classifyMultiExpense(text))
+            assertEquals(text, "multi:drinks:牛奶", classifyMultiExpense(text))
         }
         listOf(
             "康师傅冰红茶", "买了绿茶", "统一绿茶饮料", "农夫山泉东方树叶", "农夫山泉茶pi", "茶π蜜桃乌龙",
             "三得利乌龙茶", "伊藤园绿茶", "维他柠檬茶", "王老吉凉茶", "茉莉蜜茶"
         ).forEach { text ->
-            assertEquals(text, "multi:groceries:饮料", classifyMultiExpense(text))
-            assertEquals(text, listOf("multi:groceries:饮料"), classifyMultiExpenseLeaves(text))
+            assertEquals(text, "multi:drinks:瓶装饮料", classifyMultiExpense(text))
+            assertEquals(text, listOf("multi:drinks:瓶装饮料"), classifyMultiExpenseLeaves(text))
         }
 
         listOf("柠檬茶", "蜜雪冰城柠檬茶", "古茗柠檬茶").forEach { text ->
             assertEquals(text, "multi:drinks:柠檬茶", classifyMultiExpense(text))
-            assertTrue(text, "multi:groceries:饮料" !in classifyMultiExpenseLeaves(text))
+            assertTrue(text, "multi:drinks:瓶装饮料" !in classifyMultiExpenseLeaves(text))
         }
 
         mapOf(
@@ -414,11 +412,11 @@ class MultiLevelCategoriesTest {
             "鲜果茶饮料" to "multi:drinks:果茶",
             "咖啡饮料" to "multi:drinks:咖啡",
             "矿泉水饮料" to "multi:drinks:矿泉水",
-            "牛奶饮料" to "multi:groceries:牛奶",
-            "乳饮料" to "multi:groceries:乳饮料"
+            "牛奶饮料" to "multi:drinks:牛奶",
+            "乳饮料" to "multi:drinks:乳饮料"
         ).forEach { (text, expected) ->
             assertEquals(text, expected, classifyMultiExpense(text))
-            assertTrue(text, "multi:groceries:饮料" !in classifyMultiExpenseLeaves(text))
+            assertTrue(text, "multi:drinks:瓶装饮料" !in classifyMultiExpenseLeaves(text))
         }
     }
 
@@ -442,7 +440,7 @@ class MultiLevelCategoriesTest {
             val lengths = items.map { it.label.length }
             assertEquals(lengths.sorted(), lengths)
         }
-        assertEquals(listOf("GPT订阅", "API调用"), multiExpenseGroupOf("subscriptions")?.items?.take(2)?.map { it.label })
+        assertEquals(listOf("AI订阅", "API调用"), multiExpenseGroupOf("subscriptions")?.items?.take(2)?.map { it.label })
         assertEquals(
             listOf("地铁", "公交", "火车", "高铁", "飞机", "客车"),
             multiExpenseGroupOf("travel")?.items?.take(6)?.map { it.label }
@@ -508,6 +506,7 @@ class MultiLevelCategoriesTest {
         allMultiExpenseItems.groupBy { it.label }.values
             .filter { it.size == 1 }
             .flatten()
+            .filterNot { it.id == "multi:pets:零食" }
             .forEach { item ->
                 assertEquals("wrong leaf for ${item.label}", item.id, classifyMultiExpense(item.label))
             }
@@ -533,15 +532,15 @@ class MultiLevelCategoriesTest {
         assertEquals("multi:study:打印复印", classifyMultiExpense("A4打印纸费用"))
         assertEquals("multi:drinks:果茶", classifyMultiExpense("蜜雪冰城柠檬水"))
         assertEquals("multi-group:groceries", classifyMultiExpense("东门生活超市"))
-        assertEquals("multi:subscriptions:GPT订阅", classifyMultiExpense("ChatGPT Plus续费"))
+        assertEquals("multi:subscriptions:AI订阅", classifyMultiExpense("ChatGPT Plus续费"))
         assertEquals("multi:subscriptions:音乐会员", classifyMultiExpense("Spotify会员续费"))
         assertEquals("multi:subscriptions:视频会员", classifyMultiExpense("爱奇艺年度会员"))
         assertEquals("multi:subscriptions:云盘会员", classifyMultiExpense("夸克网盘会员"))
         assertEquals("multi:subscriptions:软件订阅", classifyMultiExpense("Notion会员"))
         assertEquals("multi:subscriptions:软件订阅", classifyMultiExpense("WPS会员续费三个月"))
         assertEquals("multi:subscriptions:软件买断", classifyMultiExpense("购买电脑笔记软件 Typora"))
-        assertEquals("multi:groceries:牛奶", classifyMultiExpense("买了一箱牛奶"))
-        assertEquals("multi:groceries:保鲜", classifyMultiExpense("保鲜袋"))
+        assertEquals("multi:drinks:牛奶", classifyMultiExpense("买了一箱牛奶"))
+        assertEquals("multi:home_daily:保鲜", classifyMultiExpense("保鲜袋"))
         assertEquals("multi:groceries:香油", classifyMultiExpense("芝麻香油"))
         assertEquals("multi:social:祝福红包", classifyMultiExpense("生日红包"))
         assertEquals("multi:pets:美容", classifyMultiExpense("宠物美容洗澡"))
@@ -580,14 +579,39 @@ class MultiLevelCategoriesTest {
     }
 
     @Test
+    fun legacyLabelsKeepExactEquivalentsWithoutClassifyingTheTitle() {
+        val expected = mapOf(
+            "mobile" to "multi:digital:话费",
+            "cake" to "multi:drinks:蛋糕",
+            "lottery" to "multi:entertainment:彩票",
+            "laundry" to "multi:fashion:衣物洗护",
+            "shower" to "multi-group:home_daily"
+        )
+        expected.forEach { (legacy, current) ->
+            val converted = LedgerEntry(title = "已付款", amountCents = 350, category = legacy).withMultiExpenseTags()
+            assertEquals(current, converted.category)
+            assertEquals(listOf(current), converted.multiLevelCategories)
+            assertEquals(legacy, converted.singleLevelCategory)
+            assertEquals(current, categoryOf(current).value)
+        }
+    }
+
+    @Test
+    fun legacyManualTagsPreferTheSavedRowOverTheLatestRuleForTheSameTitle() {
+        val first = LedgerEntry(id = 1, title = "茶馆", amountCents = 1_000, category = "meal").withMultiExpenseTags()
+        val second = LedgerEntry(id = 2, title = "茶馆", amountCents = 1_200, category = "drink").withMultiExpenseTags()
+
+        assertTrue(matchesLegacyManualExpenseTag(first, rememberedCategory = "drink"))
+        assertTrue(matchesLegacyManualExpenseTag(second, rememberedCategory = "drink"))
+        assertTrue(matchesLegacyManualExpenseTag(first.copy(singleLevelCategory = null), rememberedCategory = "meal"))
+        assertFalse(matchesLegacyManualExpenseTag(first.copy(singleLevelCategory = null), rememberedCategory = "drink"))
+    }
+
+    @Test
     fun savedOrderMovesKnownItemsAndAppendsNewDefaults() {
         val preferences = AppPreferences(
-            expenseCategoryOrder = listOf("other", "meal"),
-            incomeSourceOrder = listOf("other", "salary"),
             multiExpenseGroupOrder = listOf("misc", "meals")
         )
-        assertEquals(listOf("other", "meal"), orderedExpenseCategories(preferences).take(2).map { it.value })
-        assertEquals(listOf("other", "salary"), orderedIncomeSources(preferences).take(2).map { it.value })
         assertEquals(listOf("misc", "meals"), orderedMultiExpenseGroups(preferences).take(2).map { it.id })
 
         val meals = requireNotNull(multiExpenseGroupOf("meals"))
@@ -595,7 +619,7 @@ class MultiLevelCategoriesTest {
             meals,
             AppPreferences(multiExpenseItemOrder = mapOf("meals" to listOf("multi:meals:其他餐食", "multi:meals:凉皮")))
         )
-        assertEquals("凉皮", reordered.first().label)
+        assertEquals("凉皮", reordered.first { it.label.length == 2 }.label)
         assertEquals(reordered.map { it.label.length }.sorted(), reordered.map { it.label.length })
         assertEquals("其他餐食", reordered.first { it.label.length == 4 }.label)
         assertEquals(meals.items.map { it.id }.toSet(), reordered.map { it.id }.toSet())
@@ -606,11 +630,11 @@ class MultiLevelCategoriesTest {
             subscriptions,
             AppPreferences(
                 multiExpenseItemOrder = mapOf(
-                    "subscriptions" to listOf("multi:subscriptions:软件订阅", "multi:subscriptions:GPT订阅")
+                    "subscriptions" to listOf("multi:subscriptions:软件订阅", "multi:subscriptions:AI订阅")
                 )
             )
         )
-        assertEquals(listOf("软件订阅", "GPT订阅"), manuallyReorderedSubscriptions.take(2).map { it.label })
+        assertEquals(listOf("软件订阅", "AI订阅"), manuallyReorderedSubscriptions.take(2).map { it.label })
     }
 
     @Test

@@ -11,16 +11,6 @@ class AssistantWorkflowTest {
     private val report = AssistantReport("消费结构", "预算状态", "预测依据", "行动建议")
 
     @Test
-    fun routineToneDoesNotChangeAmountsOrDoubleUpOnEmoji() {
-        val total = "今天一共花了 ¥41.28，共 3 笔。"
-        assertEquals("$total (´▽｀)", warmRoutineLedgerAnswer("今天花了多少钱，帮我分类", total))
-        assertEquals("$total 🍊", warmRoutineLedgerAnswer("今天花了多少钱", total))
-        assertEquals("$total 😊", warmRoutineLedgerAnswer("今天花了多少钱", "$total 😊"))
-        assertEquals(total, warmRoutineLedgerAnswer("今天花了多少钱，不要加表情", total))
-        assertEquals(total, warmRoutineLedgerAnswer("为家人住院花了多少钱", total))
-    }
-
-    @Test
     fun questionsUseTheBriefIdentityAndFullHistoryWhileReportsKeepTheirOriginalIdentity() = runBlocking {
         listOf(AssistantResponseMode.QUESTION, AssistantResponseMode.REPORT).forEach { mode ->
             val response = LedgerAssistantClient.complete(config(), "所有账单累计支出多少？", "完整历史100.00元",
@@ -33,10 +23,10 @@ class AssistantWorkflowTest {
                         assertTrue(identity.contains("一两句短句"))
                         assertTrue(identity.contains("只有用户要求详细分析"))
                         assertTrue(identity.contains("不写小报告"))
-                        assertTrue(identity.contains("颜文字") && identity.contains("🍊") && identity.contains("(´▽｀)"))
+                        assertTrue(identity.contains("按语境偶尔用表情或颜文字"))
                         assertTrue(identity.contains("缺少可比数据时不随口报"))
                         assertTrue(identity.contains("不得拿本月或近三个月冒充"))
-                        assertTrue(identity.contains("小橘，用户的账单管家"))
+                        assertTrue(identity.contains("小橘，是个会帮朋友理账的生活记录员"))
                         assertTrue(identity.contains("先读近期对话"))
                         assertTrue(identity.contains("不用官方客服腔"))
                         assertTrue(identity.contains("本地已核算的答案"))

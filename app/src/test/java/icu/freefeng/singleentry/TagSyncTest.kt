@@ -21,10 +21,8 @@ class TagSyncTest {
 
         val updates = buildExpenseTagSyncUpdates(
             sourceEntries = listOf(target),
-            multiLevelEnabled = true,
             multiTagSelectionEnabled = true,
             isManual = { false },
-            singleRule = { null },
             multiRule = { listOf("multi:meals:炒饭", "multi:meals:拌面") }
         )
 
@@ -36,7 +34,7 @@ class TagSyncTest {
     }
 
     @Test
-    fun `single-level sync preserves stored multi-level choice`() {
+    fun `sync normalizes a legacy target while retaining its original category`() {
         val target = LedgerEntry(
             id = 3,
             title = "重复账目",
@@ -48,17 +46,15 @@ class TagSyncTest {
 
         val updated = buildExpenseTagSyncUpdates(
             sourceEntries = listOf(target),
-            multiLevelEnabled = false,
             multiTagSelectionEnabled = false,
             isManual = { false },
-            singleRule = { "shopping" },
-            multiRule = { emptyList() }
+            multiRule = { listOf("multi:groceries:牛奶", "multi:groceries:大米") }
         ).single()
 
-        assertEquals("shopping", updated.category)
-        assertEquals("shopping", updated.singleLevelCategory)
-        assertEquals("multi-group:groceries", updated.multiLevelCategory)
-        assertEquals(listOf("multi-group:groceries"), updated.multiLevelCategories)
+        assertEquals("multi:groceries:牛奶", updated.category)
+        assertEquals("other", updated.singleLevelCategory)
+        assertEquals("multi:groceries:牛奶", updated.multiLevelCategory)
+        assertEquals(listOf("multi:groceries:牛奶"), updated.multiLevelCategories)
     }
 
     @Test
@@ -66,11 +62,9 @@ class TagSyncTest {
         val target = LedgerEntry(id = 4, title = "手动账目", amountCents = 500, category = "meal")
         val updates = buildExpenseTagSyncUpdates(
             sourceEntries = listOf(target),
-            multiLevelEnabled = false,
             multiTagSelectionEnabled = false,
             isManual = { true },
-            singleRule = { "drink" },
-            multiRule = { emptyList() }
+            multiRule = { listOf("multi-group:drinks") }
         )
         assertEquals(emptyList<LedgerEntry>(), updates)
     }

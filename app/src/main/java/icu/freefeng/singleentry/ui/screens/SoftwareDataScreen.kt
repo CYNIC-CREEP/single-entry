@@ -51,6 +51,7 @@ import androidx.compose.material3.OutlinedTextField
 import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
 import icu.freefeng.singleentry.ui.plus
+import icu.freefeng.singleentry.ui.ledgerPagePadding
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -90,6 +91,8 @@ import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.ui.subpageOrigin
 import icu.freefeng.singleentry.ui.monthKey
 import icu.freefeng.singleentry.ui.monthTitle
+import icu.freefeng.singleentry.ui.glassDialogFieldColors
+import icu.freefeng.singleentry.ui.ledgerModuleShadow
 import java.util.Calendar
 
 private enum class ExportKind { PDF, EXCEL, MARKDOWN, TEXT }
@@ -218,7 +221,7 @@ fun SoftwareDataScreen(
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 120.dp) + padding,
+            contentPadding = ledgerPagePadding(bottom = 120.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item { SectionTitle("共享账单") }
@@ -340,6 +343,7 @@ fun SoftwareDataScreen(
             title = { Text("粘贴账单文字") },
             text = {
                 OutlinedTextField(
+                    colors = glassDialogFieldColors(),
                     value = pasteText,
                     onValueChange = { pasteText = it },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 210.dp, max = 420.dp),
@@ -551,7 +555,7 @@ private fun ExportBillScreen(
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 80.dp) + padding,
+            contentPadding = ledgerPagePadding(bottom = 80.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -621,7 +625,7 @@ private fun ExportBillScreen(
             confirmButton = {},
             dismissButton = { TextButton(onClick = { selectedKind = null }) { Text("取消") } },
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-            textButtonSpacing = 2.dp
+            sectionSpacing = 2.dp
         )
     }
     when (dataTransferState) {
@@ -700,6 +704,7 @@ private fun SharedBillManagementScreen(
     var rangeRecord by remember { mutableStateOf<SharedBillRecord?>(null) }
     var extendRecord by remember { mutableStateOf<SharedBillRecord?>(null) }
     var deleteRecord by remember { mutableStateOf<SharedBillRecord?>(null) }
+    val cardShape = MaterialTheme.shapes.large
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -713,14 +718,14 @@ private fun SharedBillManagementScreen(
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp) + padding,
+            contentPadding = ledgerPagePadding(top = 12.dp, bottom = 12.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (records.isEmpty()) {
                 item {
                     Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large,
+                        modifier = Modifier.fillMaxWidth().ledgerModuleShadow(cardShape),
+                        shape = cardShape,
                         color = MaterialTheme.colorScheme.surface
                     ) {
                         Text("还没有在本机创建过共享账单", modifier = Modifier.padding(22.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -730,8 +735,8 @@ private fun SharedBillManagementScreen(
             items(records, key = SharedBillRecord::id) { record ->
                 val expired = record.expiresAt in 1..System.currentTimeMillis()
                 Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.fillMaxWidth().ledgerModuleShadow(cardShape),
+                    shape = cardShape,
                     color = MaterialTheme.colorScheme.surface
                 ) {
                     Column(Modifier.padding(horizontal = 15.dp, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -895,6 +900,7 @@ private fun SharedBillDeleteDialog(
 @Composable
 private fun SharedBillPasswordField(value: String, onValueChange: (String) -> Unit) {
     OutlinedTextField(
+        colors = glassDialogFieldColors(),
         value = value,
         onValueChange = { onValueChange(it.take(64)) },
         modifier = Modifier.fillMaxWidth(),
@@ -958,6 +964,7 @@ private fun ShareBillDialog(
                     }
                 }
                 OutlinedTextField(
+                    colors = glassDialogFieldColors(),
                     value = name,
                     onValueChange = { name = it.take(40) },
                     modifier = Modifier.fillMaxWidth(),
@@ -967,6 +974,7 @@ private fun ShareBillDialog(
                     shape = LedgerControlShape
                 )
                 OutlinedTextField(
+                    colors = glassDialogFieldColors(),
                     value = password,
                     onValueChange = { password = it.take(64) },
                     modifier = Modifier.fillMaxWidth(),
@@ -1005,6 +1013,7 @@ private fun ReceiveSharedBillDialog(onDismiss: () -> Unit, onReceive: (String, S
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
+                    colors = glassDialogFieldColors(),
                     value = name,
                     onValueChange = { name = it.take(40) },
                     modifier = Modifier.fillMaxWidth(),
@@ -1013,6 +1022,7 @@ private fun ReceiveSharedBillDialog(onDismiss: () -> Unit, onReceive: (String, S
                     shape = LedgerControlShape
                 )
                 OutlinedTextField(
+                    colors = glassDialogFieldColors(),
                     value = password,
                     onValueChange = { password = it.take(64) },
                     modifier = Modifier.fillMaxWidth(),
@@ -1091,7 +1101,7 @@ private fun DataMessageDialog(
             if (actionLabel != null) TextButton(onClick = onDismiss) { Text("完成") }
         },
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        textButtonSpacing = 16.dp
+        sectionSpacing = 16.dp
     )
 }
 

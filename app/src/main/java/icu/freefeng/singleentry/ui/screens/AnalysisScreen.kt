@@ -48,6 +48,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
 import icu.freefeng.singleentry.ui.plus
+import icu.freefeng.singleentry.ui.ledgerPageGutter
+import icu.freefeng.singleentry.ui.ledgerPagePadding
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -263,6 +265,7 @@ fun AnalysisScreen(
     ).toLong()
     val budgetProgress = if (budgetCents > 0) expense.toFloat() / budgetCents else 0f
     val scale = LocalLayoutScale.current
+    val pageGutter = ledgerPageGutter()
     var selectedKeyword by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedKeywordIncome by rememberSaveable { mutableStateOf(false) }
     var selectedDestinationPage by rememberSaveable { mutableIntStateOf(-1) }
@@ -362,7 +365,7 @@ fun AnalysisScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
             overscrollEffect = null,
-            contentPadding = PaddingValues(18.dp * scale, topInset + 2.dp * scale, 18.dp * scale, bottomClearance + 12.dp),
+            contentPadding = PaddingValues(top = topInset + 2.dp * scale, bottom = bottomClearance + 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp * scale)
         ) {
         item {
@@ -376,7 +379,7 @@ fun AnalysisScreen(
         }
         if (expenseFrequent.isNotEmpty() || incomeFrequent.isNotEmpty()) {
             item(key = "keyword_frequency") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(horizontal = pageGutter), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionTitle("关键词与频率")
                     KeywordFrequencyPager(
                         expenseItems = expenseFrequent,
@@ -393,7 +396,7 @@ fun AnalysisScreen(
             }
         }
         item(key = "budget_trend") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.padding(horizontal = pageGutter), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionTitle("预算与趋势")
                 Card(
                     Modifier.fillMaxWidth(),
@@ -440,7 +443,7 @@ fun AnalysisScreen(
         }
         if (categoryTotals.isNotEmpty() || placeTotals.isNotEmpty()) {
             item(key = "spending_destination") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(horizontal = pageGutter), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionTitle("消费去向")
                     SpendingDestinationPager(
                         categoryTotals = categoryTotals,
@@ -458,15 +461,21 @@ fun AnalysisScreen(
             }
         }
         if (rhythmExpenses.any { it > 0 }) {
-            item(key = "rhythm_title") { SectionTitle(if (isAnnual) "每月消费节奏" else "每日消费节奏") }
+            item(key = "rhythm_title") {
+                Box(Modifier.padding(horizontal = pageGutter)) {
+                    SectionTitle(if (isAnnual) "每月消费节奏" else "每日消费节奏")
+                }
+            }
             item(key = "rhythm_chart") {
-                ExpenseRhythmPager(
-                    values = rhythmExpenses,
-                    categorySeries = rhythmCategories,
-                    observedUnits = observedUnits,
-                    expense = expense,
-                    annual = isAnnual
-                )
+                Box(Modifier.padding(horizontal = pageGutter)) {
+                    ExpenseRhythmPager(
+                        values = rhythmExpenses,
+                        categorySeries = rhythmCategories,
+                        observedUnits = observedUnits,
+                        expense = expense,
+                        annual = isAnnual
+                    )
+                }
             }
         }
         }
@@ -1126,7 +1135,7 @@ internal fun KeywordStatisticsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(start = 18.dp, top = 10.dp, end = 18.dp, bottom = 120.dp) + innerPadding,
+            contentPadding = ledgerPagePadding(top = 10.dp, bottom = 120.dp) + innerPadding,
             verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             item {
@@ -1275,13 +1284,14 @@ private fun MonthSummaryCards(
     recent30DaysEnabled: Boolean,
     referenceTime: Long
 ) {
+    val pageGutter = ledgerPageGutter()
     HorizontalPager(
         state = state,
         modifier = Modifier.fillMaxWidth(),
         // Pull right for older periods, as in the previous analysis UI.
         reverseLayout = true,
-        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 7.dp),
-        pageSpacing = 18.dp,
+        contentPadding = PaddingValues(horizontal = pageGutter, vertical = 7.dp),
+        pageSpacing = homeCarouselSpacing(pageGutter),
         overscrollEffect = null,
         flingBehavior = PagerDefaults.flingBehavior(state = state, snapAnimationSpec = HomePageSettleSpec)
     ) { page ->

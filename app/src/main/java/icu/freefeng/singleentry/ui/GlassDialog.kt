@@ -1,13 +1,13 @@
 package icu.freefeng.singleentry.ui
 
 import android.graphics.drawable.ColorDrawable
-import android.animation.ValueAnimator
-import android.os.Build
 import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,34 +16,36 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.width
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.graphicsLayer
@@ -54,77 +56,48 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
-import kotlin.math.roundToInt
 
-/**
- * Keeps the page behind a dialog readable and calm.
- *
- * The captured page is rendered once behind the whole dialog. Translucent
- * material layers then give the dialog surface its stronger frosted look.
- * Drawing the same snapshot again inside an animated card creates two copies
- * in different coordinate spaces and can produce a shifted ghost header.
- */
+internal val DialogSectionSpacing = 12.dp
+private const val DialogScrimAlpha = 0.28f
+
 @Composable
-fun GlassDialogWindowEffect(nativeDepthBlur: Boolean = false) {
+fun GlassDialogWindowEffect(dimBackground: Boolean = false) {
     val view = LocalView.current
-    val density = view.resources.displayMetrics.density
     val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    DisposableEffect(view, density, nativeDepthBlur, darkTheme) {
+    DisposableEffect(view, dimBackground, darkTheme) {
         val window = (view.parent as? DialogWindowProvider)?.window
-        var depthAnimator: ValueAnimator? = null
         window?.let {
             it.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
             WindowCompat.getInsetsController(it, view).apply {
                 isAppearanceLightStatusBars = !darkTheme
                 isAppearanceLightNavigationBars = !darkTheme
             }
-            if (!nativeDepthBlur) {
-                // GlassAlertDialog paints its aligned backdrop and card in one
-                // Compose frame, so no asynchronous vendor window effect is
-                // allowed here.
-                it.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                it.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                it.attributes = it.attributes.apply {
-                    dimAmount = 0f
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setBlurBehindRadius(0)
-                }
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                it.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                it.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                it.attributes = it.attributes.apply {
-                    dimAmount = 0f
-                    setBlurBehindRadius(0)
-                }
-                depthAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                    duration = 210L
-                    interpolator = android.view.animation.DecelerateInterpolator()
-                    addUpdateListener { animation ->
-                        val progress = animation.animatedValue as Float
-                        it.attributes = it.attributes.apply {
-                            dimAmount = 0.055f * progress
-                            setBlurBehindRadius((5f * density * progress).roundToInt())
-                        }
-                    }
-                    start()
-                }
-            } else {
-                it.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                it.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                it.attributes = it.attributes.apply { dimAmount = 0.10f }
-            }
+            it.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            if (dimBackground) it.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            else it.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            it.setDimAmount(if (dimBackground) DialogScrimAlpha else 0f)
         }
-        onDispose {
-            depthAnimator?.cancel()
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-        }
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND) }
     }
 }
 
 @Composable
 fun glassDialogContainerColor(): Color =
-    MaterialTheme.colorScheme.surface.copy(alpha = 0.68f)
+    MaterialTheme.colorScheme.surface.copy(alpha = 1f)
 
-/** A compact Material-style alert dialog with a shared frosted-glass treatment. */
+internal fun softenedDialogOutline(surface: Color, outline: Color, focused: Boolean): Color =
+    lerp(surface, outline, if (focused) 0.86f else 0.66f)
+
+@Composable
+internal fun glassDialogOutlineColor(focused: Boolean = false): Color =
+    MaterialTheme.colorScheme.let { softenedDialogOutline(it.surface, it.outline, focused) }
+
+@Composable
+internal fun glassDialogFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = glassDialogOutlineColor(focused = true),
+    unfocusedBorderColor = glassDialogOutlineColor(),
+)
+
 @Composable
 fun GlassAlertDialog(
     onDismissRequest: () -> Unit,
@@ -135,18 +108,12 @@ fun GlassAlertDialog(
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
     shape: Shape = MaterialTheme.shapes.extraLarge,
-    nativeDepthBlur: Boolean = false,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-    textButtonSpacing: Dp = 10.dp,
-    properties: DialogProperties = DialogProperties()
+    contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+    sectionSpacing: Dp = DialogSectionSpacing,
+    properties: DialogProperties = DialogProperties(),
+    scrollText: Boolean = false,
+    titleSpacing: Dp = sectionSpacing
 ) {
-    // Capture the host Activity before creating the platform dialog. It is
-    // painted once in the dialog window so the outside blur and the card enter
-    // in the same frame without duplicating any host content.
-    val hostView = LocalView.current
-    val backdrop = remember(hostView, hostView.width, hostView.height) {
-        captureBackdrop(hostView)
-    }
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(
@@ -157,10 +124,7 @@ fun GlassAlertDialog(
             decorFitsSystemWindows = properties.decorFitsSystemWindows
         )
     ) {
-        val dialogView = LocalView.current
-        // Keep the outside depth treatment in the same Compose transition as
-        // the card. This prevents the card appearing one frame before blur.
-        GlassDialogWindowEffect(nativeDepthBlur = nativeDepthBlur)
+        GlassDialogWindowEffect()
         val scheme = MaterialTheme.colorScheme
         var dialogReady by remember { mutableStateOf(false) }
         val dialogProgress by animateFloatAsState(
@@ -168,138 +132,81 @@ fun GlassAlertDialog(
             animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
             label = "glass_dialog_entrance"
         )
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            // On Android 12+ the platform window blurs the live Activity directly.
-            // Do not draw the captured Activity over it as well: doing both duplicates
-            // every title and date behind the dialog when the host has moved or scaled.
-            if (!nativeDepthBlur) {
-                backdrop?.let { image ->
-                    Canvas(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .graphicsLayer { alpha = dialogProgress }
-                            .blur(4.dp * dialogProgress, BlurredEdgeTreatment.Unbounded)
-                    ) {
-                        // A Dialog's AndroidComposeView can move after the first
-                        // composition when the device applies system-bar insets.
-                        // Read both positions at draw time instead of caching the
-                        // pre-layout value, otherwise the snapshot is shifted and
-                        // the live page shows through as a duplicate/ghost header.
-                        val hostPosition = viewScreenPosition(hostView)
-                        val dialogPosition = viewScreenPosition(dialogView)
-                        drawImage(
-                            image = image,
-                            topLeft = androidx.compose.ui.geometry.Offset(
-                                x = hostPosition.x - dialogPosition.x,
-                                y = hostPosition.y - dialogPosition.y
-                            )
-                        )
-                    }
+        val imeInsets = if (properties.decorFitsSystemWindows) Modifier else Modifier.imePadding()
+        val cardColor = glassDialogContainerColor()
+        val dismiss by rememberUpdatedState(onDismissRequest)
+        val outsideTap = if (properties.dismissOnClickOutside) {
+            Modifier.pointerInput(Unit) { detectTapGestures { dismiss() } }
+        } else {
+            Modifier
+        }
+        // The full-window scrim handles outside taps. Keep the card in the hit
+        // target chain so taps in its padding never fall through to the scrim.
+        val cardHitTarget = if (properties.dismissOnClickOutside) {
+            Modifier.pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) awaitPointerEvent()
                 }
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .graphicsLayer { alpha = dialogProgress }
-                        .background(scheme.surface.copy(alpha = 0.045f))
-                )
             }
+        } else {
+            Modifier
+        }
+        Box(Modifier.fillMaxSize().then(imeInsets), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.matchParentSize()
+                    .then(outsideTap)
+                    .graphicsLayer { alpha = dialogProgress }
+                    .background(scheme.scrim.copy(alpha = DialogScrimAlpha))
+            )
             Box(
                 modifier = modifier
-                    .padding(horizontal = 22.dp)
-                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 12.dp)
                     .widthIn(max = 420.dp)
+                    .fillMaxWidth()
                     .graphicsLayer {
-                        alpha = dialogProgress
-                        scaleX = 0.965f + 0.035f * dialogProgress
-                        scaleY = 0.965f + 0.035f * dialogProgress
-                        translationY = (1f - dialogProgress) * 12.dp.toPx()
+                        scaleX = 0.975f + 0.025f * dialogProgress
+                        scaleY = scaleX
                     }
-                    .shadow(
-                        elevation = 12.dp,
-                        shape = shape,
-                        ambientColor = Color.Black.copy(alpha = 0.08f),
-                        spotColor = Color.Black.copy(alpha = 0.10f)
-                    )
+                    .shadow(6.dp, shape, clip = false)
                     .clip(shape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                scheme.surface.copy(alpha = 0.70f),
-                                scheme.surfaceVariant.copy(alpha = 0.56f),
-                                scheme.surface.copy(alpha = 0.64f)
-                            )
-                        )
-                    )
-                    .border(
-                        BorderStroke(1.dp, scheme.onSurface.copy(alpha = 0.09f)),
-                        shape
-                    )
-                    .onGloballyPositioned {
-                        if (!dialogReady) dialogReady = true
-                    }
+                    .then(cardHitTarget)
+                    .background(cardColor)
+                    .border(BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.4f)), shape)
+                    .onGloballyPositioned { dialogReady = true }
             ) {
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    scheme.surface.copy(alpha = 0.70f),
-                                    scheme.surfaceVariant.copy(alpha = 0.52f),
-                                    scheme.surface.copy(alpha = 0.64f)
-                                )
-                            )
-                        )
-                )
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.White.copy(alpha = 0.11f),
-                                    Color.Transparent,
-                                    scheme.primaryContainer.copy(alpha = 0.05f)
-                                )
-                            )
-                        )
-                )
-                Column(Modifier.fillMaxWidth().padding(contentPadding)) {
-                    icon?.let {
-                        it()
-                        Spacer(Modifier.height(14.dp))
-                    }
-                    title?.let {
-                        Column { it() }
-                        Spacer(Modifier.height(14.dp))
-                    }
-                    text?.let {
-                        it()
-                        Spacer(Modifier.height(textButtonSpacing))
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+                CompositionLocalProvider(LocalContentColor provides scheme.onSurface) {
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .graphicsLayer { alpha = dialogProgress }
+                            .padding(contentPadding)
                     ) {
-                        dismissButton?.let { action ->
-                            Surface(
-                                shape = LedgerControlShape,
-                                color = scheme.surfaceVariant.copy(alpha = 0.48f),
-                                border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.16f))
-                            ) {
-                                action()
-                            }
-                            Spacer(Modifier.width(8.dp))
+                        icon?.let {
+                            it()
+                            Spacer(Modifier.height(12.dp))
                         }
-                        Surface(
-                            shape = LedgerControlShape,
-                            color = scheme.primaryContainer.copy(alpha = 0.74f),
-                            border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.28f))
+                        title?.let {
+                            ProvideTextStyle(MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)) {
+                                it()
+                            }
+                            Spacer(Modifier.height(titleSpacing))
+                        }
+                        text?.let {
+                            // Reserve room for actions and keep a finite height for nested lists.
+                            val content = Modifier.weight(1f, fill = false).fillMaxWidth()
+                            Box(if (scrollText) content.verticalScroll(rememberScrollState()) else content) {
+                                it()
+                            }
+                            Spacer(Modifier.height(sectionSpacing))
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            confirmButton()
+                            dismissButton?.invoke()
+                            Surface(shape = LedgerControlShape, color = scheme.primaryContainer) {
+                                confirmButton()
+                            }
                         }
                     }
                 }
@@ -307,23 +214,6 @@ fun GlassAlertDialog(
         }
     }
 }
-
-private fun viewScreenPosition(view: android.view.View): androidx.compose.ui.geometry.Offset {
-    val location = IntArray(2)
-    view.getLocationOnScreen(location)
-    return androidx.compose.ui.geometry.Offset(location[0].toFloat(), location[1].toFloat())
-}
-
-private fun captureBackdrop(view: android.view.View): ImageBitmap? = runCatching {
-    if (view.width <= 0 || view.height <= 0) return@runCatching null
-    android.graphics.Bitmap.createBitmap(
-        view.width,
-        view.height,
-        android.graphics.Bitmap.Config.ARGB_8888
-    ).also { bitmap ->
-        view.draw(android.graphics.Canvas(bitmap))
-    }.asImageBitmap()
-}.getOrNull()
 
 @Composable
 fun GlassDialogTitle(text: String) {

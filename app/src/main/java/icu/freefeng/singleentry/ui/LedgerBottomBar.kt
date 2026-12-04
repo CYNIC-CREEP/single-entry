@@ -83,6 +83,7 @@ internal fun rememberRootMotionEnabled(): Boolean {
 }
 
 private val RootSwitchEasing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+private val BottomRailMaxWidth = 144.dp
 private val BottomLensGap = 4.dp
 
 /** One path for every root destination. The pager owns both the accepted target and scroll. */
@@ -187,7 +188,7 @@ internal fun LedgerBottomBar(
         contentAlignment = Alignment.Center
     ) {
         Box(
-            Modifier.widthIn(max = 176.dp).fillMaxWidth()
+            Modifier.widthIn(max = BottomRailMaxWidth).fillMaxWidth()
                 .onGloballyPositioned { barBounds = it.rootRect() }
                 .pointerInput(geometry) {
                     // One owner handles touch taps and drags. Child tabs remain
@@ -370,13 +371,24 @@ private fun DrawScope.drawTabLens(rect: Rect, colors: ColorScheme, lift: Float, 
             )
         }
     }
-    // Transparent tint over the rail, with stronger refraction at the edges.
+    if (lift <= 0f) {
+        drawRoundRect(
+            color = fill,
+            topLeft = rect.topLeft,
+            size = rect.size,
+            cornerRadius = CornerRadius(rounding)
+        )
+        return
+    }
+
+    // Pressing brings back the refraction. Fade it into the solid fill as the lens settles.
+    fun refract(tint: Color) = lerp(fill, tint, lift)
     drawRoundRect(
         brush = Brush.verticalGradient(
-            0f to lerp(fill, colors.surface, if (dark) 0.28f else 0.48f).copy(alpha = 0.91f),
-            0.42f to fill.copy(alpha = if (dark) 0.68f else 0.54f),
-            0.79f to lerp(fill, glassEdge, 0.30f).copy(alpha = 0.85f),
-            1f to glassEdge.copy(alpha = if (dark) 0.69f else 0.77f),
+            0f to refract(lerp(fill, colors.surface, if (dark) 0.28f else 0.48f).copy(alpha = 0.91f)),
+            0.42f to refract(fill.copy(alpha = if (dark) 0.68f else 0.54f)),
+            0.79f to refract(lerp(fill, glassEdge, 0.30f).copy(alpha = 0.85f)),
+            1f to refract(glassEdge.copy(alpha = if (dark) 0.69f else 0.77f)),
             startY = rect.top,
             endY = rect.bottom
         ),
@@ -386,7 +398,7 @@ private fun DrawScope.drawTabLens(rect: Rect, colors: ColorScheme, lift: Float, 
     )
     val outline = Path().apply { addRoundRect(RoundRect(rect, CornerRadius(rounding))) }
     clipPath(outline) {
-        val glint = Color.White.copy(alpha = (if (dark) 0.16f else 0.49f) + motion * 0.12f)
+        val glint = Color.White.copy(alpha = ((if (dark) 0.16f else 0.49f) + motion * 0.12f) * lift)
         drawOval(
             brush = Brush.radialGradient(
                 listOf(glint, Color.Transparent),
@@ -396,15 +408,15 @@ private fun DrawScope.drawTabLens(rect: Rect, colors: ColorScheme, lift: Float, 
             topLeft = rect.topLeft,
             size = rect.size
         )
-        if (motion > 0.01f) drawLensCaustic(rect, wave, dark)
+        if (motion > 0.01f) drawLensCaustic(rect, wave, dark, lift)
     }
     val highlightInset = 0.45.dp.toPx()
     drawRoundRect(
         brush = Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = if (dark) 0.32f + 0.12f * lift else 0.78f + 0.16f * lift),
+                Color.White.copy(alpha = (if (dark) 0.44f else 0.94f) * lift),
                 Color.Transparent,
-                glassEdge.copy(alpha = if (dark) 0.30f else 0.40f)
+                glassEdge.copy(alpha = (if (dark) 0.30f else 0.40f) * lift)
             ),
             startY = rect.top,
             endY = rect.bottom
@@ -416,7 +428,7 @@ private fun DrawScope.drawTabLens(rect: Rect, colors: ColorScheme, lift: Float, 
     )
 }
 
-private fun DrawScope.drawLensCaustic(rect: Rect, wave: Float, dark: Boolean) {
+private fun DrawScope.drawLensCaustic(rect: Rect, wave: Float, dark: Boolean, pressure: Float) {
     val energy = abs(wave)
     val x = rect.center.x + wave * rect.width * 0.32f
     val lift = rect.height * energy * 0.19f
@@ -431,7 +443,11 @@ private fun DrawScope.drawLensCaustic(rect: Rect, wave: Float, dark: Boolean) {
     drawPath(
         path = reflectedLight,
         brush = Brush.horizontalGradient(
-            listOf(Color.Transparent, Color.White.copy(alpha = energy * if (dark) 0.37f else 0.77f), Color.Transparent),
+            listOf(
+                Color.Transparent,
+                Color.White.copy(alpha = energy * pressure * (if (dark) 0.37f else 0.77f)),
+                Color.Transparent
+            ),
             startX = x - width,
             endX = x + width
         )

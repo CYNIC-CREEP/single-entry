@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import icu.freefeng.singleentry.data.MultiExpenseItem
 import icu.freefeng.singleentry.data.allMultiExpenseItems
+import icu.freefeng.singleentry.data.canonicalMultiExpenseCategory
 import kotlin.math.absoluteValue
 
 private data class LeafIconSpec(val kind: String, val variant: Int, val mark: String)
@@ -31,6 +32,7 @@ internal fun MultiLevelLeafIcon(item: MultiExpenseItem, modifier: Modifier = Mod
     val pale = accent.copy(alpha = .30f)
     val refinedKind = refinedCategoryMarkerKind(spec.kind)
     Canvas(modifier) {
+        if (drawIllustratedCategoryMarker(spec.kind, ink)) return@Canvas
         if (spec.kind in latestLeafIconKinds) {
             drawLatestLeafIcon(spec.kind, accent, ink)
             return@Canvas
@@ -342,7 +344,6 @@ internal fun MultiLevelLeafIcon(item: MultiExpenseItem, modifier: Modifier = Mod
             "label_badge" -> labelBadge(spec.mark)
             in everydaySemanticLeafKinds -> drawEverydaySemanticLeafIcon(spec.kind, accent, ink)
             in newSemanticLeafKinds -> drawNewSemanticLeafIcon(spec.kind, accent, ink)
-            in studySemanticLeafKinds -> drawStudySemanticLeafIcon(spec.kind, accent, ink)
             "bottle_pump" -> bottle(true)
             "ticket" -> ticket()
             else -> genericBadge()
@@ -665,7 +666,34 @@ private val detailedLeafKinds = setOf(
 
 private fun leafIconSpec(item: MultiExpenseItem): LeafIconSpec {
     val label = item.label
-    val kind = latestLeafIconKind(item) ?: when (item.groupId) {
+    val refreshedGroupKind = when (item.groupId) {
+        "fresh" -> freshIllustrationKinds.forCatalogItem(item)
+        "digital" -> digitalIllustrationKinds.forCatalogItem(item)
+        "subscriptions" -> subscriptionIllustrationKinds.forCatalogItem(item)
+        "housing" -> housingIllustrationKinds.forCatalogItem(item)
+        "finance" -> financeIllustrationKinds.forCatalogItem(item)
+        "entertainment" -> entertainmentIllustrationKinds.forCatalogItem(item)
+        "misc" -> miscIllustrationKinds.forCatalogItem(item)
+        else -> null
+    }
+    val illustration = refinementIllustrationKinds[item.groupId]?.forCatalogItem(item)
+        ?: refreshedGroupKind
+        ?: coverageIllustrationKinds[item.groupId]?.forCatalogItem(item)
+        ?: serviceIllustrationKinds[item.id]
+        ?: goodsAuditIllustrationKinds[item.id]
+        ?: specificIllustrationKinds[item.groupId]?.forCatalogItem(item) ?: when (item.groupId) {
+        "drinks" -> drinkIllustrationKinds[label] ?: "drink_group"
+        "study" -> studyIllustrationKinds[label] ?: "study_group"
+        "social" -> socialIllustrationKinds[label] ?: "social_group"
+        "groceries" -> savorySnackIllustrationKinds.forCatalogItem(item)
+            ?: sweetSnackIllustrationKinds.forCatalogItem(item)
+            ?: groceryIllustrationKinds.forCatalogItem(item)
+        "home_daily" -> homeIllustrationKinds.forCatalogItem(item)
+        "appliances" -> applianceIllustrationKinds.forCatalogItem(item)
+        "health" -> healthIllustrationKinds.forCatalogItem(item)
+        else -> null
+    }
+    val kind = illustration ?: latestLeafIconKind(item) ?: when (item.groupId) {
         "meals" -> when (label) {
             "凉菜" -> "cold_dish"
             "盖浇饭" -> "topped_rice"
@@ -675,7 +703,6 @@ private fun leafIconSpec(item: MultiExpenseItem): LeafIconSpec {
             "汤面" -> "noodle_soup"
             "拌面" -> "mixed_noodles"
             "米粉" -> "rice_noodles"
-            "凉皮" -> "cold_flat_noodles"
             "螺蛳粉" -> "snail_noodles"
             "酸辣粉" -> "hot_sour_noodles"
             "花甲粉" -> "clam_noodles"
@@ -692,12 +719,6 @@ private fun leafIconSpec(item: MultiExpenseItem): LeafIconSpec {
             "瘦肉丸" -> "lean_meatballs"
             else -> "rice"
         }
-        "drinks" -> when (label) {
-            "奶茶", "果茶", "果汁", "柠檬茶", "其他饮品" -> "cup"; "咖啡" -> "mug"; "酸奶" -> "yogurt"
-            "碳酸饮料", "功能饮料" -> "can"; "矿泉水", "气泡水" -> "bottle"; "椰子水" -> "coconut"
-            "蛋糕", "马卡龙", "泡芙" -> "cake"; "面包" -> "bread"; "饼干" -> "cookie"; "冰淇淋" -> "icecream"
-            else -> "cup"
-        }
         else -> generalLeafKind(item.groupId, label)
     }
     val mark = when (label) {
@@ -709,6 +730,9 @@ private fun leafIconSpec(item: MultiExpenseItem): LeafIconSpec {
     }
     return LeafIconSpec(kind, label.hashCode().absoluteValue, mark)
 }
+
+private fun Map<String, String>.forCatalogItem(item: MultiExpenseItem): String? =
+    this[item.label] ?: this[canonicalMultiExpenseCategory(item.id).substringAfterLast(':')]
 
 private fun generalLeafKind(group: String, label: String): String = when (group) {
     "fresh" -> when {
@@ -800,34 +824,48 @@ private fun generalLeafKind(group: String, label: String): String = when (group)
         label == "台灯" -> "table_lamp"; label in setOf("灯","灯泡") -> "light_fixture"; label == "插排" -> "power_strip"; label == "插座" -> "socket"
         label.containsAny("柜","桌","架") -> "furniture"; else -> "appliance"
     }
-    "fashion" -> when {
-        label == "外套" -> "fashion_coat"; label == "风衣" -> "fashion_trench"
-        label == "毛衣" -> "fashion_sweater"; label == "卫衣" -> "fashion_hoodie"
-        label == "T恤" -> "fashion_tshirt"; label == "衬衫" -> "fashion_shirt"
-        label == "罩衫" -> "fashion_blouse"; label == "睡裙" -> "fashion_nightdress"; label == "马甲" -> "fashion_vest"
-        label == "睡衣" -> "fashion_pajamas"; label == "羽绒服" -> "fashion_down_coat"; label == "鞋子" -> "fashion_shoes"
-        label == "裤子" || label == "秋裤" || label == "打底裤" -> "pants"
-        label == "裙子" -> "skirt"
-        label == "内裤" -> "underwear"
-        label == "袜子" -> "socks"
-        label == "背包" -> "backpack"
-        label == "帽子" -> "hat"
-        label == "皮带" -> "belt"
-        label == "围巾" -> "scarf"
-        label == "手套" -> "glove"
-        label == "口红" -> "lipstick"
-        label == "香水" -> "perfume"
-        label == "理发" -> "fashion_haircut"; label == "烫染" -> "fashion_hairdye"
-        label == "美甲" -> "fashion_manicure"; label == "指甲油" -> "fashion_nail_polish"; label == "美容" -> "fashion_beauty"
-        label == "洗面奶" -> "fashion_cleanser"; label == "水乳" -> "fashion_lotion"
-        label == "面霜" -> "fashion_cream"; label == "眼霜" -> "fashion_eyecream"; label == "精华" -> "fashion_serum"
-        label == "剃须泡沫" -> "fashion_shaving_foam"
-        label == "粉底液" -> "fashion_foundation"; label == "眼影" -> "fashion_eyeshadow"; label == "特殊服饰" -> "fashion_costume"
-        label == "球鞋" -> "fashion_sneaker"; label == "皮鞋" -> "fashion_leather_shoe"
-        label == "凉鞋" -> "fashion_sandal"; label == "拖鞋" -> "fashion_slipper"
-        label.containsAny("水乳","霜","精华","粉底","口红","香水","眼影","美容","美甲") -> "cosmetic"
-        label.containsAny("包","帽","带","围巾","手套") -> "accessory"
-        else -> "shirt"
+    "fashion" -> when (label) {
+        "外套" -> "fashion_coat"
+        "毛衣" -> "fashion_sweater"
+        "罩衫" -> "fashion_blouse"
+        "马甲" -> "fashion_vest"
+        "T恤" -> "fashion_tshirt"
+        "衬衫" -> "fashion_shirt"
+        "卫衣" -> "fashion_hoodie"
+        "风衣" -> "fashion_trench"
+        "羽绒服" -> "fashion_down_coat"
+        "裤子" -> "fashion_trousers"
+        "裙子" -> "fashion_skirt"
+        "睡裙" -> "fashion_nightdress"
+        "睡衣" -> "fashion_pajamas"
+        "鞋子", "球鞋", "皮鞋", "凉鞋" -> "fashion_shoes"
+        "拖鞋" -> "fashion_slipper"
+        "袜子" -> "fashion_socks"
+        "内裤" -> "fashion_underwear"
+        "秋裤" -> "fashion_thermals"
+        "打底裤" -> "fashion_leggings"
+        "背包" -> "fashion_backpack"
+        "帽子" -> "fashion_hat"
+        "皮带" -> "fashion_belt"
+        "围巾" -> "fashion_scarf"
+        "手套" -> "fashion_glove"
+        "洗面奶" -> "fashion_cleanser"
+        "水乳" -> "fashion_lotion"
+        "面霜" -> "fashion_cream"
+        "眼霜" -> "fashion_eyecream"
+        "精华" -> "fashion_serum"
+        "剃须泡沫" -> "fashion_shaving_foam"
+        "粉底液" -> "fashion_foundation"
+        "口红" -> "fashion_lipstick"
+        "香水" -> "fashion_perfume"
+        "眼影" -> "fashion_eyeshadow"
+        "指甲油" -> "fashion_nail_polish"
+        "理发" -> "fashion_haircut"
+        "美甲" -> "fashion_manicure"
+        "美容" -> "fashion_beauty"
+        "烫染" -> "fashion_hairdye"
+        "特殊服饰" -> "fashion_costume"
+        else -> "fashion_group"
     }
     "travel" -> when {
         label in setOf("高铁", "高铁票") -> "travel_highspeed"; label in setOf("火车", "火车票") -> "travel_train"; label in setOf("飞机", "飞机票") -> "travel_plane"
@@ -879,14 +917,6 @@ private fun generalLeafKind(group: String, label: String): String = when (group)
         "窗帘" -> "housing_curtain"; "窗纱" -> "housing_screen"
         else -> "house"
     }
-    "social" -> when (label) {
-        "压岁钱" -> "social_red_packet"; "随礼" -> "social_gift_money"; "份子钱" -> "social_envelope"; "慰问金" -> "social_condolence"
-        "请客吃饭" -> "social_host_meal"; "家庭聚餐" -> "social_family_meal"; "朋友聚餐" -> "social_friend_meal"; "团建" -> "social_team"
-        "婚宴" -> "social_wedding"; "寿宴" -> "social_longevity"; "满月酒" -> "social_baby"; "升学宴" -> "social_graduation"
-        "生日礼物" -> "social_birthday_gift"; "结婚礼物" -> "social_wedding_gift"; "伴手礼" -> "social_souvenir"; "鲜花" -> "social_flowers"
-        "祝福红包" -> "social_blessing_packet"
-        else -> "social_chat"
-    }
     "entertainment" -> when (label) {
         "电影票" -> "movie_ticket"; "演出票" -> "stage_ticket"; "演唱会" -> "concert"; "话剧" -> "theater_masks"
         "KTV" -> "microphone"; "桌游" -> "dice"; "密室逃脱" -> "escape_lock"; "剧本杀" -> "script_book"
@@ -896,27 +926,31 @@ private fun generalLeafKind(group: String, label: String): String = when (group)
         "动漫周边" -> "anime"; "手办" -> "figurine"; "模型" -> "model_kit"; "拼装" -> "building_blocks"
         else -> "game"
     }
-    "study" -> "study_${when (label) {
-        "签字笔" -> "signature_pen"; "圆珠笔" -> "ball_pen"; "铅笔" -> "pencil"; "钢笔" -> "fountain_pen"
-        "橡皮" -> "eraser"; "修正带" -> "correction_tape"; "尺子" -> "ruler"; "圆规" -> "compass"; "量角器" -> "protractor"
-        "笔记本" -> "notebook"; "草稿本" -> "draft_book"; "活页本" -> "binder_book"; "单词本" -> "word_cards"; "手账本" -> "planner"
-        "文件夹" -> "folder"; "文件袋" -> "file_bag"; "档案盒" -> "archive_box"; "票据夹" -> "clipboard"
-        "标签纸" -> "label_strip"; "便利贴" -> "sticky_note"; "荧光笔" -> "highlighter"
-        "订书机" -> "stapler"; "订书钉" -> "staples"; "回形针" -> "paperclip"; "长尾夹" -> "binder_clip"
-        "透明胶" -> "clear_tape"; "双面胶" -> "double_tape"; "美纹纸" -> "masking_tape"; "胶水" -> "glue"
-        "教科书" -> "textbook"; "课外书" -> "reading_book"; "小说" -> "novel"; "漫画" -> "comic"; "杂志" -> "magazine"
-        "考研资料" -> "graduate_exam"; "考公资料" -> "civil_exam"; "教辅" -> "tutorial_books"; "试卷" -> "exam_paper"
-        "网课" -> "online_class"; "培训班" -> "training_school"; "驾校" -> "driving_school"; "兴趣班" -> "hobby_class"
-        "报名费" -> "registration_fee"; "资料费" -> "material_fee"; "指导费" -> "guidance_fee"; "打印复印" -> "printing"; "装订" -> "binding"
-        else -> "stationery_box"
-    }}"
     "pets" -> when (label) {
-        "猫粮" -> "cat_food"; "狗粮" -> "dog_food"; "罐头" -> "food_can"; "零食" -> "pet_treat"
-        "羊奶粉" -> "milk_carton"; "猫砂" -> "cat_litter"; "猫抓板" -> "scratch_board"; "狗绳" -> "pet_leash"
-        "宠物窝" -> "pet_bed"; "尿垫" -> "sanitary_pad"; "宠物玩具" -> "pet_toy"; "咬胶" -> "pet_bone"
-        "逗猫棒" -> "pet_wand"; "飞盘" -> "pet_disc"; "疫苗" -> "pet_syringe"; "驱虫" -> "medicine"
-        "绝育" -> "pet_neuter"; "看病" -> "medical"; "体检" -> "clipboard"; "宠物洗澡" -> "pet_bath"
-        "美容" -> "scissors"; "宠物" -> "pet_boarding"; else -> "receipt"
+        "宠物" -> "pet_boarding"
+        "猫粮" -> "pet_cat_food"
+        "狗粮" -> "pet_dog_food"
+        "罐头" -> "pet_canned_food"
+        "零食" -> "pet_snacks"
+        "羊奶粉" -> "pet_goat_milk"
+        "猫砂" -> "pet_litter"
+        "猫抓板" -> "pet_scratcher"
+        "狗绳" -> "pet_leash"
+        "宠物窝" -> "pet_bed"
+        "尿垫" -> "pet_training_pad"
+        "宠物玩具" -> "pet_mouse_toy"
+        "咬胶" -> "pet_chew"
+        "逗猫棒" -> "pet_wand"
+        "飞盘" -> "pet_frisbee"
+        "疫苗" -> "pet_vaccine"
+        "驱虫" -> "pet_deworming"
+        "绝育" -> "pet_neuter"
+        "看病" -> "pet_vet_visit"
+        "体检" -> "pet_checkup"
+        "宠物洗澡" -> "pet_bathing"
+        "美容" -> "pet_grooming"
+        "特殊费用" -> "pet_special_fee"
+        else -> "pets_group"
     }
     "finance" -> when (label) {
         "保险费" -> "insurance"; "车险" -> "car_insurance"; "寿险" -> "life_insurance"

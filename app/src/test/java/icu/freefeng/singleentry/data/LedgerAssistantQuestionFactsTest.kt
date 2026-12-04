@@ -54,7 +54,7 @@ class LedgerAssistantQuestionFactsTest {
             LedgerEntry(1, "支出", 500, category = "lottery", timestamp = time("2026-10-01")),
             LedgerEntry(2, "收入", 1_200, EntryType.INCOME, incomeSource = "lottery", timestamp = time("2026-10-02")),
             LedgerEntry(3, "旧兼职", 800, EntryType.INCOME, incomeSource = "part_time", timestamp = time("2026-10-03"))
-        ), AppPreferences(hiddenExpenseCategories = setOf("lottery"), hiddenIncomeSources = setOf("lottery")))
+        ), AppPreferences(hiddenMultiExpenseGroups = setOf("entertainment")))
         val total = json(result).getJSONObject("全部历史合计")
         assertEquals("5.00", rows(total.getJSONArray("支出主分类")).single().getString("金额"))
         val sources = rows(total.getJSONArray("收入来源")).associate { it.getString("标签") to it.getString("金额") }
@@ -68,13 +68,13 @@ class LedgerAssistantQuestionFactsTest {
             LedgerEntry(1, "私人标题", 999, category = rice, singleLevelCategory = "meal",
                 multiLevelCategory = rice, multiLevelCategories = listOf(rice, rice, noodle),
                 timestamp = time("2026-10-17"))
-        ), AppPreferences(multiLevelExpenseEnabled = true))
+        ), AppPreferences())
         val total = json(result).getJSONObject("全部历史合计")
         assertEquals("9.99", total.getString("支出"))
         assertEquals(1, total.getInt("支出笔数"))
         assertEquals(2, total.getJSONArray("已保存多级标签").length())
         rows(total.getJSONArray("已保存多级标签")).forEach { assertEquals(1, it.getInt("笔数")) }
-        assertEquals("餐食", rows(total.getJSONArray("已保存单级标签")).single().getString("标签"))
+        assertFalse(total.has("已保存单级标签"))
         assertTrue(result.questionSummary.contains("不能相加"))
     }
 
@@ -89,9 +89,9 @@ class LedgerAssistantQuestionFactsTest {
     }
 
     @Test fun noTopTenOrRecentMonthTruncationAndCatalogIncludesUnusedTags() {
-        val categories = defaultCategories.filterNot { it.value == "income" }.take(16)
+        val categories = allMultiExpenseItems.distinctBy { it.label }.take(16)
         val result = facts(categories.mapIndexed { i, category ->
-            LedgerEntry(i.toLong(), "支出", 101, category = category.value,
+            LedgerEntry(i.toLong(), "支出", 101, category = category.id,
                 timestamp = time(LocalDate.of(2023, 1, 1).plusMonths(i.toLong()).toString()))
         })
         val data = json(result)
@@ -120,6 +120,20 @@ class LedgerAssistantQuestionFactsTest {
         assertEquals("0.00", data.getJSONObject("全部历史合计").getString("收入"))
         assertTrue(data.isNull("首笔日期"))
         assertEquals(1, data.getJSONArray("全部月份").length())
+    }
+
+    @Test fun placeAliasChangesInvalidateSearchContextWhileKeepingAggregatesPrivate() {
+        val place = Place(4, "PRIVATE_PLACE", PlaceKind.RESTAURANT, aliases = listOf("PRIVATE_ALIAS"))
+        fun capture(merchant: Place) = buildLedgerAssistantFacts(
+            emptyList(), AppPreferences(), time("2026-10-17"), zone, places = listOf(merchant)
+        )
+        val before = capture(place)
+        val after = capture(place.copy(aliases = listOf("PRIVATE_NEW_ALIAS")))
+
+        assertEquals(before.questionSummary, after.questionSummary)
+        assertFalse(after.questionSummary.contains("PRIVATE_"))
+        assertFalse(after.summary.contains("PRIVATE_"))
+        assertFalse(before.questionContextFingerprint == after.questionContextFingerprint)
     }
 
     @Test fun freshCaptureIncludesNewlySavedEntriesButStillExcludesGenuinelyFutureOnes() {

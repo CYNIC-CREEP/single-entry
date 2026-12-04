@@ -13,14 +13,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.withSaveLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +32,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+
+internal const val ThemeTransitionMillis = 700
 
 internal val LocalDarkTheme = staticCompositionLocalOf { false }
 internal val LocalThemeReveal = staticCompositionLocalOf<ThemeReveal?> { null }
@@ -69,7 +74,7 @@ internal class ThemeReveal(
                     withFrameNanos { }
                     radiusProgress.animateTo(
                         targetValue = 1f,
-                        animationSpec = tween(DefaultSubpageTransformMillis, easing = FastOutSlowInEasing)
+                        animationSpec = tween(ThemeTransitionMillis, easing = FastOutSlowInEasing)
                     )
                 }
             } finally {
@@ -100,7 +105,9 @@ internal class ThemeReveal(
 
 internal fun Modifier.themeReveal(reveal: ThemeReveal): Modifier =
     onGloballyPositioned { reveal.windowOrigin = it.positionInWindow() }.drawWithCache {
-        val mask = Path()
+        val layerPaint = Paint()
+        val bounds = Rect(Offset.Zero, size)
+        val fadeWidth = 32.dp.toPx()
         val width = size.width.roundToInt()
         val height = size.height.roundToInt()
         onDrawWithContent {
@@ -115,16 +122,29 @@ internal fun Modifier.themeReveal(reveal: ThemeReveal): Modifier =
             }
             val frame = reveal.frame ?: return@onDrawWithContent
             if (frame.image.width != width || frame.image.height != height) return@onDrawWithContent
-            val radius = themeRevealRadius(frame.origin, size.width, size.height) * reveal.progress
+            val radius = themeRevealRadius(frame.origin, size.width, size.height, fadeWidth) * reveal.progress
             if (radius <= 0f) {
                 drawImage(frame.image)
             } else {
-                mask.reset()
-                mask.addOval(Rect(frame.origin, radius))
-                clipPath(mask, ClipOp.Difference) { drawImage(frame.image) }
+                val featherStart = (1f - fadeWidth / radius).coerceAtLeast(0f)
+                drawContext.canvas.withSaveLayer(bounds, layerPaint) {
+                    drawImage(frame.image)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0f to Color.Black,
+                            featherStart to Color.Black,
+                            1f to Color.Transparent,
+                            center = frame.origin,
+                            radius = radius
+                        ),
+                        radius = radius,
+                        center = frame.origin,
+                        blendMode = BlendMode.DstOut
+                    )
+                }
             }
         }
     }
 
-internal fun themeRevealRadius(origin: Offset, width: Float, height: Float): Float =
-    hypot(maxOf(abs(origin.x), abs(width - origin.x)), maxOf(abs(origin.y), abs(height - origin.y)))
+internal fun themeRevealRadius(origin: Offset, width: Float, height: Float, fadeWidth: Float = 0f): Float =
+    hypot(maxOf(abs(origin.x), abs(width - origin.x)), maxOf(abs(origin.y), abs(height - origin.y))) + fadeWidth

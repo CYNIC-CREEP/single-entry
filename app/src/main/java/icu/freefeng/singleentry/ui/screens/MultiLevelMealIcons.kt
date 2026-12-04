@@ -11,7 +11,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 
 internal val illustratedMealKinds = setOf(
     "topped_rice", "claypot_rice", "fried_rice", "fried_noodles", "sushi",
-    "noodle_soup", "mixed_noodles", "rice_noodles", "cold_flat_noodles", "snail_noodles",
+    "noodle_soup", "mixed_noodles", "rice_noodles", "snail_noodles",
     "hot_sour_noodles", "clam_noodles", "spaghetti",
     "dumpling", "pan_fried_dumplings", "wontons", "baozi",
     "pickled_fish", "hotpot", "grill", "fried_skewer", "grilled_sausage", "chicken",
@@ -94,7 +94,6 @@ private class MealIconArt(private val scope: DrawScope, private val ink: Color) 
             "noodle_soup" -> noodleSoup()
             "mixed_noodles" -> mixedNoodles()
             "rice_noodles" -> riceNoodles()
-            "cold_flat_noodles" -> coldFlatNoodles()
             "snail_noodles" -> snailNoodles()
             "hot_sour_noodles" -> hotSourNoodles()
             "clam_noodles" -> clamNoodles()
@@ -274,18 +273,6 @@ private class MealIconArt(private val scope: DrawScope, private val ink: Color) 
         line(10.4f, 9.7f, 13.2f, 7.2f, green, 1.9f)
         line(12.3f, 10.5f, 15.6f, 9.1f, green, 1.7f)
         bowlFront(teal)
-    }
-
-    private fun coldFlatNoodles() {
-        plate(blue)
-        form(noodle) {
-            move(6.1f, 12.1f)
-            to(10.4f, 8.6f); to(16.5f, 10.9f); to(18.5f, 15.1f); to(13.5f, 16.9f)
-            to(7.8f, 15f); close()
-        }
-        curve(cream, 1.3f) { move(9f, 12.3f); to(12.2f, 14.1f); to(15.8f, 12.5f) }
-        line(6.2f, 9.9f, 10f, 9.4f, jade, 1.6f)
-        dot(15.8f, 15.2f, .82f, pepper)
     }
 
     private fun snailNoodles() {

@@ -16,57 +16,49 @@ class TagRecognitionDismissalTest {
     @Test
     fun `proposal key is stable across legacy category migration`() {
         assertEquals(
-            tagRecognitionProposalKey(entry, true, listOf("multi:groceries:纯牛奶")),
-            tagRecognitionProposalKey(entry, true, listOf("multi:groceries:牛奶"))
+            tagRecognitionProposalKey(entry, listOf("multi:groceries:纯牛奶")),
+            tagRecognitionProposalKey(entry, listOf("multi:groceries:牛奶"))
         )
     }
 
     @Test
     fun `rejecting one candidate does not reject a different candidate for the same entry`() {
         assertNotEquals(
-            tagRecognitionProposalKey(entry, false, listOf("drink")),
-            tagRecognitionProposalKey(entry, false, listOf("meal"))
+            tagRecognitionProposalKey(entry, listOf("multi-group:drinks")),
+            tagRecognitionProposalKey(entry, listOf("multi-group:meals"))
         )
     }
 
     @Test
     fun `rejection is scoped to one ledger entry`() {
         assertNotEquals(
-            tagRecognitionProposalKey(entry, false, listOf("drink")),
-            tagRecognitionProposalKey(entry.copy(id = 43L), false, listOf("drink"))
+            tagRecognitionProposalKey(entry, listOf("multi-group:drinks")),
+            tagRecognitionProposalKey(entry.copy(id = 43L), listOf("multi-group:drinks"))
         )
     }
 
     @Test
     fun `candidate collection is order independent but includes every candidate`() {
         assertEquals(
-            tagRecognitionProposalKey(entry, true, listOf("multi:meals:炒饭", "multi:meals:拌面")),
-            tagRecognitionProposalKey(entry, true, listOf("multi:meals:拌面", "multi:meals:炒饭"))
+            tagRecognitionProposalKey(entry, listOf("multi:meals:炒饭", "multi:meals:拌面")),
+            tagRecognitionProposalKey(entry, listOf("multi:meals:拌面", "multi:meals:炒饭"))
         )
         assertNotEquals(
-            tagRecognitionProposalKey(entry, true, listOf("multi:meals:炒饭", "multi:meals:拌面")),
-            tagRecognitionProposalKey(entry, true, listOf("multi:meals:炒饭"))
-        )
-    }
-
-    @Test
-    fun `single and multi-level proposals are independent`() {
-        assertNotEquals(
-            tagRecognitionProposalKey(entry, false, listOf("drink")),
-            tagRecognitionProposalKey(entry, true, listOf("drink"))
+            tagRecognitionProposalKey(entry, listOf("multi:meals:炒饭", "multi:meals:拌面")),
+            tagRecognitionProposalKey(entry, listOf("multi:meals:炒饭"))
         )
     }
 
     @Test
     fun `editing bill contents or current tag makes a fresh proposal`() {
-        val original = tagRecognitionProposalKey(entry, false, listOf("drink"))
+        val original = tagRecognitionProposalKey(entry, listOf("multi-group:drinks"))
         assertNotEquals(
             original,
-            tagRecognitionProposalKey(entry.copy(note = "改成商务聚餐"), false, listOf("drink"))
+            tagRecognitionProposalKey(entry.copy(note = "改成商务聚餐"), listOf("multi-group:drinks"))
         )
         assertNotEquals(
             original,
-            tagRecognitionProposalKey(entry.copy(category = "other"), false, listOf("drink"))
+            tagRecognitionProposalKey(entry.copy(category = "other"), listOf("multi-group:drinks"))
         )
     }
 }

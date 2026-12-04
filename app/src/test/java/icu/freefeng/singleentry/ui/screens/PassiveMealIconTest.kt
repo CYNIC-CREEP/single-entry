@@ -37,11 +37,11 @@ class PassiveMealIconTest {
             assertEquals(height / 2f, ((baseline - 20f) + (baseline + 5f)) / 2f, .001f)
         }
     }
-    @Test fun entryMarkersArePassiveAndPickerKeysRemainUnchanged() {
+    @Test fun entryMarkersKeepPassiveMealGlyphsAndUseMultiLevelExpenseGroups() {
         assertEquals("passive-meal:早", cuteMarkerKey(LedgerEntry(title = "早餐", amountCents = 100)))
         assertEquals("passive-meal:canteen", cuteMarkerKey(LedgerEntry(title = "食堂", amountCents = 100)))
-        assertEquals("expense:meal", expenseCuteMarkerKey("meal"))
-        assertEquals("expense:meal", cuteMarkerKey(LedgerEntry(title = "早餐包子", amountCents = 100, category = "meal")))
+        assertEquals("expense:multi-group:meals", expenseCuteMarkerKey("meal"))
+        assertEquals("expense:multi-group:meals", cuteMarkerKey(LedgerEntry(title = "早餐包子", amountCents = 100, category = "meal")))
         assertEquals("income:salary", cuteMarkerKey(LedgerEntry(title = "早餐", amountCents = 100, type = EntryType.INCOME, incomeSource = "salary")))
     }
 

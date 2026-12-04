@@ -34,9 +34,8 @@ class AssistantLedgerQueryTest {
     private fun time(day: String) = LocalDate.parse(day).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
     private fun entry(id: Long, day: String, category: String, cents: Long, title: String = "PRIVATE_TITLE") =
         LedgerEntry(id, title, cents, category = category, timestamp = time(day), note = "PRIVATE_NOTE", placeName = "PRIVATE_STORE")
-    private val prefs = AppPreferences(multiLevelExpenseEnabled = true, multiTagSelectionEnabled = true)
-    private fun query(rows: List<LedgerEntry>, question: String, settings: AppPreferences = prefs) =
-        buildAssistantLedgerQuery(rows, settings, question, "OLD_BACKGROUND_SHOULD_NOT_REPLACE_QUERY", time("2026-10-21"), zone)
+    private fun query(rows: List<LedgerEntry>, question: String) =
+        buildAssistantLedgerQuery(rows, question, "OLD_BACKGROUND_SHOULD_NOT_REPLACE_QUERY", time("2026-10-21"), zone)
     private fun data(result: AssistantLedgerQuery) = result.context.let {
         JSONObject(it.substring(it.indexOf('{'), it.lastIndexOf('}') + 1))
     }
@@ -72,14 +71,24 @@ class AssistantLedgerQueryTest {
         assertEquals("20.00", data(query(diningRows(), "本月餐饮花多少")).getString("支出"))
     }
 
-    @Test fun singleLevelFoodAndMultiLevelFoodRemainIndependentViews() {
+    @Test fun legacyFoodUsesTheCurrentHierarchyWithoutMixingInHouseholdGoods() {
         val rows = listOf(
             entry(1, "2026-10-20", "meal", 100),
             entry(2, "2026-10-20", "drink", 200),
             entry(3, "2026-10-20", "snack", 300),
             entry(4, "2026-10-20", "tissue", 900).copy(singleLevelCategory = "meal")
         )
-        assertEquals("6.00", data(query(rows, "最近一个月餐饮花了多少", AppPreferences())).getString("支出"))
+        assertEquals("6.00", data(query(rows, "最近一个月餐饮花了多少")).getString("支出"))
+    }
+
+    @Test fun legacyPhoneChargesRetainTheirExactTagWithoutAKeywordInTheTitle() {
+        val rows = listOf(
+            entry(1, "2026-10-20", "mobile", 3000, "自动扣款"),
+            entry(2, "2026-10-20", "multi:digital:手机", 120_000, "设备")
+        )
+        val result = query(rows, "本月话费花了多少")
+        assertEquals(listOf(1L), result.matchingEntries.map { it.id })
+        assertEquals("30.00", data(result).getString("支出"))
     }
 
     @Test fun explicitMealAndDrinkGroupsDoNotSilentlyExpandToAllFood() {
@@ -96,7 +105,7 @@ class AssistantLedgerQueryTest {
         )
         val result = query(rows, "本月工资收入是多少")
         assertEquals("80.00", data(result).getString("收入"))
-        assertTrue(result.directAnswer!!.contains("收入合计¥80.00"))
+        assertTrue(result.directAnswer!!.contains("一共进账 ¥80.00，共 2 笔"))
     }
 
     @Test fun titleSearchStaysOnDeviceAndDoesNotLeakPrivateFields() {
@@ -105,6 +114,19 @@ class AssistantLedgerQueryTest {
         assertEquals("5.00", data(result).getString("支出"))
         assertFalse(result.context.contains("神秘店铺"))
         assertFalse(result.context.contains("PRIVATE_"))
+    }
+
+    @Test fun shopNameNarrowsLocalSearchEvenWhenTheTitleIsDifferent() {
+        val rows = listOf(
+            entry(1, "2026-10-01", "other", 500, "青柠茶").copy(placeName = "青林茶铺"),
+            entry(2, "2026-10-01", "other", 900, "青柠茶").copy(placeName = "另一家")
+        )
+        val result = query(rows, "本月青林茶铺花了多少")
+        assertEquals(listOf(1L), result.matchingEntries.map { it.id })
+        assertEquals("5.00", data(result).getString("支出"))
+        assertTrue(result.hasSpecificSelector)
+        assertTrue(result.hasExplicitPeriod)
+        assertFalse(result.context.contains("青林茶铺"))
     }
 
     @Test fun recentTrainQuestionReturnsNewestMatchingRowsForLocalExpansion() {

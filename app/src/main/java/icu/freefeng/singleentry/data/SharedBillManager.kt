@@ -230,11 +230,12 @@ object SharedBillManager {
         return SecretKeySpec(bytes, "AES")
     }
 
-    private fun entryJson(entry: LedgerEntry) = JSONObject().apply {
+    internal fun entryJson(entry: LedgerEntry) = JSONObject().apply {
         put("title", entry.title)
         put("amountCents", entry.amountCents)
         put("type", entry.type.value)
         put("category", entry.category)
+        if (entry.multiLevelCategories.isNotEmpty()) put("multiLevelCategories", JSONArray(entry.multiLevelCategories))
         put("incomeSource", entry.incomeSource ?: JSONObject.NULL)
         put("placeName", entry.placeName ?: JSONObject.NULL)
         put("routeOrigin", entry.routeOrigin ?: JSONObject.NULL)
@@ -243,7 +244,7 @@ object SharedBillManager {
         put("timestamp", entry.timestamp)
     }
 
-    private fun entryFromJson(json: JSONObject) = LedgerEntry(
+    internal fun entryFromJson(json: JSONObject) = LedgerEntry(
         title = json.getString("title").take(300),
         amountCents = json.getLong("amountCents").coerceAtLeast(0),
         type = EntryType.from(json.getString("type")),
@@ -253,8 +254,11 @@ object SharedBillManager {
         routeOrigin = json.optString("routeOrigin").takeIf { it.isNotBlank() && it != "null" },
         routeDestination = json.optString("routeDestination").takeIf { it.isNotBlank() && it != "null" },
         note = json.optString("note", "").take(300),
-        timestamp = json.getLong("timestamp")
-    )
+        timestamp = json.getLong("timestamp"),
+        multiLevelCategories = json.optJSONArray("multiLevelCategories")?.let { tags ->
+            List(tags.length()) { tags.optString(it) }
+        }.orEmpty()
+    ).withMultiExpenseTags()
 
     private fun logAttempt(action: String, shareId: String, success: Boolean, error: Throwable?) {
         runCatching {

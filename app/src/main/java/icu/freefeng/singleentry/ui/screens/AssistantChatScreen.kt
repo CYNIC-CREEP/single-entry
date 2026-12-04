@@ -20,8 +20,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
@@ -45,14 +48,18 @@ import icu.freefeng.singleentry.data.AssistantChatTurn
 import icu.freefeng.singleentry.data.AssistantLedgerAction
 import icu.freefeng.singleentry.data.LedgerAssistantFacts
 import icu.freefeng.singleentry.data.LedgerEntry
+import icu.freefeng.singleentry.data.Place
 import icu.freefeng.singleentry.data.ProblemIssueDraft
 import icu.freefeng.singleentry.data.assistantChatDay
 import icu.freefeng.singleentry.data.assistantLedgerAction
 import icu.freefeng.singleentry.data.buildLedgerAssistantFacts
+import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.LocalPageBackgroundColor
 import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.ui.LedgerPanelCorner
 import icu.freefeng.singleentry.ui.SubpageBackHandler
+import icu.freefeng.singleentry.ui.ledgerPageGutter
+import icu.freefeng.singleentry.ui.ledgerPagePadding
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -61,6 +68,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val ChatDateFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.SIMPLIFIED_CHINESE)
+private val ChatMessageEdgeHeight = 18.dp
 
 private fun chatDateLabel(day: String): String =
     runCatching { LocalDate.parse(day).format(ChatDateFormatter) }.getOrDefault(day)
@@ -69,6 +77,7 @@ private fun chatDateLabel(day: String): String =
 @Composable
 internal fun AssistantChatScreen(
     entries: List<LedgerEntry>,
+    places: List<Place>,
     preferences: AppPreferences,
     onBack: () -> Unit,
     onConfigure: () -> Unit,
@@ -94,12 +103,15 @@ internal fun AssistantChatScreen(
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val focus = LocalFocusManager.current
     val scope = rememberCoroutineScope()
+    val paper = LocalPageBackgroundColor.current
     val ledgerById = remember(entries) { entries.associateBy { it.id } }
     // Keep the previous computation out of a send when the ledger input changes.
-    var facts by remember(entries, preferences, clock) { mutableStateOf<LedgerAssistantFacts?>(null) }
-    LaunchedEffect(entries, preferences, clock) {
+    var facts by remember(entries, places, preferences, clock) { mutableStateOf<LedgerAssistantFacts?>(null) }
+    LaunchedEffect(entries, places, preferences, clock) {
         val now = System.currentTimeMillis()
-        val current = withContext(Dispatchers.Default) { buildLedgerAssistantFacts(entries, preferences, now) }
+        val current = withContext(Dispatchers.Default) {
+            buildLedgerAssistantFacts(entries, preferences, now, places = places)
+        }
         assistant.bindFacts(current)
         facts = current
     }
@@ -133,7 +145,7 @@ internal fun AssistantChatScreen(
             }
             null -> Unit
         }
-        if (assistant.ask(snapshot, draft, entries, preferences)) {
+        if (assistant.ask(snapshot, draft, entries, preferences, places)) {
             followSentDay = today
             draft = ""
         }
@@ -158,7 +170,7 @@ internal fun AssistantChatScreen(
             }
         }
     ) {
-        Surface(Modifier.fillMaxSize(), color = LocalPageBackgroundColor.current, contentColor = MaterialTheme.colorScheme.onSurface) {
+        Surface(Modifier.fillMaxSize(), color = paper, contentColor = MaterialTheme.colorScheme.onSurface) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 ChatToolbar(
                     needsModelConfiguration = assistant.modelSettingsReady && assistant.modelProfiles.isEmpty(),
@@ -195,15 +207,30 @@ internal fun AssistantChatScreen(
                             )
                         } else {
                             LazyColumn(
-                                modifier = Modifier.widthIn(max = 700.dp).fillMaxWidth().fillMaxHeight(),
+                                modifier = Modifier.widthIn(max = 700.dp).fillMaxWidth().fillMaxHeight()
+                                    .clipToBounds()
+                                    .drawWithCache {
+                                        val fadeHeight = ChatMessageEdgeHeight.toPx().coerceAtMost(size.height)
+                                        val fade = Brush.verticalGradient(
+                                            colors = listOf(paper, paper.copy(alpha = 0f)),
+                                            endY = fadeHeight
+                                        )
+                                        onDrawWithContent {
+                                            drawContent()
+                                            if (list.canScrollBackward && fadeHeight > 0f) {
+                                                drawRect(fade, size = Size(size.width, fadeHeight))
+                                            }
+                                        }
+                                    },
                                 state = list,
-                                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 22.dp),
+                                contentPadding = ledgerPagePadding(top = ChatMessageEdgeHeight, bottom = 22.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 turns.forEach { turn ->
                                     item(key = "question-${turn.id}") { UserChatBubble(turn.question) }
                                     item(key = "reply-${turn.id}") {
-                                        AssistantChatReply(turn, ledgerById, pending = assistant.activeChatTurnId == turn.id)
+                                        val pending = assistant.activeChatTurnId == turn.id
+                                        AssistantChatReply(turn, ledgerById, pending, if (pending) assistant.streamingReply else "")
                                     }
                                 }
                             }
@@ -211,7 +238,7 @@ internal fun AssistantChatScreen(
                     }
                 }
                 Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = ledgerPageGutter(), vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     if (assistant.chatHistoryError.isNotBlank()) {
@@ -237,7 +264,7 @@ internal fun AssistantChatScreen(
         }
     }
     deleteDay?.let { day ->
-        AlertDialog(
+        GlassAlertDialog(
             onDismissRequest = { deleteDay = null },
             title = { Text("删除这一天的对话？") },
             text = { Text("${chatDateLabel(day)}的对话会从本机移除。") },
@@ -442,14 +469,8 @@ private fun AssistantConversationEmpty(ready: Boolean, isToday: Boolean, configu
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center
         )
-        if (ready && isToday) Text(
-            "试试「本月餐饮比上月多花了多少？」",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Center
-        )
         if (ready && isToday && configured) Text(
-            "模型接收提问与统计汇总，账目明细保留在本机。",
+            "询问店铺或商品时，匹配的名称会发给当前模型。",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall,
             textAlign = TextAlign.Center
@@ -478,7 +499,12 @@ private fun UserChatBubble(text: String) {
 }
 
 @Composable
-private fun AssistantChatReply(turn: AssistantChatTurn, ledgerById: Map<Long, LedgerEntry>, pending: Boolean) {
+private fun AssistantChatReply(
+    turn: AssistantChatTurn,
+    ledgerById: Map<Long, LedgerEntry>,
+    pending: Boolean,
+    streamingText: String
+) {
     Column(
         Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -486,13 +512,18 @@ private fun AssistantChatReply(turn: AssistantChatTurn, ledgerById: Map<Long, Le
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (pending) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
             Text(
-                when { pending -> "小橘正在查账…"; turn.local -> "本机查账"; else -> "小橘" },
+                when {
+                    pending && streamingText.isNotBlank() -> "小橘正在回答…"
+                    pending -> "小橘正在查账…"
+                    turn.local -> "本机查账"
+                    else -> "小橘"
+                },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold
             )
         }
-        turn.answer?.takeIf(String::isNotBlank)?.let { answer ->
+        (turn.answer ?: streamingText).takeIf(String::isNotBlank)?.let { answer ->
             SelectionContainer { Text(answer, style = MaterialTheme.typography.bodyLarge) }
         }
         turn.error?.takeIf(String::isNotBlank)?.let { message ->

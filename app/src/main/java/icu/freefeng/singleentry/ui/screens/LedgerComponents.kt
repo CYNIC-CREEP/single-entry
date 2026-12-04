@@ -4,7 +4,6 @@ import android.animation.ValueAnimator
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -54,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -67,21 +66,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.window.Dialog
 import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.ui.HomePageSettleSpec
 import icu.freefeng.singleentry.data.EntryType
 import icu.freefeng.singleentry.data.LedgerEntry
 import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.markerLabelOf
-import icu.freefeng.singleentry.data.orderedExpenseCategories
-import icu.freefeng.singleentry.data.orderedIncomeSources
+import icu.freefeng.singleentry.data.canonicalIncomeSource
+import icu.freefeng.singleentry.data.defaultIncomeSources
 import icu.freefeng.singleentry.data.orderedMultiExpenseGroups
 import icu.freefeng.singleentry.data.orderedMultiExpenseItems
+import icu.freefeng.singleentry.data.withMultiExpenseTags
 import kotlinx.coroutines.withTimeoutOrNull
-import icu.freefeng.singleentry.ui.GlassDialogWindowEffect
+import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.formatSignedMoney
-import icu.freefeng.singleentry.ui.glassDialogContainerColor
+import icu.freefeng.singleentry.ui.ledgerModuleShadow
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.ui.shortTime
 import kotlinx.coroutines.Job
@@ -103,7 +102,10 @@ fun LedgerEntryRow(
     onSwipeDelete: (() -> Unit)? = null,
     swipeActionLabel: String = "删除",
     swipeActionIsDestructive: Boolean = true,
+    showCardShadow: Boolean = true,
 ) {
+    val shape = MaterialTheme.shapes.medium
+    val shadowShape = shape.takeIf { showCardShadow }
     if (entry.type == EntryType.NOTE) {
         SwipeRevealContainer(
             modifier,
@@ -111,10 +113,11 @@ fun LedgerEntryRow(
             onSwipeDelete,
             swipeActionLabel,
             swipeActionIsDestructive,
+            shadowShape,
         ) { swipeModifier, handleModifier ->
             Card(
                 modifier = swipeModifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
-                shape = MaterialTheme.shapes.medium,
+                shape = shape,
                 colors = CardDefaults.cardColors(
                     containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.tertiaryContainer
                 )
@@ -161,10 +164,11 @@ fun LedgerEntryRow(
         onSwipeDelete,
         swipeActionLabel,
         swipeActionIsDestructive,
+        shadowShape,
     ) { swipeModifier, handleModifier ->
         Card(
             modifier = swipeModifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
-            shape = MaterialTheme.shapes.medium,
+            shape = shape,
             colors = CardDefaults.cardColors(
                 containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
             )
@@ -232,10 +236,12 @@ internal fun SwipeRevealContainer(
     onDelete: (() -> Unit)?,
     actionLabel: String = "删除",
     destructive: Boolean = true,
+    shadowShape: Shape? = null,
     content: @Composable (foregroundModifier: Modifier, handleModifier: Modifier) -> Unit
 ) {
+    val cardModifier = if (shadowShape == null) modifier else modifier.ledgerModuleShadow(shadowShape, strength = 0.60f)
     if (!enabled || onDelete == null) {
-        content(modifier, Modifier)
+        content(cardModifier, Modifier)
         return
     }
     val density = LocalDensity.current
@@ -279,7 +285,7 @@ internal fun SwipeRevealContainer(
         }
     }
     val actionRevealed = !settling && offsetPx >= revealWidthPx - 0.5f
-    Box(modifier = modifier.fillMaxWidth().clipToBounds()) {
+    Box(modifier = cardModifier.fillMaxWidth().clipToBounds()) {
         if (offsetPx > 0.5f) Box(modifier = Modifier.matchParentSize()) {
             Surface(
                 modifier = Modifier
@@ -393,271 +399,210 @@ suspend fun SnackbarHostState.showRecycleBinUndo(message: String): Boolean =
     } == true
 
 @Composable
-fun IncomeSourcePickerDialog(
-    entry: LedgerEntry,
-    preferences: AppPreferences,
-    onDismiss: () -> Unit,
-    onSelected: (String) -> Unit
-) {
-    CompactMarkerDialog(
-        title = "标记收入来源",
-        options = orderedIncomeSources(preferences)
-            .filter { it.value !in preferences.hiddenIncomeSources || it.value == entry.incomeSource }
-            .map { MarkerOption(it.value, it.label) },
-        incomeOptions = true,
-        selected = entry.incomeSource,
-        onDismiss = onDismiss,
-        onSelected = onSelected
-    )
-}
-
-@Composable
 fun CategoryPickerDialog(
-    entry: LedgerEntry,
-    preferences: AppPreferences,
-    onDismiss: () -> Unit,
-    onSelected: (String, List<String>?) -> Unit
-) {
-    if (preferences.multiLevelExpenseEnabled) {
-        MultiLevelExpensePickerDialog(entry, preferences, onDismiss, onSelected)
-        return
-    }
-    CompactMarkerDialog(
-        title = "标记“${entry.title}”",
-        options = orderedExpenseCategories(preferences)
-            .filter { it.value !in preferences.hiddenExpenseCategories || it.value == entry.category }
-            .map { MarkerOption(it.value, it.label) },
-        selected = entry.category,
-        onDismiss = onDismiss,
-        onSelected = { onSelected(it, null) }
-    )
-}
-
-@Composable
-private fun MultiLevelExpensePickerDialog(
     entry: LedgerEntry,
     preferences: AppPreferences,
     onDismiss: () -> Unit,
     onSelected: (String, List<String>) -> Unit
 ) {
-    val selectedItem = icu.freefeng.singleentry.data.multiExpenseItemOf(entry.category)
-    val selectedGroupId = icu.freefeng.singleentry.data.multiExpenseGroupIdOfCategory(entry.category)
-    var groupId by remember(entry.id, entry.category) { mutableStateOf(selectedItem?.groupId ?: selectedGroupId) }
-    var pendingGroupId by remember(entry.id, entry.category) { mutableStateOf<String?>(null) }
-    var selectedLeafIds by remember(entry.id, entry.category, entry.multiLevelCategories) {
+    val categoryEntry = entry.withMultiExpenseTags()
+    val selectedItem = icu.freefeng.singleentry.data.multiExpenseItemOf(categoryEntry.category)
+    val selectedGroupId = icu.freefeng.singleentry.data.multiExpenseGroupIdOfCategory(categoryEntry.category)
+    var groupId by remember(entry.id, categoryEntry.category) { mutableStateOf(selectedItem?.groupId ?: selectedGroupId) }
+    var pendingGroupId by remember(entry.id, categoryEntry.category) { mutableStateOf<String?>(null) }
+    var selectedLeafIds by remember(entry.id, categoryEntry.category, categoryEntry.multiLevelCategories) {
         mutableStateOf(
-            entry.multiLevelCategories
+            categoryEntry.multiLevelCategories
                 .map { icu.freefeng.singleentry.data.canonicalMultiExpenseCategory(it) }
                 .filter { icu.freefeng.singleentry.data.multiExpenseItemOf(it) != null }
                 .ifEmpty { selectedItem?.let { listOf(it.id) }.orEmpty() }
         )
     }
     val groups = orderedMultiExpenseGroups(preferences).filter {
-        it.id !in preferences.hiddenMultiExpenseGroups || it.id == selectedItem?.groupId
+        it.id !in preferences.hiddenMultiExpenseGroups || it.id == selectedGroupId
     }
-    Dialog(onDismissRequest = onDismiss) {
-        GlassDialogWindowEffect(nativeDepthBlur = true)
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.extraLarge,
-            colors = CardDefaults.cardColors(containerColor = glassDialogContainerColor())
-        ) {
-            Column(Modifier.padding(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 8.dp)) {
-                Text(
-                    groupId?.let { icu.freefeng.singleentry.data.multiExpenseGroupOf(it)?.label } ?: "请选择标签",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.ExtraBold
-                )
+    GlassAlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text(groupId?.let { icu.freefeng.singleentry.data.multiExpenseGroupOf(it)?.label } ?: "请选择标签")
                 Text(
                     if (groupId == null) "先选择大类，再选择具体的标签" else "选择后账单会显示这个标签",
-                    modifier = Modifier.padding(top = 3.dp, bottom = 12.dp),
+                    modifier = Modifier.padding(top = 3.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Column(
-                    Modifier.fillMaxWidth().heightIn(max = 430.dp)
-                        .elasticVerticalOverscroll(maxTravel = 30.dp)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    val options = if (groupId == null) {
-                        groups.map { Triple(it.id, it.label, "group:${it.id}") }
-                    } else {
-                        val group = groups.firstOrNull { it.id == groupId }
-                            ?: icu.freefeng.singleentry.data.multiExpenseGroupOf(groupId!!)
-                        group?.let { target ->
-                            orderedMultiExpenseItems(target, preferences)
-                                .filter { it.id !in preferences.hiddenMultiExpenseItems || it.id == entry.category }
-                                .map { Triple(it.id, it.label, it.id) }
-                        }.orEmpty()
-                    }
-                    options.chunked(3).forEach { row ->
-                        Row(
-                            Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            row.forEach { option ->
-                                val selected = if (groupId == null) {
-                                    option.first == selectedGroupId || selectedLeafIds.any {
-                                        icu.freefeng.singleentry.data.multiExpenseItemOf(it)?.groupId == option.first
-                                    }
-                                } else {
-                                    option.first in selectedLeafIds ||
-                                        (!preferences.multiTagSelectionEnabled && option.first == entry.category)
-                                }
-                                Surface(
-                                    modifier = Modifier.weight(1f).clickable {
-                                        if (groupId == null) {
-                                            groupId = option.first
-                                            pendingGroupId = option.first
-                                        } else {
-                                            if (preferences.multiTagSelectionEnabled) {
-                                                selectedLeafIds = if (option.first in selectedLeafIds) {
-                                                    selectedLeafIds - option.first
-                                                } else {
-                                                    selectedLeafIds + option.first
-                                                }
-                                                pendingGroupId = null
-                                            } else {
-                                                onSelected(option.first, listOf(option.first))
-                                                onDismiss()
-                                            }
-                                        }
-                                    },
-                                    shape = LedgerControlShape,
-                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
-                                    shadowElevation = if (selected) 3.dp else 0.dp
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        MultiLevelMarkerIcon(option.third, Modifier.size(28.dp))
-                                        Box(Modifier.width(4.dp))
-                                        Text(option.second, maxLines = 1, style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-                            }
-                            repeat(3 - row.size) { Box(Modifier.weight(1f)) }
-                        }
-                    }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 430.dp)
+                    .elasticVerticalOverscroll(maxTravel = 30.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val options = if (groupId == null) {
+                    groups.map { Triple(it.id, it.label, "group:${it.id}") }
+                } else {
+                    val group = groups.firstOrNull { it.id == groupId }
+                        ?: icu.freefeng.singleentry.data.multiExpenseGroupOf(groupId!!)
+                    group?.let { target ->
+                        orderedMultiExpenseItems(target, preferences)
+                            .filter { it.id !in preferences.hiddenMultiExpenseItems || it.id in selectedLeafIds }
+                            .map { Triple(it.id, it.label, it.id) }
+                    }.orEmpty()
                 }
-                Row(
-                    modifier = Modifier.align(Alignment.End).padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (groupId != null) {
-                        TextButton(onClick = { groupId = null; pendingGroupId = null }) { Text("返回上一级") }
-                    } else {
-                        TextButton(onClick = onDismiss) { Text("取消") }
-                    }
-                    TextButton(
-                        enabled = pendingGroupId != null ||
-                            (preferences.multiTagSelectionEnabled && selectedLeafIds.isNotEmpty()),
-                        onClick = {
-                            if (preferences.multiTagSelectionEnabled && selectedLeafIds.isNotEmpty()) {
-                                val ordered = orderedMultiExpenseGroups(preferences).flatMap { group ->
-                                    orderedMultiExpenseItems(group, preferences).map { it.id }
-                                }.filter(selectedLeafIds::contains)
-                                ordered.firstOrNull()?.let { primary ->
-                                    onSelected(primary, ordered)
-                                    onDismiss()
+                options.chunked(3).forEach { row ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        row.forEach { option ->
+                            val selected = if (groupId == null) {
+                                option.first == selectedGroupId || selectedLeafIds.any {
+                                    icu.freefeng.singleentry.data.multiExpenseItemOf(it)?.groupId == option.first
                                 }
                             } else {
-                                pendingGroupId?.let { selected ->
-                                    val category = icu.freefeng.singleentry.data.multiExpenseGroupCategory(selected)
-                                    onSelected(category, listOf(category))
-                                    onDismiss()
+                                option.first in selectedLeafIds ||
+                                    (!preferences.multiTagSelectionEnabled && option.first == categoryEntry.category)
+                            }
+                            Surface(
+                                modifier = Modifier.weight(1f).clickable {
+                                    if (groupId == null) {
+                                        groupId = option.first
+                                        pendingGroupId = option.first
+                                    } else {
+                                        if (preferences.multiTagSelectionEnabled) {
+                                            selectedLeafIds = if (option.first in selectedLeafIds) {
+                                                selectedLeafIds - option.first
+                                            } else {
+                                                selectedLeafIds + option.first
+                                            }
+                                            pendingGroupId = null
+                                        } else {
+                                            onSelected(option.first, listOf(option.first))
+                                            onDismiss()
+                                        }
+                                    }
+                                },
+                                shape = LedgerControlShape,
+                                color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+                                shadowElevation = if (selected) 3.dp else 0.dp
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    MultiLevelMarkerIcon(option.third, Modifier.size(28.dp))
+                                    Box(Modifier.width(4.dp))
+                                    Text(option.second, maxLines = 1, style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
-                    ) { Text("完成") }
+                        repeat(3 - row.size) { Box(Modifier.weight(1f)) }
+                    }
                 }
             }
+        },
+        dismissButton = {
+            if (groupId != null) {
+                TextButton(onClick = { groupId = null; pendingGroupId = null }) { Text("返回上一级") }
+            } else {
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = pendingGroupId != null ||
+                    (preferences.multiTagSelectionEnabled && selectedLeafIds.isNotEmpty()),
+                onClick = {
+                    if (preferences.multiTagSelectionEnabled && selectedLeafIds.isNotEmpty()) {
+                        val ordered = orderedMultiExpenseGroups(preferences).flatMap { group ->
+                            orderedMultiExpenseItems(group, preferences).map { it.id }
+                        }.filter(selectedLeafIds::contains)
+                        ordered.firstOrNull()?.let { primary ->
+                            onSelected(primary, ordered)
+                            onDismiss()
+                        }
+                    } else {
+                        pendingGroupId?.let { selected ->
+                            val category = icu.freefeng.singleentry.data.multiExpenseGroupCategory(selected)
+                            onSelected(category, listOf(category))
+                            onDismiss()
+                        }
+                    }
+                }
+            ) { Text("完成") }
         }
-    }
+    )
 }
 
-private data class MarkerOption(val value: String, val label: String)
-
 @Composable
-private fun CompactMarkerDialog(
-    title: String,
-    options: List<MarkerOption>,
-    selected: String?,
-    incomeOptions: Boolean = false,
+fun IncomeSourcePickerDialog(
+    entry: LedgerEntry,
     onDismiss: () -> Unit,
     onSelected: (String) -> Unit
 ) {
-    Dialog(onDismissRequest = onDismiss) {
-        GlassDialogWindowEffect(nativeDepthBlur = true)
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.extraLarge,
-            colors = CardDefaults.cardColors(containerColor = glassDialogContainerColor())
-        ) {
-            Column(Modifier.padding(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 8.dp)) {
-                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+    val selected = canonicalIncomeSource(entry.incomeSource)
+    GlassAlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text("标记收入来源")
                 Text(
                     "轻触一个图标完成标记",
-                    modifier = Modifier.padding(top = 3.dp, bottom = 12.dp),
+                    modifier = Modifier.padding(top = 3.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Column(
-                    Modifier.fillMaxWidth().heightIn(max = 430.dp).elasticVerticalOverscroll(maxTravel = 30.dp).verticalScroll(rememberScrollState())
-                ) {
-                    options.chunked(3).forEach { row ->
-                        Row(
-                            Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            row.forEach { option ->
-                                Surface(
-                                    modifier = Modifier.weight(1f).clickable { onSelected(option.value) },
-                                    shape = LedgerControlShape,
-                                    color = if (selected == option.value) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
-                                    shadowElevation = if (selected == option.value) 3.dp else 0.dp
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 430.dp)
+                    .elasticVerticalOverscroll(maxTravel = 30.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                defaultIncomeSources.chunked(3).forEach { row ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        row.forEach { option ->
+                            Surface(
+                                modifier = Modifier.weight(1f).clickable { onSelected(option.value) },
+                                shape = LedgerControlShape,
+                                color = if (selected == option.value) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+                                shadowElevation = if (selected == option.value) 3.dp else 0.dp
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        CuteMarkerIcon(
-                                            markerKey = if (incomeOptions) incomeCuteMarkerKey(option.value)
-                                            else expenseCuteMarkerKey(option.value),
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                        Box(Modifier.width(3.dp))
-                                        Text(
-                                            option.label,
-                                            maxLines = 1,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = if (selected == option.value) FontWeight.Bold else FontWeight.Medium
-                                        )
-                                    }
+                                    CuteMarkerIcon(
+                                        markerKey = incomeCuteMarkerKey(option.value),
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Box(Modifier.width(3.dp))
+                                    Text(
+                                        option.label,
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = if (selected == option.value) FontWeight.Bold else FontWeight.Medium
+                                    )
                                 }
                             }
-                            repeat(3 - row.size) { Box(Modifier.weight(1f)) }
                         }
+                        repeat(3 - row.size) { Box(Modifier.weight(1f)) }
                     }
                 }
-                Surface(
-                    modifier = Modifier.align(Alignment.End).padding(top = 8.dp),
-                    shape = LedgerControlShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
-                ) {
-                    TextButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.height(40.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 0.dp)
-                    ) { Text("取消") }
-                }
             }
-        }
-    }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
 }

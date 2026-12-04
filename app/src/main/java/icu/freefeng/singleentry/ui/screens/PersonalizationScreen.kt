@@ -7,7 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
 import icu.freefeng.singleentry.ui.plus
+import icu.freefeng.singleentry.ui.ledgerPagePadding
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -80,6 +80,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import icu.freefeng.singleentry.ui.ledgerModuleShadow
 import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.DownloadableFontManager
 import icu.freefeng.singleentry.data.MAX_SIZE_PERCENT
@@ -186,12 +187,12 @@ fun PersonalizationScreen(
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 120.dp) + padding,
+            contentPadding = ledgerPagePadding(bottom = 120.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().ledgerModuleShadow(MaterialTheme.shapes.extraLarge),
                     shape = MaterialTheme.shapes.extraLarge,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)),
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
@@ -342,17 +343,8 @@ fun PersonalizationScreen(
     if (ledgerPreferencePage == null && fontDialogOpen) {
         GlassAlertDialog(
             onDismissRequest = { fontDialogOpen = false },
-            title = {
-                Column {
-                    Text("选择字体样式", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(
-                        "挑一款看账时更舒服的字",
-                        modifier = Modifier.padding(top = 3.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            },
+            scrollText = true,
+            title = { Text("选择字体样式") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     FontStyleOption(
@@ -441,31 +433,20 @@ fun PersonalizationScreen(
     if (ledgerPreferencePage == null && transitionDialogOpen) {
         GlassAlertDialog(
             onDismissRequest = { transitionDialogOpen = false },
-            title = {
-                Column {
-                    Text("选择切换动画", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(
-                        "挑一种翻看分析时更顺手的过渡",
-                        modifier = Modifier.padding(top = 3.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            },
+            scrollText = true,
+            title = { Text("选择切换动画") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     FontStyleOption(
                         title = "滑动淡出",
-                        description = "卡片跟随手指左右滑动，排行内容依次展开",
-                        preview = "支出关键词  →  收入关键词",
+                        description = "卡片跟随手指左右滑动，排行依次展开",
                         fontFamily = MaterialTheme.typography.bodyMedium.fontFamily ?: DefaultLedgerFont,
                         selected = pendingTransitionStyle == 0,
                         onClick = { pendingTransitionStyle = 0 }
                     )
                     FontStyleOption(
                         title = "淡入过渡",
-                        description = "保留现在的轻柔淡入，内容上下依次出现",
-                        preview = "轻轻隐去 · 再慢慢浮现",
+                        description = "内容轻柔淡入，并上下依次出现",
                         fontFamily = MaterialTheme.typography.bodyMedium.fontFamily ?: DefaultLedgerFont,
                         selected = pendingTransitionStyle == 1,
                         onClick = { pendingTransitionStyle = 1 }
@@ -531,7 +512,7 @@ private fun LedgerPreferenceSectionScreen(
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp) + padding,
+            contentPadding = ledgerPagePadding(top = 12.dp, bottom = 12.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -647,10 +628,9 @@ private fun PreferenceSlider(
         50f
     }
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().ledgerModuleShadow(MaterialTheme.shapes.large),
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 1.dp
+        color = MaterialTheme.colorScheme.surface
     ) {
         Column(Modifier.padding(horizontal = 15.dp, vertical = 11.dp)) {
             Box(Modifier.fillMaxWidth().height(42.dp)) {
@@ -721,7 +701,7 @@ private fun PreferenceSlider(
 private fun FontStyleOption(
     title: String,
     description: String,
-    preview: String,
+    preview: String? = null,
     fontFamily: FontFamily,
     selected: Boolean,
     enabled: Boolean = true,
@@ -737,8 +717,8 @@ private fun FontStyleOption(
             .clip(optionShape)
             .clickable(enabled = enabled, onClick = onClick),
         shape = optionShape,
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainer,
         shadowElevation = 0.dp,
         tonalElevation = 0.dp
     ) {
@@ -777,13 +757,15 @@ private fun FontStyleOption(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Text(
-                preview,
-                modifier = Modifier.padding(top = 5.dp),
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = fontFamily,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f)
-            )
+            preview?.let {
+                Text(
+                    it,
+                    modifier = Modifier.padding(top = 5.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = fontFamily,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
         }
     }
 }

@@ -165,7 +165,7 @@ private fun levenshteinDistance(left: String, right: String): Int {
     return previous[right.length]
 }
 
-fun placeAliasSearchTerms(name: String, kind: PlaceKind): String {
-    val group = aliasGroupByKey[canonicalPlaceKey(name, kind)] ?: return ""
-    return group.aliases.joinToString(" ")
-}
+internal fun canonicalPlaceAliases(name: String, kind: PlaceKind): Set<String> =
+    aliasGroupByKey[canonicalPlaceKey(name, kind)]?.aliases.orEmpty()
+
+fun placeAliasSearchTerms(name: String, kind: PlaceKind): String = canonicalPlaceAliases(name, kind).joinToString(" ")

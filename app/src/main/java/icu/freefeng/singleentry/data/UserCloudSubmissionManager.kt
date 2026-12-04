@@ -7,8 +7,9 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import icu.freefeng.singleentry.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.util.UUID
@@ -20,37 +21,15 @@ object UserCloudSubmissionManager {
     private const val LOG_DIR = CLOUD_LOG_DIR
     private const val FEEDBACK_DIR = CLOUD_FEEDBACK_DIR
     private val client = CloudSubmissionClient()
+    private val historyOperations = Mutex()
     private const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
     private const val MAX_IMAGES_PER_ISSUE = 5
     private const val MAX_ISSUES = 20
 
     suspend fun uploadCorrections(records: List<TagCorrectionRecord>): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            require(records.isNotEmpty()) { "没有等待上传的标签纠错日志" }
-            val uploadId = uploadId()
-            val body = JSONObject().apply {
-                put("schemaVersion", 1)
-                put("kind", "tag-corrections")
-                put("createdAt", System.currentTimeMillis())
-                put("appVersion", BuildConfig.VERSION_NAME)
-                put("appVersionCode", BuildConfig.VERSION_CODE)
-                put("androidSdk", Build.VERSION.SDK_INT)
-                put("records", JSONArray().apply {
-                    records.forEach { record ->
-                        put(JSONObject().apply {
-                            put("id", record.id)
-                            put("entryType", record.entryType)
-                            put("title", record.title)
-                            put("note", record.note)
-                            put("beforeCategories", JSONArray(record.beforeCategories))
-                            put("afterCategories", JSONArray(record.afterCategories))
-                            put("multiLevelEnabled", record.multiLevelEnabled)
-                            put("correctedAt", record.correctedAt)
-                        })
-                    }
-                })
-            }.toString(2).toByteArray(Charsets.UTF_8)
-            uploadBytes("$LOG_DIR/tag-corrections-$uploadId.json", body, "application/json")
+            val upload = buildTagAliasUpload(records)
+            uploadBytes("$LOG_DIR/${upload.fileName}", upload.bytes, "application/json", overwrite = true)
         }
     }
 
@@ -90,7 +69,7 @@ object UserCloudSubmissionManager {
                 issues = historyIssues
             )
             uploadProblemRecord(record, overwrite = false)
-            ProblemFeedbackHistoryStore.upsert(context, record)
+            historyOperations.withLock { ProblemFeedbackHistoryStore.upsert(context, record) }
             record
         }
     }
@@ -99,8 +78,13 @@ object UserCloudSubmissionManager {
         ProblemFeedbackHistoryStore.load(context)
 
     suspend fun refreshProblemHistory(context: Context): ProblemHistoryRefreshResult = withContext(Dispatchers.IO) {
-        refreshProblemRecords(ProblemFeedbackHistoryStore.load(context), client::readProblem) {
-            ProblemFeedbackHistoryStore.upsert(context, it)
+        historyOperations.withLock {
+            refreshProblemRecords(
+                ProblemFeedbackHistoryStore.load(context),
+                client::readProblem,
+                save = { ProblemFeedbackHistoryStore.upsert(context, it) },
+                remove = { ProblemFeedbackHistoryStore.remove(context, it) }
+            )
         }
     }
 
@@ -109,40 +93,55 @@ object UserCloudSubmissionManager {
         uploadId: String,
         issueTexts: List<String>
     ): Result<ProblemFeedbackHistory> = withContext(Dispatchers.IO) {
-        runCatching {
-            val current = ProblemFeedbackHistoryStore.load(context).first { it.uploadId == uploadId }
-            require(current.status == ProblemFeedbackStatus.PENDING) { "已完成的问题不能再修改" }
-            require(mergeRemoteProblem(current, client.readProblem(current.remoteName)).status == ProblemFeedbackStatus.PENDING) {
-                "云端已完成此反馈，请刷新状态；不能再修改"
+        historyOperations.withLock {
+            runCatching {
+                val (current, remote) = readEditableProblem(context, uploadId)
+                require(issueTexts.size == current.issues.size) { "反馈内容已变更，请重新编辑" }
+                val updatedIssues = current.issues.mapIndexed { index, issue ->
+                    issue.copy(text = issueTexts[index].trim().take(2_000))
+                }
+                require(updatedIssues.any { it.text.isNotBlank() || it.images.isNotEmpty() }) { "请至少保留一个问题" }
+                val updated = current.copy(issues = updatedIssues)
+                remote.replaceProblemIssueTexts(updatedIssues)
+                uploadProblemRevision(current, remote)
+                ProblemFeedbackHistoryStore.upsert(context, updated)
+                updated
             }
-            val updatedIssues = current.issues.mapIndexed { index, issue ->
-                issue.copy(text = issueTexts.getOrNull(index).orEmpty().trim().take(2_000))
-            }
-            require(updatedIssues.any { it.text.isNotBlank() || it.images.isNotEmpty() }) { "请至少保留一个问题" }
-            val updated = current.copy(issues = updatedIssues)
-            uploadProblemRecord(updated, overwrite = true)
-            ProblemFeedbackHistoryStore.upsert(context, updated)
-            updated
         }
     }
 
     suspend fun deleteProblem(context: Context, uploadId: String): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val current = ProblemFeedbackHistoryStore.load(context).first { it.uploadId == uploadId }
-            require(current.status == ProblemFeedbackStatus.PENDING) { "已完成的问题不能删除" }
-            require(mergeRemoteProblem(current, client.readProblem(current.remoteName)).status == ProblemFeedbackStatus.PENDING) {
-                "云端已完成此反馈，请刷新状态；不能再删除"
+        historyOperations.withLock {
+            runCatching {
+                val (current, remote) = readEditableProblem(context, uploadId)
+                uploadProblemRevision(current, remote.put("status", ProblemFeedbackStatus.DELETED.value))
+                ProblemFeedbackHistoryStore.remove(context, uploadId)
             }
-            uploadProblemRecord(current, overwrite = true, status = "deleted")
-            ProblemFeedbackHistoryStore.remove(context, uploadId)
         }
     }
 
-    private fun uploadProblemRecord(
-        record: ProblemFeedbackHistory,
-        overwrite: Boolean,
-        status: String = record.status.value
-    ) {
+    private fun readEditableProblem(context: Context, uploadId: String): Pair<ProblemFeedbackHistory, JSONObject> {
+        val current = ProblemFeedbackHistoryStore.load(context).firstOrNull { it.uploadId == uploadId }
+            ?: error("此反馈已不存在")
+        require(current.status.allowsSubmitterChanges) { "此反馈已解决" }
+        val remote = client.readProblem(current.remoteName)
+        val latest = mergeRemoteProblem(current, remote)
+        if (latest.status == ProblemFeedbackStatus.DELETED) {
+            ProblemFeedbackHistoryStore.remove(context, uploadId)
+            error("此反馈已删除")
+        }
+        if (latest != current) ProblemFeedbackHistoryStore.upsert(context, latest)
+        require(latest.status.allowsSubmitterChanges) { "此反馈已解决" }
+        require(latest.issues == current.issues) { "云端反馈内容已变更，请核对后重试" }
+        return latest to remote
+    }
+
+    private fun uploadProblemRevision(record: ProblemFeedbackHistory, remote: JSONObject) {
+        val body = remote.put("updatedAt", System.currentTimeMillis()).toString(2).toByteArray(Charsets.UTF_8)
+        uploadBytes("$FEEDBACK_DIR/${record.remoteName}", body, "application/json", overwrite = true)
+    }
+
+    private fun uploadProblemRecord(record: ProblemFeedbackHistory, overwrite: Boolean) {
         val body = JSONObject().apply {
             put("schemaVersion", 2)
             put("kind", "problem-feedback")
@@ -152,7 +151,7 @@ object UserCloudSubmissionManager {
             put("appVersion", record.appVersion)
             put("appVersionCode", BuildConfig.VERSION_CODE)
             put("androidSdk", Build.VERSION.SDK_INT)
-            put("status", status)
+            put("status", record.status.value)
             put("issues", record.issues.toJson())
         }.toString(2).toByteArray(Charsets.UTF_8)
         uploadBytes("$FEEDBACK_DIR/${record.remoteName}", body, "application/json", overwrite)

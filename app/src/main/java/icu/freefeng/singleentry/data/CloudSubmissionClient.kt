@@ -1,5 +1,7 @@
 package icu.freefeng.singleentry.data
 
+import kotlinx.coroutines.CancellationException
+import org.json.JSONException
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URI
@@ -16,7 +18,9 @@ internal fun interface CloudSubmissionTransport {
  * Tokens live only in memory and are never sent to a storage provider's download URL.
  */
 internal class CloudSubmissionClient(
-    private val transport: CloudSubmissionTransport = CloudSubmissionTransport(::cloudHttpRequest)
+    private val transport: CloudSubmissionTransport = CloudSubmissionTransport { method, url, headers, body ->
+        cloudHttpRequest(method, url, headers, body)
+    }
 ) {
     private var token = ""
 
@@ -47,12 +51,31 @@ internal class CloudSubmissionClient(
     }
 
     fun upload(path: String, body: ByteArray, contentType: String, overwrite: Boolean = false) {
-        require(path.startsWith("$CLOUD_FEEDBACK_DIR/") || path.startsWith("$CLOUD_LOG_DIR/"))
+        require(path.startsWith("$CLOUD_FEEDBACK_DIR/") || path.startsWith("$CLOUD_LOG_DIR/") ||
+            (path.startsWith("$CLOUD_PLACE_DIR/") && cloudPlaceFilePattern.matches(path.removePrefix("$CLOUD_PLACE_DIR/"))))
         require(path.split('/').none { it == ".." || '\\' in it })
         request("PUT", "/api/fs/put", body, mapOf(
             "File-Path" to encodeCloudPath(path), "As-Task" to "false", "Overwrite" to overwrite.toString(),
             "Content-Type" to contentType
         ))
+    }
+
+    fun listPlaceCatalogFiles(): List<String> = buildList {
+        val perPage = 200
+        for (page in 1..25) {
+            val parameters = JSONObject().put("path", CLOUD_PLACE_DIR).put("password", "")
+                .put("page", page).put("per_page", perPage).put("refresh", false)
+            val data = request("POST", "/api/fs/list", parameters.toString().toByteArray(Charsets.UTF_8))
+                .optJSONObject("data") ?: error("无法读取云端地点目录")
+            val content = data.optJSONArray("content")
+            val count = content?.length() ?: 0
+            for (index in 0 until count) {
+                val item = content?.optJSONObject(index) ?: continue
+                if (!item.optBoolean("is_dir")) add(item.optString("name"))
+            }
+            if (count < perPage || page * perPage >= data.optInt("total", Int.MAX_VALUE)) return@buildList
+        }
+        error("云端地点目录超出可读取范围")
     }
 
     fun readProblem(remoteName: String): JSONObject {
@@ -63,11 +86,7 @@ internal class CloudSubmissionClient(
     fun readUpdateManifest(): JSONObject = readProjectJson("/single entry/version.json")
 
     fun resolveReleaseDownloadUrl(path: String): String {
-        val relative = path.removePrefix("/lanzou/Myapp")
-        require(relative.startsWith("/single entry/apk/") &&
-            Regex("[A-Za-z0-9._-]+\\.apk").matches(relative.removePrefix("/single entry/apk/"))) {
-            "无效的项目安装包路径"
-        }
+        val relative = lanzouReleaseRelativePath(path)
         val metadata = request("POST", "/api/fs/get",
             JSONObject().put("path", relative).put("password", "").toString().toByteArray(Charsets.UTF_8))
             .optJSONObject("data") ?: error("无法读取安装包信息")
@@ -82,34 +101,67 @@ internal class CloudSubmissionClient(
         val signature = metadata.optString("sign")
         val proxyUrl = "$CLOUD_BASE/p${encodeCloudPath("/lanzou/Myapp$path")}" +
             if (signature.isBlank()) "" else "?sign=${URLEncoder.encode(signature, "UTF-8")}"
-        val proxy = runCatching { transport.execute("GET", proxyUrl, emptyMap(), null) }.getOrNull()
-        if (proxy != null && proxy.httpCode in 200..299) return JSONObject(proxy.body)
+        val proxy = try {
+            transport.execute("GET", proxyUrl, emptyMap(), null)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        proxy?.projectPayload()?.let { return it }
         val raw = metadata.optString("raw_url")
         requireSecureCloudUrl(raw)
         val reply = transport.execute("GET", raw, emptyMap(), null)
-        check(reply.httpCode in 200..299) { "无法下载反馈状态，请稍后刷新" }
-        return JSONObject(reply.body)
+        return reply.projectPayload() ?: error("无法下载项目资料，请稍后刷新")
+    }
+}
+
+private fun CloudReply.projectPayload(): JSONObject? {
+    if (httpCode !in 200..299) return null
+    return try {
+        JSONObject(body.removePrefix("\uFEFF")).takeUnless { it.has("code") && it.has("message") && it.has("data") }
+    } catch (_: JSONException) {
+        null
     }
 }
 
 internal const val CLOUD_BASE = "https://pan.freefeng.icu"
 internal const val CLOUD_FEEDBACK_DIR = "/single entry/cloud/反馈"
 internal const val CLOUD_LOG_DIR = "/single entry/cloud/日志"
+internal const val CLOUD_PLACE_DIR = "/single entry/cloud/place_catalog"
 internal fun encodeCloudPath(path: String): String = URLEncoder.encode(path, "UTF-8")
     .replace("+", "%20").replace("%2F", "/", ignoreCase = true)
+
+internal fun lanzouReleaseRelativePath(path: String): String {
+    val relative = path.removePrefix("/lanzou/Myapp")
+    require(relative.startsWith("/single entry/apk/") &&
+        Regex("[A-Za-z0-9._-]+\\.apk").matches(relative.removePrefix("/single entry/apk/"))) {
+        "无效的项目安装包路径"
+    }
+    return relative
+}
 
 private fun requireSecureCloudUrl(value: String) {
     val uri = URI(value)
     require(uri.scheme.equals("https", true) && !uri.host.isNullOrBlank() && uri.rawUserInfo == null) { "反馈地址必须使用安全连接" }
 }
 
-private fun cloudHttpRequest(method: String, url: String, headers: Map<String, String>, body: ByteArray?): CloudReply {
+internal fun cloudHttpRequest(
+    method: String,
+    url: String,
+    headers: Map<String, String>,
+    body: ByteArray?,
+    connectTimeoutMillis: Int = 15_000,
+    readTimeoutMillis: Int = 35_000,
+    checkActive: () -> Unit = {}
+): CloudReply {
     var target = url
     repeat(4) {
+        checkActive()
         requireSecureCloudUrl(target)
         val connection = (URL(target).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 35_000
+            connectTimeout = connectTimeoutMillis
+            readTimeout = readTimeoutMillis
             requestMethod = method
             instanceFollowRedirects = false
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -120,6 +172,7 @@ private fun cloudHttpRequest(method: String, url: String, headers: Map<String, S
         try {
             if (body != null) connection.outputStream.use { it.write(body) }
             val code = connection.responseCode
+            checkActive()
             if (code in listOf(301, 302, 303, 307, 308) && method == "GET" && headers["Authorization"] == null) {
                 target = URL(URL(target), connection.getHeaderField("Location") ?: error("反馈下载地址无效")).toString()
             } else {
@@ -128,6 +181,7 @@ private fun cloudHttpRequest(method: String, url: String, headers: Map<String, S
                     val result = StringBuilder()
                     val buffer = CharArray(4096)
                     while (true) {
+                        checkActive()
                         val count = reader.read(buffer)
                         if (count < 0) break
                         check(result.length + count <= 512_000) { "反馈响应过大" }

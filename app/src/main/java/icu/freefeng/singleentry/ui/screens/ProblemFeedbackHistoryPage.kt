@@ -1,19 +1,30 @@
 package icu.freefeng.singleentry.ui.screens
 
+import android.widget.Toast
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -26,26 +37,33 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import icu.freefeng.singleentry.data.ProblemFeedbackHistory
 import icu.freefeng.singleentry.data.ProblemFeedbackStatus
 import icu.freefeng.singleentry.data.UserCloudSubmissionManager
+import icu.freefeng.singleentry.ui.DialogSectionSpacing
+import icu.freefeng.singleentry.ui.glassDialogFieldColors
+import icu.freefeng.singleentry.ui.rememberRootMotionEnabled
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 @Composable
-internal fun ProblemFeedbackHistoryPage() {
-    val context = androidx.compose.ui.platform.LocalContext.current
+internal fun ProblemFeedbackHistoryPage(onBack: () -> Unit) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var history by remember { mutableStateOf(UserCloudSubmissionManager.loadProblemHistory(context)) }
     var refreshing by remember { mutableStateOf(false) }
@@ -53,52 +71,86 @@ internal fun ProblemFeedbackHistoryPage() {
     var editingId by remember { mutableStateOf<String?>(null) }
     var editingTexts by remember { mutableStateOf(emptyList<String>()) }
     var deleteCandidate by remember { mutableStateOf<String?>(null) }
-    var message by remember { mutableStateOf<String?>(null) }
+    var refreshTurns by remember { mutableIntStateOf(0) }
+    val motionEnabled = rememberRootMotionEnabled()
+    val refreshRotation by animateFloatAsState(
+        targetValue = refreshTurns * 360f,
+        animationSpec = if (motionEnabled) tween(440, easing = FastOutSlowInEasing) else snap(),
+        label = "feedback_refresh_rotation",
+    )
     var failedNames by remember { mutableStateOf(emptySet<String>()) }
     var synchronized by remember { mutableStateOf(false) }
 
-    fun refresh() {
-        if (refreshing) return
+    fun showMessage(message: String) {
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+
+    fun hasEditableCopy(record: ProblemFeedbackHistory): Boolean =
+        history.any { it.uploadId == record.uploadId && it.status.allowsSubmitterChanges && it.issues == record.issues }
+
+    fun refresh(manual: Boolean = false) {
+        if (refreshing || busyId != null) return
         refreshing = true
-        message = null
+        if (manual) refreshTurns++
         scope.launch {
             try {
                 val result = UserCloudSubmissionManager.refreshProblemHistory(context)
+                val editingRecord = history.firstOrNull { it.uploadId == editingId }
                 history = result.records
+                if (editingRecord != null && !hasEditableCopy(editingRecord)) editingId = null
+                if (history.none { it.uploadId == deleteCandidate && it.status.allowsSubmitterChanges }) {
+                    deleteCandidate = null
+                }
                 failedNames = result.failedRemoteNames
                 synchronized = true
-                if (failedNames.isNotEmpty()) message = "${failedNames.size} 条反馈未能同步，显示本地缓存；暂不能确认最新状态。请稍后刷新。"
-            } finally { refreshing = false }
+                if (failedNames.isNotEmpty()) {
+                    showMessage("${failedNames.size} 条反馈暂未同步，已显示本地缓存")
+                } else if (manual) {
+                    showMessage("已刷新反馈状态")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                showMessage("暂时无法刷新反馈状态，请稍后再试")
+            } finally {
+                refreshing = false
+            }
         }
     }
 
     LaunchedEffect(Unit) { refresh() }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(DialogSectionSpacing)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回反馈问题")
+            }
             Text(
-                "你上传过的问题",
+                "历史反馈",
                 modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
             )
-            IconButton(enabled = !refreshing, onClick = ::refresh) {
-                if (refreshing) {
-                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.padding(8.dp))
-                } else {
-                    Icon(Icons.Rounded.Refresh, "刷新处理状态")
+            IconButton(
+                enabled = !refreshing && busyId == null,
+                onClick = { refresh(manual = true) }
+            ) {
+                Box(
+                    modifier = Modifier.size(36.dp)
+                        .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Rounded.Refresh,
+                        if (refreshing) "正在刷新处理状态" else "刷新处理状态",
+                        modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = refreshRotation }
+                    )
                 }
             }
         }
-        message?.let {
-            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        }
-        Text(
-            if (refreshing) "正在核对云端处理状态…"
-            else if (synchronized && failedNames.isEmpty()) "状态由作者核验后更新，不会随安装包升级自动改变。"
-            else "当前显示上次保存的状态，待云端核对。",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
         if (history.isEmpty()) {
             Column(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp),
@@ -106,7 +158,7 @@ internal fun ProblemFeedbackHistoryPage() {
                 verticalArrangement = Arrangement.Center
             ) {
                 Icon(Icons.Rounded.CloudQueue, null, tint = MaterialTheme.colorScheme.primary)
-                Text("还没有历史反馈", modifier = Modifier.padding(top = 10.dp), fontWeight = FontWeight.SemiBold)
+                Text("还没有历史反馈喔。", modifier = Modifier.padding(top = 10.dp), fontWeight = FontWeight.SemiBold)
                 Text(
                     "新上传的问题会保存在这里",
                     style = MaterialTheme.typography.bodySmall,
@@ -115,33 +167,54 @@ internal fun ProblemFeedbackHistoryPage() {
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 470.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 470.dp).weight(1f, fill = false),
                 verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 items(history, key = ProblemFeedbackHistory::uploadId) { record ->
                     val completed = record.status == ProblemFeedbackStatus.COMPLETED
+                    val processing = record.status == ProblemFeedbackStatus.PROCESSING
+                    val statusLabel = when (record.status) {
+                        ProblemFeedbackStatus.PENDING -> "待处理"
+                        ProblemFeedbackStatus.PROCESSING -> "处理中"
+                        ProblemFeedbackStatus.COMPLETED -> "已解决"
+                        ProblemFeedbackStatus.DELETED -> "已删除"
+                    }
+                    val statusColor = when {
+                        completed -> CompletedGreen
+                        processing -> MaterialTheme.colorScheme.onSecondaryContainer
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
                     val editing = editingId == record.uploadId
                     val confirmingDelete = deleteCandidate == record.uploadId
                     Card(
                         shape = MaterialTheme.shapes.large,
                         colors = CardDefaults.cardColors(
-                            containerColor = if (completed) CompletedGreen.copy(alpha = 0.14f)
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f)
+                            containerColor = when {
+                                completed -> CompletedGreen.copy(alpha = 0.14f)
+                                processing -> MaterialTheme.colorScheme.secondaryContainer
+                                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f)
+                            }
                         )
                     ) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    if (completed) Icons.Rounded.CheckCircle else Icons.Rounded.CloudQueue,
+                                    when {
+                                        completed -> Icons.Rounded.CheckCircle
+                                        processing -> Icons.Rounded.Schedule
+                                        else -> Icons.Rounded.CloudQueue
+                                    },
                                     null,
-                                    tint = if (completed) CompletedGreen else MaterialTheme.colorScheme.primary
+                                    tint = if (record.status == ProblemFeedbackStatus.PENDING) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else statusColor
                                 )
                                 Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                                     Text(
                                         (if (!synchronized || record.remoteName in failedNames) "上次状态 · " else "") +
-                                            if (completed) "已解决" else "待处理",
+                                            statusLabel,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (completed) CompletedGreen else MaterialTheme.colorScheme.onSurface
+                                        color = statusColor
                                     )
                                     Text(
                                         historyTime(record.createdAt),
@@ -149,25 +222,25 @@ internal fun ProblemFeedbackHistoryPage() {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                if (!completed && !editing) {
+                                if (record.status.allowsSubmitterChanges && !editing) {
                                     IconButton(
-                                        enabled = busyId == null,
+                                        enabled = busyId == null && !refreshing,
                                         onClick = {
                                             editingId = record.uploadId
                                             editingTexts = record.issues.map { it.text }
                                             deleteCandidate = null
-                                            message = null
                                         }
                                     ) { Icon(Icons.Rounded.Edit, "修改反馈") }
                                     IconButton(
-                                        enabled = busyId == null,
-                                        onClick = { deleteCandidate = record.uploadId; message = null }
+                                        enabled = busyId == null && !refreshing,
+                                        onClick = { deleteCandidate = record.uploadId }
                                     ) { Icon(Icons.Rounded.Delete, "删除反馈", tint = MaterialTheme.colorScheme.error) }
                                 }
                             }
                             if (editing) {
                                 editingTexts.forEachIndexed { index, text ->
                                     OutlinedTextField(
+                                        colors = glassDialogFieldColors(),
                                         value = text,
                                         onValueChange = { value ->
                                             editingTexts = editingTexts.toMutableList().also { it[index] = value.take(2_000) }
@@ -182,7 +255,7 @@ internal fun ProblemFeedbackHistoryPage() {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                     TextButton(enabled = busyId == null, onClick = { editingId = null }) { Text("取消") }
                                     TextButton(
-                                        enabled = busyId == null,
+                                        enabled = busyId == null && !refreshing,
                                         onClick = {
                                             busyId = record.uploadId
                                             scope.launch {
@@ -191,7 +264,11 @@ internal fun ProblemFeedbackHistoryPage() {
                                                         history = history.map { if (it.uploadId == updated.uploadId) updated else it }
                                                         editingId = null
                                                     }
-                                                    .onFailure { message = it.message ?: "修改失败，请稍后重试" }
+                                                    .onFailure {
+                                                        history = UserCloudSubmissionManager.loadProblemHistory(context)
+                                                        if (!hasEditableCopy(record)) editingId = null
+                                                        showMessage(it.message ?: "修改失败，请稍后重试")
+                                                    }
                                                 busyId = null
                                             }
                                         }
@@ -214,12 +291,24 @@ internal fun ProblemFeedbackHistoryPage() {
                                         )
                                     }
                                 }
+                                if (completed) {
+                                    if (record.resolution.isNotBlank()) {
+                                        Text(record.resolution, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    val details = listOfNotNull(
+                                        record.fixedInVersion.takeIf { it.isNotBlank() }?.let { "修复版本 $it" },
+                                        record.completedAt?.let { "处理于 ${historyTime(it)}" }
+                                    ).joinToString(" · ")
+                                    if (details.isNotBlank()) {
+                                        Text(details, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
                             }
                             if (confirmingDelete) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                     TextButton(enabled = busyId == null, onClick = { deleteCandidate = null }) { Text("取消") }
                                     TextButton(
-                                        enabled = busyId == null,
+                                        enabled = busyId == null && !refreshing,
                                         onClick = {
                                             busyId = record.uploadId
                                             scope.launch {
@@ -228,7 +317,11 @@ internal fun ProblemFeedbackHistoryPage() {
                                                         history = history.filterNot { it.uploadId == record.uploadId }
                                                         deleteCandidate = null
                                                     }
-                                                    .onFailure { message = it.message ?: "删除失败，请稍后重试" }
+                                                    .onFailure {
+                                                        history = UserCloudSubmissionManager.loadProblemHistory(context)
+                                                        if (!hasEditableCopy(record)) deleteCandidate = null
+                                                        showMessage(it.message ?: "删除失败，请稍后重试")
+                                                    }
                                                 busyId = null
                                             }
                                         }

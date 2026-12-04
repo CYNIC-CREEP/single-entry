@@ -60,6 +60,20 @@ class AssistantChatHistoryTest {
         assertNull(saved.previousQuestion("ledger-v2", "different-model"))
     }
 
+    @Test fun namesInAReplyRemainInLocalHistoryWithoutBeingResentAsConversationContext() {
+        val detailQuery = AssistantQueryTurn("我吃过什么火锅呀", "本月火锅", verifiedFacts = "3 笔")
+        val saved = AssistantChatDay(day, listOf(
+            AssistantChatTurn("details", detailQuery.question, answer = "这次查到 private-shop。",
+                followUp = detailQuery, contextKey = "ledger-and-config")
+        ))
+        val reopened = decodeAssistantChatDay(day, encodeAssistantChatDay(saved))
+        assertEquals("这次查到 private-shop。", reopened.turns.single().answer)
+        val previous = requireNotNull(reopened.previousQuestion("ledger-and-config"))
+        assertEquals("3 笔", previous.verifiedFacts)
+        assertEquals(detailQuery.question, previous.conversation.single().question)
+        assertFalse(previous.conversationContext().contains("private-shop"))
+    }
+
     @Test fun incompleteSavedQuestionIsRecoverableAsInterruptedAfterReopen() {
         val pending = AssistantChatTurn("pending", "本月花了多少")
         val loaded = decodeAssistantChatDay(day, encodeAssistantChatDay(AssistantChatDay(day, listOf(pending))))

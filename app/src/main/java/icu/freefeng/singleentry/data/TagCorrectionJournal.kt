@@ -12,14 +12,13 @@ data class TagCorrectionRecord(
     val note: String,
     val beforeCategories: List<String>,
     val afterCategories: List<String>,
-    val multiLevelEnabled: Boolean,
     val correctedAt: Long
 )
 
 /**
  * Keeps an explicit, local journal of tag corrections until the user chooses
- * “上传日志”. Amounts, ledger dates, locations and device identifiers are not
- * stored because none of them are needed to improve the recognition rules.
+ * “贡献标签识别词”. Uploads send only the confirmed keyword and category.
+ * Amounts, ledger dates, locations and device identifiers are not stored.
  */
 class TagCorrectionJournal(context: Context) {
     private val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
@@ -31,7 +30,6 @@ class TagCorrectionJournal(context: Context) {
         note: String,
         beforeCategories: List<String>,
         afterCategories: List<String>,
-        multiLevelEnabled: Boolean
     ) {
         val before = beforeCategories.filter(String::isNotBlank).distinct()
         val after = afterCategories.filter(String::isNotBlank).distinct()
@@ -43,7 +41,6 @@ class TagCorrectionJournal(context: Context) {
             note = note.trim().take(240),
             beforeCategories = before,
             afterCategories = after,
-            multiLevelEnabled = multiLevelEnabled,
             correctedAt = System.currentTimeMillis()
         )
         synchronized(lock) {
@@ -73,7 +70,6 @@ class TagCorrectionJournal(context: Context) {
                         note = item.optString("note"),
                         beforeCategories = item.optJSONArray("beforeCategories").strings(),
                         afterCategories = item.optJSONArray("afterCategories").strings(),
-                        multiLevelEnabled = item.optBoolean("multiLevelEnabled"),
                         correctedAt = item.optLong("correctedAt")
                     )
                 )
@@ -91,7 +87,6 @@ class TagCorrectionJournal(context: Context) {
                     put("note", record.note)
                     put("beforeCategories", JSONArray(record.beforeCategories))
                     put("afterCategories", JSONArray(record.afterCategories))
-                    put("multiLevelEnabled", record.multiLevelEnabled)
                     put("correctedAt", record.correctedAt)
                 })
             }

@@ -90,7 +90,24 @@ class AssistantWorkflowTest {
             assertNull(body)
             200 to """{"data":[{"id":"model-b"},{"id":"model-a"},{"id":"model-a"},{"id":""},{"name":"missing-id"}]}"""
         })
-        assertEquals(listOf("model-a", "model-b"), result)
+        assertEquals(listOf("model-a", "model-b"), result.map { it.id })
+    }
+
+    @Test fun discoveryPreservesServerNamesAndKeepsTheApiIdForRequests() = runBlocking {
+        val endpoint = AssistantProvider.DEEPSEEK.baseUrl
+        val detected = LedgerAssistantClient.listModels(AssistantConfig(endpoint, "", "test-placeholder"),
+            AssistantTransport { _, _, _, _ ->
+                200 to """{"data":[{"id":"deepseek-flash","name":"DeepSeek-V4.1-Flash"},
+                    {"id":"other","display_name":"Other Model v7"},{"id":null},{"id":"bad\nid"}]}"""
+            })
+        assertEquals(listOf("deepseek-flash", "other"), detected.map { it.id })
+        val flash = detected.first()
+        assertEquals("DeepSeek-V4.1-Flash-1214", flash.displayName(AssistantProvider.DEEPSEEK))
+        assertEquals("Other Model v7", detected.last().displayName(AssistantProvider.CUSTOM))
+        val library = AssistantModelLibrary().saveTested(AssistantConfig(endpoint, flash.id, "test-placeholder"), flash.name)
+        val profile = library.thinking(AssistantThinking.HIGH).models.single().profile()
+        assertEquals("deepseek-flash", profile.model)
+        assertEquals("DeepSeek-V4.1-Flash-1214", profile.displayName)
     }
 
     @Test

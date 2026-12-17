@@ -7,7 +7,8 @@ import org.junit.Test
 
 class HealthExpenseCategoryTest {
     private val medication = "multi:health:药物"
-    private val legacyMedicines = listOf("感冒药", "胃药", "退烧药", "止咳药", "眼药水")
+    private val eyeDrops = "multi:health:眼药水"
+    private val legacyMedicines = listOf("感冒药", "胃药", "退烧药", "止咳药")
 
     @Test fun oldMedicineIdsShareOneCurrentLeafAndKeepTheirOrder() {
         val health = requireNotNull(multiExpenseGroupOf("health"))
@@ -19,19 +20,31 @@ class HealthExpenseCategoryTest {
             assertEquals("药物", multiExpenseItemOf(oldId)?.label)
         }
 
-        val savedOrder = listOf("multi:health:感冒药", "multi:health:眼药水", "multi:health:创可贴")
+        assertEquals(eyeDrops, canonicalMultiExpenseCategory(eyeDrops))
+        assertEquals("眼药水", multiExpenseItemOf(eyeDrops)?.label)
+        val savedOrder = listOf("multi:health:感冒药", eyeDrops, "multi:health:创可贴")
         val preferences = AppPreferences(multiExpenseItemOrder = mapOf("health" to savedOrder))
         val orderedIds = orderedMultiExpenseItems(health, preferences).map(MultiExpenseItem::id)
-        assertEquals(listOf(medication, "multi:health:创可贴"), orderedIds.take(2))
+        assertEquals(listOf(medication, eyeDrops, "multi:health:创可贴"), orderedIds.take(3))
         assertEquals(1, orderedIds.count { it == medication })
     }
 
     @Test fun explicitMedicineNamesAndFormerLeafNamesUseMedication() {
-        val names = legacyMedicines + listOf("药物", "布洛芬缓释胶囊", "外用药膏", "滴眼液", "处方药", "药 2 盒")
+        val names = legacyMedicines + listOf("药物", "布洛芬缓释胶囊", "外用药膏", "眼药膏", "处方药", "药 2 盒")
         for (name in names) {
             assertEquals(name, medication, classifyMultiExpense(name))
             assertEquals(name, "medical", EntryClassifier.classifyExpense(name))
         }
+    }
+
+    @Test fun eyeDropsHaveTheirOwnLeafWithoutAlsoMatchingMedication() {
+        for (name in listOf("眼药水", "药店买眼药水", "玻璃酸钠滴眼液", "滴眼剂", "眼药液", "人工泪液", "润眼液")) {
+            assertEquals(name, listOf(eyeDrops), classifyMultiExpenseLeaves(name))
+            assertEquals(name, "medical", EntryClassifier.classifyExpense(name))
+        }
+        assertEquals(setOf(eyeDrops, medication), classifyMultiExpenseLeaves("滴眼液、感冒药").toSet())
+        assertEquals(listOf("multi:pets:宠物用药"), classifyMultiExpenseLeaves("宠物眼药水"))
+        assertEquals(setOf(eyeDrops, "multi:pets:宠物用药"), classifyMultiExpenseLeaves("猫用滴眼液、眼药水").toSet())
     }
 
     @Test fun suppliesSupplementsAndToothpasteKeepTheirOwnLabels() {

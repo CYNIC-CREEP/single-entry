@@ -1,5 +1,35 @@
 package icu.freefeng.singleentry.data
 
+// Match only the packaged cut, so a separately named fresh or cooked wing can still match.
+private const val SnackPoultryPrefix = """(?:[佤瓦]味|即食|零食|袋装|小包装|独立包装|真空包装|一袋|一包)"""
+private const val SnackPoultryFlavor = """(?:[\s·：:_-]|香辣|麻辣|酸辣|卤味|泡椒|无骨|脱骨|藤椒|酱香|香卤|微辣)*"""
+private val packagedWing = Regex(
+    """$SnackPoultryPrefix${SnackPoultryFlavor}鸡翅(?:尖|中|根)?|鸡翅(?:尖|中|根)?(?:零食|小包装|独立包装)"""
+)
+private val packagedClaw = Regex(
+    """$SnackPoultryPrefix${SnackPoultryFlavor}鸡爪|(?:泡椒|无骨|卤味|脱骨|香辣|麻辣)鸡爪|鸡爪(?:零食|小包装|独立包装)"""
+)
+
+internal fun String.withoutPackagedChickenWings(): String = when {
+    "鸡翅" !in this -> this
+    trim() == "鸡翅" -> "" // The literal snack label, distinct from “鲜鸡翅”.
+    else -> replace(packagedWing, " ")
+}
+
+internal fun String.hasSnackChickenClaws(): Boolean =
+    "鸡爪" in this && (trim() == "鸡爪" || packagedClaw.containsMatchIn(this))
+
+/** Automatic repairs are deliberately limited to complete, branded titles from the affected releases. */
+internal fun brandedChickenSnackTag(title: String): String? {
+    val product = title.trim()
+    if (!product.startsWith("佤味") && !product.startsWith("瓦味")) return null
+    return when {
+        packagedClaw.matches(product) -> "multi:groceries:鸡爪"
+        packagedWing.matches(product) -> "multi:groceries:鸡翅"
+        else -> null
+    }
+}
+
 // Stable food-type labels with store and package names as aliases.
 private val snackSections = listOf(
     linkedMapOf(
@@ -26,7 +56,9 @@ private val snackSections = listOf(
         "牛肉干" to listOf("牛肉脯", "灯影牛肉", "手撕牛肉干", "风干牛肉", "牛肉粒"),
         "猪肉脯" to listOf("猪肉干", "猪肉片脯", "风琴猪肉脯", "迷你猪肉脯", "手撕猪肉脯"),
         "肉松" to listOf("猪肉松", "鸡肉松", "海苔肉松", "酥肉松"),
-        "凤爪" to listOf("无骨鸡爪", "泡椒凤爪", "即食鸡爪", "卤味鸡爪", "脱骨凤爪"),
+        "凤爪" to listOf("无骨凤爪", "泡椒凤爪", "即食凤爪", "卤味凤爪", "脱骨凤爪"),
+        "鸡爪" to listOf("佤味鸡爪", "瓦味鸡爪", "无骨鸡爪", "泡椒鸡爪", "即食鸡爪", "卤味鸡爪", "鸡爪零食"),
+        "鸡翅" to listOf("佤味鸡翅尖", "瓦味鸡翅尖", "佤味鸡翅", "瓦味鸡翅", "即食鸡翅", "袋装鸡翅", "鸡翅尖零食"),
         "鸭脖" to listOf("卤鸭脖", "卤味鸭脖", "麻辣鸭脖", "甜辣鸭脖"),
         "卤蛋" to listOf("卤鸡蛋", "卤味鸡蛋", "卤鹌鹑蛋", "茶叶蛋", "即食卤蛋"),
         "鱿鱼丝" to listOf("手撕鱿鱼", "鱿鱼干", "烤鱿鱼丝", "鱿鱼仔"),
@@ -63,7 +95,8 @@ private val edibleKonjacTripeVariant = Regex("魔芋爽[\\s（(·：:_-]*(?:香�
 internal fun String.withoutKonjacTripeVariant(): String = replace(edibleKonjacTripeVariant, " ")
 
 private val packagedSnackTerms = packagedSnackAliases.flatMap { (label, aliases) ->
-    (listOf(label) + aliases).map { it.lowercase() }
+    val names = if (label == "鸡翅" || label == "鸡爪") aliases else listOf(label) + aliases
+    names.map { it.lowercase() }
 }.distinct()
 
 internal fun isPackagedSnack(text: String): Boolean = packagedSnackTerms.any(text::contains)
@@ -84,7 +117,7 @@ internal val packagedSnackShadowing = mapOf(
     "multi:groceries:芝士" to listOf("芝士威化"),
     "multi:groceries:果干" to listOf("冻干水果脆"),
     "multi:drinks:饼干" to listOf("威化饼干"),
-    "multi:meals:卤菜" to listOf("卤味鸭脖", "卤味鸡爪", "卤味豆干", "卤味鸡蛋"),
+    "multi:meals:卤菜" to listOf("卤味鸭脖", "卤味鸡爪", "卤味凤爪", "卤味鸡翅", "卤味豆干", "卤味鸡蛋"),
     "multi:fresh:苹果" to listOf("苹果干"),
     "multi:fresh:芒果" to listOf("芒果干", "芒果布丁"),
     "multi:fresh:葡萄" to listOf("葡萄干"),

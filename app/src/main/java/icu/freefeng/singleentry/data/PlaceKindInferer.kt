@@ -13,6 +13,7 @@ import java.util.Locale
 fun inferPlaceKind(name: String): PlaceKind {
     val key = compactPlaceHint(name)
     if (key.isBlank()) return PlaceKind.OTHER
+    if (canonicalPlaceAliases(name, PlaceKind.SUPERMARKET).isNotEmpty()) return PlaceKind.SUPERMARKET
 
     PlaceCatalog.entries.asSequence()
         .map { it to compactPlaceHint(it.name) }

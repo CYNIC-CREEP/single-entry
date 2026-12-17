@@ -4,7 +4,30 @@ import android.content.Context
 import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.YearMonth
+
+internal const val DEFAULT_CLIPBOARD_ENTRY_LIMIT = 5
+internal const val DEFAULT_CLIPBOARD_SEPARATORS = "+"
+
+internal fun decodeClipboardEntryLimit(value: Int): Int? = when {
+    value == 0 -> null
+    value > 0 -> value
+    else -> DEFAULT_CLIPBOARD_ENTRY_LIMIT
+}
+
+private val clipboardSeparatorCategories = setOf(
+    CharCategory.DASH_PUNCTUATION, CharCategory.START_PUNCTUATION, CharCategory.END_PUNCTUATION,
+    CharCategory.CONNECTOR_PUNCTUATION, CharCategory.OTHER_PUNCTUATION, CharCategory.MATH_SYMBOL,
+    CharCategory.MODIFIER_SYMBOL, CharCategory.OTHER_SYMBOL
+)
+
+internal fun isClipboardSeparator(value: Char): Boolean =
+    value !in ".．-－/／:：" && value.category in clipboardSeparatorCategories
+
+internal fun normalizeClipboardSeparators(value: String): String =
+    value.filter(::isClipboardSeparator).toSet().joinToString("")
 
 data class AppPreferences(
     /** Average expense budget used by every month that has no explicit override. */
@@ -27,25 +50,27 @@ data class AppPreferences(
     val fontStyle: Int = 0,
     /** 0 = horizontal slide with staggered reveal, 1 = gentle fade transition. */
     val analysisTransitionStyle: Int = 0,
-    val hapticsEnabled: Boolean = true,
     val expandPlaceByDefault: Boolean = false,
     val showIncomeInSummary: Boolean = true,
     val showRecentFrequent: Boolean = true,
     /** Adds a rolling 30-day analysis period and opens analysis on it by default. */
     val recent30DaysAnalysisEnabled: Boolean = false,
     val autoClipboardRecognition: Boolean = true,
+    /** Null means no limit on the number of recognized entries. */
+    val clipboardEntryLimit: Int? = DEFAULT_CLIPBOARD_ENTRY_LIMIT,
+    val clipboardLastFiniteLimit: Int = clipboardEntryLimit ?: DEFAULT_CLIPBOARD_ENTRY_LIMIT,
+    val clipboardUseEntryDates: Boolean = true,
+    /** Individual separators in addition to line breaks. */
+    val clipboardSeparators: String = DEFAULT_CLIPBOARD_SEPARATORS,
     val showSpecificTime: Boolean = false,
     val customEntryTimeEnabled: Boolean = false,
-    /** Enables record cards in analysis detail screens to open their ledger day. */
-    val jumpToDailyLedger: Boolean = false,
-    val mergeSimilarExpenseKeywords: Boolean = false,
     /** Collapses multiple same-day secondary expense labels into their first-level category. */
     val mergeSimilarStatistics: Boolean = false,
     /** Entries explicitly removed from an automatically calculated merged group. */
     val mergeExcludedEntryIds: Set<Long> = emptySet(),
     val hideEntryMarkers: Boolean = false,
     /** Allows selecting and recognizing more than one secondary expense label. */
-    val multiTagSelectionEnabled: Boolean = false,
+    val multiTagSelectionEnabled: Boolean = true,
     val multiExpenseGroupOrder: List<String> = emptyList(),
     val hiddenMultiExpenseGroups: Set<String> = emptySet(),
     val multiExpenseItemOrder: Map<String, List<String>> = emptyMap(),
@@ -58,6 +83,11 @@ data class AppPreferences(
     val profileAvatar: Int = 0,
     val profileImageUri: String = ""
 )
+
+internal fun AppPreferences.withClipboardUnlimited(unlimited: Boolean): AppPreferences {
+    val limit = clipboardEntryLimit ?: clipboardLastFiniteLimit
+    return copy(clipboardEntryLimit = limit.takeUnless { unlimited }, clipboardLastFiniteLimit = limit)
+}
 
 class PreferencesStore(context: Context) {
     private val preferences = context.getSharedPreferences("single_entry_settings", Context.MODE_PRIVATE)
@@ -86,14 +116,18 @@ class PreferencesStore(context: Context) {
                 if (!preferences.contains(KEY_PROFILE_AVATAR)) putInt(KEY_PROFILE_AVATAR, generatedAvatar)
             }
         }
-        val legacyBudget = preferences.getFloat(KEY_BUDGET, 3000f).toDouble()
-        val legacyIncomeTarget = preferences.getFloat(KEY_INCOME_TARGET, 0f).toDouble()
         val savedMonthlyBudgets = decodeMonthlyValues(preferences.getString(KEY_MONTHLY_BUDGETS, null))
         val savedMonthlyIncomeTargets =
             decodeMonthlyValues(preferences.getString(KEY_MONTHLY_INCOME_TARGETS, null))
         return AppPreferences(
-            monthlyBudget = legacyBudget,
-            monthlyIncomeTarget = legacyIncomeTarget,
+            monthlyBudget = decodeBudgetAmount(
+                preferences.getLong(KEY_BUDGET_CENTS, -1L),
+                preferences.getFloat(KEY_BUDGET, 3000f)
+            ),
+            monthlyIncomeTarget = decodeBudgetAmount(
+                preferences.getLong(KEY_INCOME_TARGET_CENTS, -1L),
+                preferences.getFloat(KEY_INCOME_TARGET, 0f)
+            ),
             monthlyBudgetByMonth = savedMonthlyBudgets,
             monthlyIncomeTargetByMonth = savedMonthlyIncomeTargets,
             financeSources = preferences.getStringSet(KEY_FINANCE_SOURCES, emptySet()).orEmpty().toSet(),
@@ -104,16 +138,22 @@ class PreferencesStore(context: Context) {
             fontSize = fontSize,
             fontStyle = preferences.getInt(KEY_FONT_STYLE, 0),
             analysisTransitionStyle = preferences.getInt(KEY_ANALYSIS_TRANSITION_STYLE, 0).coerceIn(0, 1),
-            hapticsEnabled = preferences.getBoolean(KEY_HAPTICS, true),
             expandPlaceByDefault = preferences.getBoolean(KEY_EXPAND_PLACE, false),
             showIncomeInSummary = preferences.getBoolean(KEY_SHOW_INCOME, true),
             showRecentFrequent = preferences.getBoolean(KEY_SHOW_RECENT_FREQUENT, true),
             recent30DaysAnalysisEnabled = preferences.getBoolean(KEY_RECENT_30_DAYS_ANALYSIS, false),
             autoClipboardRecognition = preferences.getBoolean(KEY_CLIPBOARD_RECOGNITION, true),
+            clipboardEntryLimit = decodeClipboardEntryLimit(
+                preferences.getInt(KEY_CLIPBOARD_ENTRY_LIMIT, DEFAULT_CLIPBOARD_ENTRY_LIMIT)
+            ),
+            clipboardLastFiniteLimit = preferences.getInt(KEY_CLIPBOARD_LAST_LIMIT, DEFAULT_CLIPBOARD_ENTRY_LIMIT)
+                .takeIf { it > 0 } ?: DEFAULT_CLIPBOARD_ENTRY_LIMIT,
+            clipboardUseEntryDates = preferences.getBoolean(KEY_CLIPBOARD_USE_ENTRY_DATES, true),
+            clipboardSeparators = normalizeClipboardSeparators(
+                preferences.getString(KEY_CLIPBOARD_SEPARATORS, DEFAULT_CLIPBOARD_SEPARATORS) ?: DEFAULT_CLIPBOARD_SEPARATORS
+            ),
             showSpecificTime = preferences.getBoolean(KEY_SHOW_SPECIFIC_TIME, false),
             customEntryTimeEnabled = preferences.getBoolean(KEY_CUSTOM_ENTRY_TIME, false),
-            jumpToDailyLedger = preferences.getBoolean(KEY_JUMP_TO_DAILY_LEDGER, false),
-            mergeSimilarExpenseKeywords = preferences.getBoolean(KEY_MERGE_SIMILAR_EXPENSE_KEYWORDS, false),
             mergeSimilarStatistics = preferences.getBoolean(KEY_MERGE_SIMILAR_STATISTICS, false),
             mergeExcludedEntryIds = preferences
                 .getStringSet(KEY_MERGE_EXCLUDED_ENTRY_IDS, emptySet())
@@ -121,7 +161,7 @@ class PreferencesStore(context: Context) {
                 .mapNotNull(String::toLongOrNull)
                 .toSet(),
             hideEntryMarkers = preferences.getBoolean(KEY_HIDE_ENTRY_MARKERS, false),
-            multiTagSelectionEnabled = preferences.getBoolean(KEY_MULTI_TAG_SELECTION_ENABLED, false),
+            multiTagSelectionEnabled = preferences.getBoolean(KEY_MULTI_TAG_SELECTION_ENABLED, true),
             multiExpenseGroupOrder = decodeStringList(preferences.getString(KEY_MULTI_EXPENSE_GROUP_ORDER, null)),
             hiddenMultiExpenseGroups = preferences.getStringSet(KEY_HIDDEN_MULTI_EXPENSE_GROUPS, emptySet()).orEmpty().toSet(),
             multiExpenseItemOrder = decodeStringListMap(preferences.getString(KEY_MULTI_EXPENSE_ITEM_ORDER, null)),
@@ -139,8 +179,13 @@ class PreferencesStore(context: Context) {
 
     fun save(value: AppPreferences) {
         preferences.edit {
-            putFloat(KEY_BUDGET, value.monthlyBudget.toFloat())
-            putFloat(KEY_INCOME_TARGET, value.monthlyIncomeTarget.toFloat())
+            val budgetCents = value.monthlyBudget.toBudgetCents()
+            val incomeCents = value.monthlyIncomeTarget.toBudgetCents()
+            putLong(KEY_BUDGET_CENTS, budgetCents)
+            putLong(KEY_INCOME_TARGET_CENTS, incomeCents)
+            // Keep the old keys readable by installations using the float format.
+            putFloat(KEY_BUDGET, (budgetCents / 100.0).toFloat())
+            putFloat(KEY_INCOME_TARGET, (incomeCents / 100.0).toFloat())
             putString(KEY_MONTHLY_BUDGETS, encodeMonthlyValues(value.monthlyBudgetByMonth))
             putString(KEY_MONTHLY_INCOME_TARGETS, encodeMonthlyValues(value.monthlyIncomeTargetByMonth))
             putStringSet(KEY_FINANCE_SOURCES, value.financeSources)
@@ -152,16 +197,17 @@ class PreferencesStore(context: Context) {
             putInt(KEY_SIZE_SCHEMA_VERSION, CONTINUOUS_SIZE_SCHEMA_VERSION)
             putInt(KEY_FONT_STYLE, value.fontStyle)
             putInt(KEY_ANALYSIS_TRANSITION_STYLE, value.analysisTransitionStyle.coerceIn(0, 1))
-            putBoolean(KEY_HAPTICS, value.hapticsEnabled)
             putBoolean(KEY_EXPAND_PLACE, value.expandPlaceByDefault)
             putBoolean(KEY_SHOW_INCOME, value.showIncomeInSummary)
             putBoolean(KEY_SHOW_RECENT_FREQUENT, value.showRecentFrequent)
             putBoolean(KEY_RECENT_30_DAYS_ANALYSIS, value.recent30DaysAnalysisEnabled)
             putBoolean(KEY_CLIPBOARD_RECOGNITION, value.autoClipboardRecognition)
+            putInt(KEY_CLIPBOARD_ENTRY_LIMIT, value.clipboardEntryLimit ?: 0)
+            putInt(KEY_CLIPBOARD_LAST_LIMIT, value.clipboardEntryLimit ?: value.clipboardLastFiniteLimit)
+            putBoolean(KEY_CLIPBOARD_USE_ENTRY_DATES, value.clipboardUseEntryDates)
+            putString(KEY_CLIPBOARD_SEPARATORS, normalizeClipboardSeparators(value.clipboardSeparators))
             putBoolean(KEY_SHOW_SPECIFIC_TIME, value.showSpecificTime)
             putBoolean(KEY_CUSTOM_ENTRY_TIME, value.customEntryTimeEnabled)
-            putBoolean(KEY_JUMP_TO_DAILY_LEDGER, value.jumpToDailyLedger)
-            putBoolean(KEY_MERGE_SIMILAR_EXPENSE_KEYWORDS, value.mergeSimilarExpenseKeywords)
             putBoolean(KEY_MERGE_SIMILAR_STATISTICS, value.mergeSimilarStatistics)
             putStringSet(KEY_MERGE_EXCLUDED_ENTRY_IDS, value.mergeExcludedEntryIds.map(Long::toString).toSet())
             putBoolean(KEY_HIDE_ENTRY_MARKERS, value.hideEntryMarkers)
@@ -196,6 +242,8 @@ class PreferencesStore(context: Context) {
     companion object {
         private const val KEY_BUDGET = "monthly_budget"
         private const val KEY_INCOME_TARGET = "monthly_income_target"
+        private const val KEY_BUDGET_CENTS = "monthly_budget_cents"
+        private const val KEY_INCOME_TARGET_CENTS = "monthly_income_target_cents"
         private const val KEY_MONTHLY_BUDGETS = "monthly_budgets_by_month"
         private const val KEY_MONTHLY_INCOME_TARGETS = "monthly_income_targets_by_month"
         private const val KEY_FINANCE_SOURCES = "finance_sources"
@@ -208,16 +256,17 @@ class PreferencesStore(context: Context) {
         private const val KEY_SIZE_SCHEMA_VERSION = "continuous_size_schema_version"
         private const val KEY_FONT_STYLE = "font_style"
         private const val KEY_ANALYSIS_TRANSITION_STYLE = "analysis_transition_style"
-        private const val KEY_HAPTICS = "haptics"
         private const val KEY_EXPAND_PLACE = "expand_place"
         private const val KEY_SHOW_INCOME = "show_income"
         private const val KEY_SHOW_RECENT_FREQUENT = "show_recent_frequent"
         private const val KEY_RECENT_30_DAYS_ANALYSIS = "recent_30_days_analysis"
         private const val KEY_CLIPBOARD_RECOGNITION = "auto_clipboard_recognition"
+        private const val KEY_CLIPBOARD_ENTRY_LIMIT = "clipboard_entry_limit"
+        private const val KEY_CLIPBOARD_LAST_LIMIT = "clipboard_last_finite_limit"
+        private const val KEY_CLIPBOARD_USE_ENTRY_DATES = "clipboard_use_entry_dates"
+        private const val KEY_CLIPBOARD_SEPARATORS = "clipboard_separators"
         private const val KEY_SHOW_SPECIFIC_TIME = "show_specific_time"
         private const val KEY_CUSTOM_ENTRY_TIME = "custom_entry_time"
-        private const val KEY_JUMP_TO_DAILY_LEDGER = "jump_to_daily_ledger"
-        private const val KEY_MERGE_SIMILAR_EXPENSE_KEYWORDS = "merge_similar_expense_keywords"
         private const val KEY_MERGE_SIMILAR_STATISTICS = "merge_similar_statistics"
         private const val KEY_MERGE_EXCLUDED_ENTRY_IDS = "merge_excluded_entry_ids"
         private const val KEY_HIDE_ENTRY_MARKERS = "hide_entry_markers"
@@ -280,6 +329,16 @@ private fun encodeStringListMap(values: Map<String, List<String>>): String =
         }
     }.toString()
 
+/** Use the decimal value the user entered. Truncating a binary product loses a cent for values such as 0.29. */
+internal fun Double.toBudgetCents(): Long {
+    if (!isFinite() || this <= 0.0) return 0L
+    return BigDecimal.valueOf(this).movePointRight(2).setScale(0, RoundingMode.HALF_UP)
+        .min(BigDecimal.valueOf(Long.MAX_VALUE)).toLong()
+}
+
+internal fun decodeBudgetAmount(cents: Long, legacy: Float): Double =
+    (if (cents >= 0L) cents else legacy.toDouble().toBudgetCents()) / 100.0
+
 data class MonthlyBudgetValues(
     val expenseBudget: Double,
     val incomeTarget: Double
@@ -310,7 +369,9 @@ fun AppPreferences.budgetForMonth(monthKey: String): MonthlyBudgetValues =
     budgetForMonth(runCatching { YearMonth.parse(monthKey) }.getOrElse { YearMonth.now() })
 
 fun AppPreferences.expenseBudgetForYear(year: Int): Double =
-    (1..12).sumOf { month -> budgetForMonth(YearMonth.of(year, month)).expenseBudget }
+    (1..12).sumOf { month ->
+        budgetForMonth(YearMonth.of(year, month)).expenseBudget.toBudgetCents().toDouble()
+    } / 100.0
 
 private fun monthlyValue(
     month: YearMonth,

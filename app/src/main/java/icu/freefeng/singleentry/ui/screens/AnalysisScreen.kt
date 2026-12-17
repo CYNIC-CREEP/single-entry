@@ -89,6 +89,7 @@ import icu.freefeng.singleentry.data.LedgerEntry
 import icu.freefeng.singleentry.data.budgetForMonth
 import icu.freefeng.singleentry.data.categoryOf
 import icu.freefeng.singleentry.data.expenseBudgetForYear
+import icu.freefeng.singleentry.data.toBudgetCents
 import icu.freefeng.singleentry.ui.LocalLayoutScale
 import icu.freefeng.singleentry.ui.HomePageSettleSpec
 import icu.freefeng.singleentry.ui.analysisBalanceContainer
@@ -241,10 +242,8 @@ fun AnalysisScreen(
             .sortedWith(compareByDescending<Pair<String, Long>> { it.second }.thenBy { it.first })
             .take(5)
     }
-    val expenseFrequent = remember(expenses, preferences.mergeSimilarExpenseKeywords) {
-        keywordFrequency(expenses, mergeSimilarExpenses = preferences.mergeSimilarExpenseKeywords)
-    }
-    val incomeFrequent = remember(incomes) { keywordFrequency(incomes, mergeSimilarExpenses = false) }
+    val expenseFrequent = remember(expenses) { keywordFrequency(expenses) }
+    val incomeFrequent = remember(incomes) { keywordFrequency(incomes) }
     val todayMonth = now.get(Calendar.MONTH)
     val todayDay = now.get(Calendar.DAY_OF_MONTH)
     val previousExpense = remember(entries, isAnnual, isRecent30Days, selectedYear, selectedMonth, recent30Start, todayMonth, todayDay) {
@@ -256,13 +255,11 @@ fun AnalysisScreen(
         entries.sumOf { if (it.type == EntryType.EXPENSE && it.timestamp in window) it.amountCents else 0L }
     }
     val changePercent = if (previousExpense > 0) ((expense - previousExpense) * 100.0 / previousExpense) else null
-    val budgetCents = (
-        if (isAnnual) {
-            preferences.expenseBudgetForYear(selectedYear)
-        } else {
-            preferences.budgetForMonth(key).expenseBudget
-        } * 100
-    ).toLong()
+    val budgetCents = if (isAnnual) {
+        preferences.expenseBudgetForYear(selectedYear).toBudgetCents()
+    } else {
+        preferences.budgetForMonth(key).expenseBudget.toBudgetCents()
+    }
     val budgetProgress = if (budgetCents > 0) expense.toFloat() / budgetCents else 0f
     val scale = LocalLayoutScale.current
     val pageGutter = ledgerPageGutter()
@@ -293,13 +290,11 @@ fun AnalysisScreen(
                 selectedDestinationPage = -1
                 selectedDestinationValue = null
             },
-            onEntryClick = if (preferences.jumpToDailyLedger) {
-                { entry: LedgerEntry ->
-                    selectedDestinationPage = -1
-                    selectedDestinationValue = null
-                    onNavigateLedgerDay(entry.timestamp)
-                }
-            } else null
+            onEntryClick = { entry ->
+                selectedDestinationPage = -1
+                selectedDestinationValue = null
+                onNavigateLedgerDay(entry.timestamp)
+            }
         )
         return
     }
@@ -307,10 +302,7 @@ fun AnalysisScreen(
     selectedKeyword?.let { keyword ->
         val matchingEntries = periodEntries.filter { entry ->
             val expectedType = if (selectedKeywordIncome) EntryType.INCOME else EntryType.EXPENSE
-            entry.type == expectedType && keyword in keywordCandidates(
-                entry = entry,
-                mergeSimilarExpenses = !selectedKeywordIncome && preferences.mergeSimilarExpenseKeywords
-            )
+            entry.type == expectedType && keyword in keywordCandidates(entry)
         }
         KeywordStatisticsScreen(
             keyword = keyword,
@@ -318,12 +310,10 @@ fun AnalysisScreen(
             onBack = {
                 selectedKeyword = null
             },
-            onEntryClick = if (preferences.jumpToDailyLedger) {
-                { entry: LedgerEntry ->
-                    selectedKeyword = null
-                    onNavigateLedgerDay(entry.timestamp)
-                }
-            } else null
+            onEntryClick = { entry ->
+                selectedKeyword = null
+                onNavigateLedgerDay(entry.timestamp)
+            }
         )
         return
     }
@@ -365,7 +355,7 @@ fun AnalysisScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
             overscrollEffect = null,
-            contentPadding = PaddingValues(top = topInset + 2.dp * scale, bottom = bottomClearance + 12.dp),
+            contentPadding = PaddingValues(top = topInset, bottom = bottomClearance + 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp * scale)
         ) {
         item {
@@ -1135,7 +1125,7 @@ internal fun KeywordStatisticsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .elasticVerticalOverscroll(),
-            contentPadding = ledgerPagePadding(top = 10.dp, bottom = 120.dp) + innerPadding,
+            contentPadding = ledgerPagePadding(bottom = 120.dp) + innerPadding,
             verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             item {
@@ -1195,53 +1185,17 @@ private fun shortDateLabel(timestamp: Long): String = Calendar.getInstance().run
     "${get(Calendar.MONTH) + 1}月${get(Calendar.DAY_OF_MONTH)}日"
 }
 
-internal fun keywordCandidates(
-    entry: LedgerEntry,
-    mergeSimilarExpenses: Boolean
-): Set<String> = buildSet {
-    listOfNotNull(entry.title, entry.placeName)
-        .map(String::trim)
-        .filter(String::isNotEmpty)
-        .forEach { value ->
-            add(if (mergeSimilarExpenses) normalizedExpenseKeyword(value) else value)
-        }
-}
+internal fun keywordCandidates(entry: LedgerEntry): Set<String> =
+    listOfNotNull(entry.title, entry.placeName).map(String::trim).filter(String::isNotEmpty).toSet()
 
-internal fun keywordFrequency(
-    entries: List<LedgerEntry>,
-    mergeSimilarExpenses: Boolean
-): List<Pair<String, Int>> = entries
+internal fun keywordFrequency(entries: List<LedgerEntry>): List<Pair<String, Int>> = entries
     .asSequence()
-    .flatMap { keywordCandidates(it, mergeSimilarExpenses).asSequence() }
+    .flatMap { keywordCandidates(it).asSequence() }
     .groupingBy { it }
     .eachCount()
     .toList()
     .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
     .take(5)
-
-internal fun normalizedExpenseKeyword(rawTitle: String): String {
-    val title = rawTitle.trim().replace(keywordWhitespace, " ")
-    val lower = title.lowercase()
-    return when {
-        "api" in lower -> "API"
-        "食堂" in title -> "食堂"
-        "炒饭" in title -> "炒饭"
-        NOODLE_KEYWORDS.any(title::contains) || title.endsWith("面") -> "面"
-        "奶茶" in title -> "奶茶"
-        "咖啡" in title -> "咖啡"
-        "话费" in title -> "话费"
-        TAXI_KEYWORDS.any(title::contains) -> "打车"
-        else -> title
-    }
-}
-
-private val NOODLE_KEYWORDS = listOf(
-    "炒面", "拉面", "烩面", "板面", "刀削面", "牛肉面", "炸酱面", "拌面", "凉面",
-    "汤面", "泡面", "方便面", "热干面", "油泼面", "面条", "面馆"
-)
-
-private val TAXI_KEYWORDS = listOf("打车", "滴滴", "出租车", "网约车")
-private val keywordWhitespace = Regex("\\s+")
 
 private enum class MonthSummaryKind { BALANCE, EXPENSE, INCOME }
 

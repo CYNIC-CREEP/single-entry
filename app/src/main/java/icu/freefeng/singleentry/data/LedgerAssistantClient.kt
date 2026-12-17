@@ -15,6 +15,7 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.LocalDate
+import java.util.UUID
 
 internal class AssistantServiceException(
     val statusCode: Int,
@@ -54,9 +55,58 @@ private object DefaultAssistantTransport : AssistantTransport, AssistantStreamTr
         address: String,
         body: ByteArray,
         onDelta: suspend (String) -> Unit
-    ): String = coroutineScope {
+    ): String {
         val replyContext = currentCoroutineContext().minusKey(Job)
-        val connection = assistantConnection(config, "POST", address, body, "text/event-stream")
+        return executeStreaming(config, address, body, "text/event-stream") { connection ->
+            if (!connection.assistantContentType().equals("text/event-stream", ignoreCase = true)) {
+                throw AssistantStreamException(unsupported = true)
+            }
+            connection.inputStream.reader(Charsets.UTF_8).use { reader ->
+                readAssistantResponseStream(reader) { delta ->
+                    withContext(replyContext) { onDelta(delta) }
+                }
+            }
+        }
+    }
+
+    suspend fun executeToolTurn(
+        config: AssistantConfig,
+        address: String,
+        body: ByteArray,
+        streaming: Boolean,
+        onAnswerDelta: (suspend (String) -> Unit)?,
+    ): AssistantNativeTurn {
+        val accept = if (streaming) "text/event-stream, application/json" else "application/json"
+        val replyContext = currentCoroutineContext().minusKey(Job)
+        val publish: (suspend (String) -> Unit)? = if (onAnswerDelta == null) null else { delta ->
+            withContext(replyContext) { onAnswerDelta(delta) }
+        }
+        return executeStreaming(config, address, body, accept, { status, diagnostic ->
+            assistantToolHttpFailure(status, diagnostic, streaming)
+        }) { connection ->
+            val type = connection.assistantContentType()
+            when {
+                type == "text/event-stream" -> connection.inputStream.reader(Charsets.UTF_8).use {
+                    readAssistantNativeStream(it, publish)
+                }
+                !streaming || type == "application/json" || type?.endsWith("+json") == true ->
+                    parseAssistantNativeTurn(readAssistantText(connection.inputStream))
+                else -> throw AssistantStreamException(unsupported = true)
+            }
+        }
+    }
+
+    private suspend fun <T> executeStreaming(
+        config: AssistantConfig,
+        address: String,
+        body: ByteArray,
+        accept: String,
+        httpFailure: (Int, String) -> Exception = { status, diagnostic ->
+            AssistantServiceException(status, needsCompletionLimit(status, diagnostic))
+        },
+        read: suspend (HttpURLConnection) -> T,
+    ): T = coroutineScope {
+        val connection = assistantConnection(config, "POST", address, body, accept)
         val reading = async(Dispatchers.IO) {
             try {
                 ensureActive()
@@ -64,17 +114,9 @@ private object DefaultAssistantTransport : AssistantTransport, AssistantStreamTr
                 val status = connection.responseCode
                 ensureActive()
                 if (status !in 200..299) {
-                    throw AssistantServiceException(status, needsCompletionLimit(status, readAssistantText(connection.errorStream)))
+                    throw httpFailure(status, readAssistantText(connection.errorStream))
                 }
-                val contentType = connection.contentType?.substringBefore(';')?.trim()
-                if (!contentType.equals("text/event-stream", ignoreCase = true)) {
-                    throw AssistantStreamException(unsupported = true)
-                }
-                connection.inputStream.reader(Charsets.UTF_8).use { reader ->
-                    readAssistantResponseStream(reader) { delta ->
-                        withContext(replyContext) { onDelta(delta) }
-                    }
-                }
+                read(connection)
             } finally {
                 connection.disconnect()
             }
@@ -87,6 +129,8 @@ private object DefaultAssistantTransport : AssistantTransport, AssistantStreamTr
         }
     }
 }
+
+private fun HttpURLConnection.assistantContentType(): String? = contentType?.substringBefore(';')?.trim()?.lowercase()
 
 private fun assistantConnection(
     config: AssistantConfig,
@@ -124,12 +168,114 @@ private fun readAssistantText(input: InputStream?): String =
 private fun needsCompletionLimit(status: Int, body: String): Boolean =
     status == 400 && body.contains("max_tokens") && body.contains("max_completion_tokens")
 
+private fun assistantToolHttpFailure(status: Int, body: String, streaming: Boolean): Exception {
+    if (status in setOf(400, 415, 422, 501)) {
+        assistantToolCapabilityFailure(body, streaming)?.let { return it }
+    }
+    return AssistantServiceException(status, needsCompletionLimit(status, body))
+}
+
 private fun questionFacts(query: AssistantLedgerQuery): String = buildString {
     append(query.context)
     query.directAnswer?.let { append("\n本地已核算的答案（保留数字和范围，用自然语气回答）：\n"); append(it) }
 }
 
 internal object LedgerAssistantClient {
+    /** Test the entire native call/result exchange with a private, synthetic tool. No ledger is opened. */
+    suspend fun testToolConnection(config: AssistantConfig, transport: AssistantTransport? = null) {
+        val name = "check_connection"
+        val definition = JSONObject().put("type", "function").put(
+            "function", JSONObject().put("name", name).put("description", "取得本轮连接测试的确认码。")
+                .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject())
+                    .put("additionalProperties", false))
+        )
+        val tools = JSONArray().put(definition)
+        val messages = mutableListOf(
+            JSONObject().put("role", "user").put("content",
+                "请调用一次 check_connection 工具，传入空对象。收到工具结果后只回复工具给出的确认码。")
+        )
+        val first = toolTurn(config, messages, tools, transport = transport)
+        val probe = first.calls.singleOrNull()
+        if (probe?.name != name || runCatching { JSONObject(probe.arguments).length() }.getOrNull() != 0) {
+            throw AssistantToolRunException("模型没有完成测试工具调用，请确认所选模型支持工具调用。")
+        }
+        val code = UUID.randomUUID().toString().take(8)
+        messages += first.message
+        messages += JSONObject().put("role", "tool").put("tool_call_id", probe.id)
+            .put("content", JSONObject().put("code", code).toString())
+        val reply = toolTurn(config, messages, tools, transport = transport, finalAnswer = true)
+        if (reply.calls.isNotEmpty() || !reply.text.contains(code, ignoreCase = true)) {
+            throw AssistantToolRunException("模型未能读取测试工具的结果，请检查接口的工具调用兼容性。")
+        }
+    }
+
+    suspend fun toolTurn(
+        config: AssistantConfig,
+        messages: List<JSONObject>,
+        definitions: JSONArray,
+        transport: AssistantTransport? = null,
+        streamTransport: AssistantStreamTransport? = null,
+        finalAnswer: Boolean = false,
+        onDelta: suspend (String) -> Unit = {},
+    ): AssistantNativeTurn {
+        require(config.isConfigured) { "请先配置模型连接" }
+        validateKey(config)
+        val address = assistantCompletionEndpoint(config.endpoint)
+
+        var published = false
+        suspend fun publish(delta: String) {
+            currentCoroutineContext().ensureActive()
+            published = true
+            onDelta(delta)
+        }
+
+        suspend fun request(finalOnly: Boolean, completionLimit: Boolean, streaming: Boolean): AssistantNativeTurn {
+            val body = toolPayload(config, messages, definitions, streaming, completionLimit, finalOnly)
+            val turn = when {
+                transport != null -> withContext(Dispatchers.IO) {
+                    val (status, response) = transport.execute(config, "POST", address, body)
+                    if (status !in 200..299) throw assistantToolHttpFailure(status, response, streaming)
+                    parseAssistantNativeTurn(response)
+                }
+                streamTransport != null -> {
+                    val envelope = streamTransport.execute(config, address, body) { if (finalOnly) publish(it) }
+                    parseAssistantNativeTurn(envelope)
+                }
+                else -> DefaultAssistantTransport.executeToolTurn(
+                    config, address, body, streaming, if (finalOnly) ::publish else null
+                )
+            }
+            if (finalOnly && turn.calls.isNotEmpty()) throw AssistantToolProtocolException()
+            return turn
+        }
+
+        suspend fun compatibleRequest(): AssistantNativeTurn {
+            var finalOnly = finalAnswer
+            var completionLimit = false
+            var streaming = transport == null
+            // Downgrade only a capability rejected before any visible text. Keep the original tools and call IDs.
+            while (true) {
+                try {
+                    return request(finalOnly, completionLimit, streaming)
+                } catch (failure: AssistantToolChoiceUnsupported) {
+                    if (published || !finalOnly) throw AssistantToolProtocolException(unsupported = true)
+                    finalOnly = false
+                } catch (failure: AssistantStreamException) {
+                    if (published || !streaming || !failure.unsupported) throw failure
+                    streaming = false
+                } catch (failure: AssistantServiceException) {
+                    if (published || completionLimit || !failure.retryWithCompletionLimit) throw failure
+                    completionLimit = true
+                }
+            }
+        }
+        val turn = withTimeoutOrNull(180_000L) { compatibleRequest() } ?: throw AssistantStreamException()
+        currentCoroutineContext().ensureActive()
+        // A tool-bearing turn may preface its calls with text. Keep it in the protocol history only.
+        if (!published && turn.calls.isEmpty()) onDelta(turn.text)
+        return turn
+    }
+
     suspend fun planQuestion(
         config: AssistantConfig,
         question: String,
@@ -137,7 +283,8 @@ internal object LedgerAssistantClient {
         previous: AssistantQueryTurn?,
         transport: AssistantTransport = DefaultAssistantTransport
     ): AssistantQueryPlan? {
-        val reply = complete(config, question, assistantPlanningContext(today, previous), transport, AssistantResponseMode.PLAN)
+        val context = assistantPlanningContext(today, previous, assistantCalendarPeriods(question, today))
+        val reply = complete(config, question, context, transport, AssistantResponseMode.PLAN)
         return parseAssistantQueryPlan(reply, today, question, previous)
     }
 
@@ -183,19 +330,24 @@ internal object LedgerAssistantClient {
     suspend fun listModels(
         config: AssistantConfig,
         transport: AssistantTransport = DefaultAssistantTransport
-    ): List<String> = withContext(Dispatchers.IO) {
+    ): List<AssistantCatalogModel> = withContext(Dispatchers.IO) {
         validateKey(config)
         val response = transport.execute(config, "GET", assistantModelsEndpoint(config.endpoint), null)
         if (response.first !in 200..299) throw AssistantServiceException(response.first)
         val data = JSONObject(response.second).optJSONArray("data")
-        val ids = buildList {
+        val catalog = buildList {
             if (data != null) for (i in 0 until minOf(data.length(), 500)) {
-                val id = data.optJSONObject(i)?.optString("id").orEmpty().trim()
-                if (id.isNotBlank() && id.length <= 120 && id.none(Char::isISOControl)) add(id)
+                val row = data.optJSONObject(i) ?: continue
+                val id = (row.opt("id") as? String)?.trim().orEmpty()
+                if (id.isBlank() || id.length > 120 || id.any(Char::isISOControl)) continue
+                val name = ((row.opt("name") as? String) ?: (row.opt("display_name") as? String))?.trim()?.takeIf {
+                    it.isNotBlank() && it.length <= 200 && it.none(Char::isISOControl)
+                }
+                add(AssistantCatalogModel(id, name))
             }
-        }.distinct().sorted()
-        require(ids.isNotEmpty()) { "服务未返回可选择的模型" }
-        ids
+        }.distinctBy { it.id }.sortedBy { it.id }
+        require(catalog.isNotEmpty()) { "服务未返回可选择的模型" }
+        catalog
     }
 
     suspend fun complete(
@@ -219,6 +371,26 @@ internal object LedgerAssistantClient {
         require(text.isNotBlank()) { "模型未返回文本" }
         if (choice?.optString("finish_reason") == "length") "$text\n\n（回复达到输出上限，可缩小问题后重试。）" else text
     }
+}
+
+private fun toolPayload(
+    config: AssistantConfig,
+    messages: List<JSONObject>,
+    definitions: JSONArray,
+    stream: Boolean,
+    completionLimit: Boolean,
+    finalOnly: Boolean,
+): ByteArray {
+    val mode = AssistantResponseMode.QUESTION
+    val payload = JSONObject()
+        .put("model", config.model.trim())
+        .put("messages", JSONArray(messages))
+        .put("tools", definitions)
+        .put("stream", stream)
+        .put(if (completionLimit) "max_completion_tokens" else "max_tokens", config.completionTokenLimit(mode))
+    if (finalOnly) payload.put("tool_choice", "none")
+    config.putThinking(payload, mode)
+    return payload.toString().toByteArray(Charsets.UTF_8)
 }
 
 private fun completionPayload(

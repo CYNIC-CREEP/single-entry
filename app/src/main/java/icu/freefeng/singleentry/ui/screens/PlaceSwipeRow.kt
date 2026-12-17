@@ -2,6 +2,7 @@ package icu.freefeng.singleentry.ui.screens
 
 import android.animation.ValueAnimator
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -16,12 +17,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -37,8 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -51,13 +47,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import icu.freefeng.singleentry.data.Place
 import icu.freefeng.singleentry.ui.HomePageSettleSpec
-import icu.freefeng.singleentry.ui.ledgerModuleShadow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val PlaceRowShape = RoundedCornerShape(17.dp)
+private val PlaceActionShape = RoundedCornerShape(17.dp)
 private val PlaceActionWidth = 76.dp
 private val PlaceActionInset = 3.dp
 
@@ -82,7 +77,8 @@ internal fun placeSwipeTarget(
 @Composable
 internal fun PlaceSwipeRow(
     place: Place,
-    containerColor: Color,
+    index: Int,
+    count: Int,
     active: Boolean,
     onActivate: () -> Unit,
     onOpen: () -> Unit,
@@ -158,7 +154,7 @@ internal fun PlaceSwipeRow(
         onRequestDelete()
     }
 
-    Box(Modifier.fillMaxWidth().ledgerModuleShadow(PlaceRowShape, strength = 0.68f).clip(PlaceRowShape)) {
+    SettingsListItem(index, count) {
         val exposedAction = when {
             fraction > 0f -> PlaceSwipeAction.Delete
             fraction < 0f -> PlaceSwipeAction.Edit
@@ -179,7 +175,7 @@ internal fun PlaceSwipeRow(
                                 onClick = if (deleting) ::requestDelete else ::openEditor
                             ) else Modifier.clearAndSetSemantics { hideFromAccessibility() }
                         ),
-                    shape = PlaceRowShape,
+                    shape = PlaceActionShape,
                     color = if (deleting) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -197,8 +193,9 @@ internal fun PlaceSwipeRow(
                 }
             }
         }
-        Card(
+        Row(
             modifier = Modifier.fillMaxWidth().absoluteOffset { IntOffset((fraction * revealWidthPx).roundToInt(), 0) }
+                .background(MaterialTheme.colorScheme.surface)
                 .semantics {
                     customActions = listOf(
                         CustomAccessibilityAction("编辑地点") { openEditor(); true },
@@ -206,34 +203,28 @@ internal fun PlaceSwipeRow(
                     )
                 }
                 .then(if (dragFromForeground) swipeModifier else Modifier)
-                .clickable(onClick = onOpen),
-            shape = PlaceRowShape,
-            colors = CardDefaults.cardColors(containerColor = containerColor)
+                .clickable(onClick = onOpen)
+                .padding(start = 12.dp, end = 15.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 7.dp, end = 13.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                Modifier.size(48.dp).then(if (dragFromForeground) Modifier else swipeModifier),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    Modifier.size(48.dp).then(if (dragFromForeground) Modifier else swipeModifier),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.size(36.dp)) {
-                        Box(contentAlignment = Alignment.Center) { PlaceKindIcon(place.kind, Modifier.size(25.dp)) }
-                    }
-                }
-                Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                    Text(place.name, fontWeight = FontWeight.SemiBold)
-                    if (place.aliases.isNotEmpty()) {
-                        Text(
-                            "别名：${place.aliases.joinToString("、")}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                    }
+                SettingsIconTile { PlaceKindIcon(place.kind, Modifier.size(25.dp)) }
+            }
+            Column(modifier = Modifier.weight(1f).padding(start = 8.dp, end = 8.dp, top = 5.dp, bottom = 5.dp)) {
+                Text(place.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                if (place.aliases.isNotEmpty()) {
+                    Text(
+                        "别名 ${place.aliases.joinToString("、")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
                 }
             }
+            SettingsChevron()
         }
     }
 }

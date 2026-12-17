@@ -110,16 +110,28 @@ class ManualUpdateTest {
         assertEquals(listOf("Baidu", "Lanzou", "GitHub"), wire.sources)
     }
 
-    @Test fun allSourcesUnavailableReturnOneGenericFailure() = runBlocking {
+    @Test fun blockedGitHubAfterOpenListOutageShowsCurrentVersion() = runBlocking {
         val wire = UpdateServer().apply {
             openListOffline = true
             githubOffline = true
         }
-        val result = fetchFromUpdateSources(42, wire)
-
-        assertTrue(result.isFailure)
-        assertEquals("暂时无法检查更新", result.exceptionOrNull()?.message)
+        assertNull(fetchFromUpdateSources(42, wire).getOrThrow())
         assertEquals(listOf("Baidu", "Lanzou", "GitHub"), wire.sources)
+
+        val blocked = UpdateServer().apply {
+            openListOffline = true
+            githubStatus = 403
+        }
+        assertNull(fetchFromUpdateSources(42, blocked).getOrThrow())
+        assertEquals(listOf("Baidu", "Lanzou", "GitHub"), blocked.sources)
+    }
+
+    @Test fun invalidGitHubPayloadIsNotAConfirmedUpToDateResultWhenMirrorsFailed() = runBlocking {
+        val wire = UpdateServer().apply {
+            openListOffline = true
+            github = JSONObject()
+        }
+        assertTrue(fetchFromUpdateSources(42, wire).isFailure)
     }
 
     @Test fun prereleasesAndUnverifiableAssetsDoNotOfferUpdates() = runBlocking {
@@ -162,6 +174,7 @@ private class UpdateServer : CloudSubmissionTransport {
     var archiveManifestDirectory = false
     var archiveApkDirectory = false
     var githubOffline = false
+    var githubStatus = 200
     var cancelMirrorRead = false
     var mirrorStorageRequested = false
 
@@ -221,6 +234,7 @@ private class UpdateServer : CloudSubmissionTransport {
                 assertEquals("GET", method)
                 assertEquals(mapOf("Accept" to "application/vnd.github+json"), headers)
                 if (githubOffline) throw IOException("GitHub unreachable")
+                if (githubStatus != 200) return CloudReply(githubStatus, "")
                 return jsonReply(github)
             }
             else -> throw AssertionError("Unexpected request $method $url")

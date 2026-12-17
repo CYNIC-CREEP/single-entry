@@ -13,6 +13,15 @@ class LedgerAssistantFactsTest {
     private fun time(day: String) = LocalDate.parse(day).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
 
     @Test
+    fun summaryReportsTheFullBudgetIncludingTheFinalCent() {
+        val facts = buildLedgerAssistantFacts(
+            emptyList(), AppPreferences(monthlyBudget = 0.29), time("2026-10-15"), zone
+        )
+        assertEquals(29L, facts.budgetCents)
+        assertTrue(facts.summary.contains("本月支出预算=0.29"))
+    }
+
+    @Test
     fun onlyAggregatesAreIncludedAndFutureEntriesAreExcluded() {
         val entries = listOf(
             LedgerEntry(1, "PRIVATE_TRANSACTION", 1_200, category = "meal", placeName = "PRIVATE_STORE", note = "PRIVATE_NOTE", timestamp = time("2026-10-10")),

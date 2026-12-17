@@ -49,12 +49,16 @@ internal data class AssistantModelProfile(
     val endpoint: String,
     val provider: AssistantProvider,
     val thinking: AssistantThinking,
-    val thinkingOptions: List<AssistantThinking>
+    val thinkingOptions: List<AssistantThinking>,
+    val displayName: String
 )
 
-internal class AssistantStoredModel(val id: String, val config: AssistantConfig) {
-    fun profile() = AssistantModelProfile(id, config.model, config.endpoint, AssistantProvider.forEndpoint(config.endpoint),
-        config.thinking, config.thinkingOptions())
+internal class AssistantStoredModel(val id: String, val config: AssistantConfig, val reportedName: String? = null) {
+    fun profile(): AssistantModelProfile {
+        val provider = AssistantProvider.forEndpoint(config.endpoint)
+        return AssistantModelProfile(id, config.model, config.endpoint, provider, config.thinking, config.thinkingOptions(),
+            AssistantCatalogModel(config.model, reportedName).displayName(provider))
+    }
 }
 
 internal class AssistantModelLibrary(
@@ -71,12 +75,19 @@ internal class AssistantModelLibrary(
     fun remove(id: String): AssistantModelLibrary =
         AssistantModelLibrary(models.filterNot { it.id == id }, selectedId.takeUnless { it == id })
 
-    fun saveTested(input: AssistantConfig, newId: () -> String = { UUID.randomUUID().toString() }): AssistantModelLibrary {
+    fun saveTested(
+        input: AssistantConfig,
+        reportedName: String? = null,
+        newId: () -> String = { UUID.randomUUID().toString() }
+    ): AssistantModelLibrary {
         val config = assistantPersistableSettings(input)
         require(config.isConfigured)
         val existing = models.find { it.config.endpoint == config.endpoint && it.config.model == config.model }
-        val updated = AssistantStoredModel(existing?.id ?: newId(),
-            if (existing == null) config else config.withThinking(existing.config.thinking))
+        val updated = AssistantStoredModel(
+            existing?.id ?: newId(),
+            if (existing == null) config else config.withThinking(existing.config.thinking),
+            reportedName ?: existing?.reportedName
+        )
         return AssistantModelLibrary(listOf(updated) + models.filterNot { it.id == updated.id }, updated.id)
     }
 
@@ -84,7 +95,7 @@ internal class AssistantModelLibrary(
         val active = active ?: return this
         if (value !in active.thinkingOptions() || value == active.thinking) return this
         return AssistantModelLibrary(models.map { model ->
-            if (model.id == selectedId) AssistantStoredModel(model.id, model.config.withThinking(value)) else model
+            if (model.id == selectedId) AssistantStoredModel(model.id, model.config.withThinking(value), model.reportedName) else model
         }, selectedId)
     }
 }

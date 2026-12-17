@@ -6,6 +6,15 @@ import org.junit.Test
 
 class ProductExpenseRecognitionTest {
     @Test
+    fun electricBlanketsAreAppliancesAndOrdinaryBlanketsRemainSeparate() {
+        for (title in listOf("家用电热毯", "双人电暖毯", "电褥子", "单人电热褥", "电热被", "电加热毯")) {
+            assertEquals(title, listOf("multi:appliances:电热毯"), classifyMultiExpenseLeaves(title))
+            assertEquals(title, "appliance", EntryClassifier.classifyExpense(title))
+        }
+        assertFalse("multi:appliances:电热毯" in classifyMultiExpenseLeaves("普通毛毯"))
+    }
+
+    @Test
     fun newItemsAndExistingStationeryUseConcreteLabels() {
         val purchases = mapOf(
             "负离子吹风机" to "multi:appliances:吹风机",
@@ -58,7 +67,7 @@ class ProductExpenseRecognitionTest {
             "卫龙亲嘴烧" to "辣条", "香辣素毛肚" to "素毛肚", "卫龙魔芋爽（香辣素毛肚）" to "素毛肚",
             "卫龙魔芋爽" to "魔芋零食", "魔芋丝" to "魔芋零食", "鳕鱼豆腐" to "鱼豆腐",
             "风吃海带" to "海带零食", "香辣鳀鱼" to "小鱼干", "风琴猪肉脯" to "猪肉脯",
-            "风干牛肉" to "牛肉干", "无骨鸡爪" to "凤爪", "卤鸭脖" to "鸭脖",
+            "风干牛肉" to "牛肉干", "无骨鸡爪" to "鸡爪", "泡椒凤爪" to "凤爪", "卤鸭脖" to "鸭脖",
             "葡萄干" to "果干", "西梅干" to "蜜饯", "QQ糖" to "软糖", "吸吸果冻" to "果冻",
             "手撕蟹柳" to "蟹味棒", "果丹皮" to "山楂片", "夹心威化饼干" to "威化"
         )
@@ -67,6 +76,26 @@ class ProductExpenseRecognitionTest {
         }
         assertEquals("junk_food", EntryClassifier.classifyExpense("卫龙大面筋"))
         assertEquals("snack", EntryClassifier.classifyExpense("风琴猪肉脯"))
+    }
+
+    @Test
+    fun packagedChickenDoesNotConsumeSeparateFreshOrCookedWings() {
+        for (brand in listOf("佤味", "瓦味")) {
+            for (product in listOf("鸡爪", "鸡翅尖", "香辣鸡翅尖", "鸡翅")) {
+                val title = brand + product
+                val label = if (product == "鸡爪") "鸡爪" else "鸡翅"
+                assertEquals(title, listOf("multi:groceries:$label"), classifyMultiExpenseLeaves(title))
+                assertEquals(title, "snack", EntryClassifier.classifyExpense(title))
+            }
+        }
+        assertEquals(listOf("multi:groceries:鸡翅"), classifyMultiExpenseLeaves("鸡翅"))
+        assertEquals("snack", EntryClassifier.classifyExpense("鸡翅"))
+        assertEquals(listOf("multi:fresh:鲜鸡翅"), classifyMultiExpenseLeaves("鲜鸡翅"))
+        assertEquals(listOf("multi:groceries:鸡翅"), classifyMultiExpenseLeaves("即食鸡翅尖"))
+        assertEquals(setOf("multi:groceries:鸡翅", "multi:fresh:鲜鸡翅"),
+            classifyMultiExpenseLeaves("佤味鸡翅尖、冷冻鸡翅").toSet())
+        assertEquals(setOf("multi:groceries:鸡翅", "multi:meals:炸鸡"),
+            classifyMultiExpenseLeaves("瓦味鸡翅尖、炸鸡翅").toSet())
     }
 
     @Test

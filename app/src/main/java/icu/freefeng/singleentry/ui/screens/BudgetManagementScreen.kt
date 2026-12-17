@@ -7,42 +7,27 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerDefaults
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,328 +40,388 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.EntryType
 import icu.freefeng.singleentry.data.LedgerEntry
 import icu.freefeng.singleentry.data.budgetForMonth
-import icu.freefeng.singleentry.ui.HomePageSettleSpec
-import icu.freefeng.singleentry.ui.LedgerControlShape
-import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
+import icu.freefeng.singleentry.data.toBudgetCents
+import icu.freefeng.singleentry.ui.GlassAlertDialog
+import icu.freefeng.singleentry.ui.SettingsScaffold
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.ui.formatMoney
-import icu.freefeng.singleentry.ui.plus
+import icu.freefeng.singleentry.ui.glassDialogFieldColors
 import icu.freefeng.singleentry.ui.ledgerPagePadding
-import icu.freefeng.singleentry.ui.softCardShadow
-import java.time.Instant
+import icu.freefeng.singleentry.ui.plus
 import java.time.YearMonth
 import java.time.ZoneId
 import java.util.Locale
 
-private enum class BudgetField(val page: Int) {
-    MonthlyExpense(0), MonthlyIncome(0), AverageExpense(1), AverageIncome(1)
+internal enum class BudgetField(val title: String, val average: Boolean) {
+    MonthlyExpense("支出预算", false),
+    MonthlyIncome("收入预算", false),
+    AverageExpense("平均支出预算", true),
+    AverageIncome("平均收入预算", true)
 }
 
-private val BudgetInputPattern = Regex("\\d{0,8}(\\.\\d{0,2})?")
+private val BudgetInputPattern = Regex("""\d{0,8}(\.\d{0,2})?""")
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BudgetManagementScreen(
     entries: List<LedgerEntry>,
     preferences: AppPreferences,
     onBack: () -> Unit,
-    onPreferencesChanged: (AppPreferences) -> Unit
+    onPreferencesChanged: (AppPreferences) -> Unit,
+    bottomClearance: Dp = 24.dp
 ) {
     val currentMonth = remember { YearMonth.now() }
     var selectedMonthKey by rememberSaveable { mutableStateOf(currentMonth.toString()) }
-    val selectedMonth = remember(selectedMonthKey) { YearMonth.parse(selectedMonthKey) }
-    val effectiveBudget = preferences.budgetForMonth(selectedMonth)
+    val month = remember(selectedMonthKey) { YearMonth.parse(selectedMonthKey) }
+    val totals = remember(entries, month) { budgetTotals(entries, month) }
+    val budget = preferences.budgetForMonth(month)
+    val expense = budget.expenseBudget.toBudgetCents()
+    val income = budget.incomeTarget.toBudgetCents()
     val hasExpenseOverride = preferences.monthlyBudgetByMonth[selectedMonthKey]?.isFinite() == true
     val hasIncomeOverride = preferences.monthlyIncomeTargetByMonth[selectedMonthKey]?.isFinite() == true
-    var expenseDraft by rememberSaveable(selectedMonthKey) { mutableStateOf<String?>(null) }
-    var incomeDraft by rememberSaveable(selectedMonthKey) { mutableStateOf<String?>(null) }
-    var averageExpenseDraft by rememberSaveable { mutableStateOf<String?>(null) }
-    var averageIncomeDraft by rememberSaveable { mutableStateOf<String?>(null) }
-    var editing by remember { mutableStateOf<BudgetField?>(null) }
-    val pager = rememberPagerState { 2 }
-    val focusManager = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
+    val monthLabel = monthPrefix(month, currentMonth)
+    var editing by rememberSaveable { mutableStateOf<BudgetField?>(null) }
 
-    fun finishEditing() {
-        editing = null
-        keyboard?.hide()
-        focusManager.clearFocus()
-    }
-
-    LaunchedEffect(pager.settledPage) {
-        if (editing?.page?.let { it != pager.settledPage } == true) finishEditing()
-    }
-
-    val monthTotals = remember(entries, selectedMonthKey) {
-        totalsForMonth(entries, selectedMonth)
-    }
-    val actualExpense = monthTotals.first
-    val actualIncome = monthTotals.second
-    val budgetCents = (effectiveBudget.expenseBudget * 100).toLong()
-    val targetCents = (effectiveBudget.incomeTarget * 100).toLong()
-    val expenseStatus = when {
-        budgetCents == 0L && hasExpenseOverride -> "已设为 ¥0.00"
-        budgetCents <= 0 -> "还没有设置支出预算"
-        actualExpense > budgetCents -> "已超支 ¥${formatMoney(actualExpense - budgetCents)}"
-        actualExpense >= budgetCents * 8 / 10 -> "预算已使用 ${(actualExpense * 100 / budgetCents).coerceAtMost(999)}%"
-        else -> "剩余 ¥${formatMoney(budgetCents - actualExpense)}"
-    }
-    val incomeStatus = when {
-        targetCents == 0L && hasIncomeOverride -> "已设为 ¥0.00"
-        targetCents <= 0 -> "还没有设置收入预算"
-        actualIncome >= targetCents -> "收入预算已达成"
-        else -> "还差 ¥${formatMoney(targetCents - actualIncome)}"
-    }
-
-    fun saveBudget(field: BudgetField, amount: Double) {
-        val updated = when (field) {
-            BudgetField.MonthlyExpense -> preferences.copy(
-                monthlyBudgetByMonth = preferences.monthlyBudgetByMonth + (selectedMonthKey to amount)
-            )
-            BudgetField.MonthlyIncome -> preferences.copy(
-                monthlyIncomeTargetByMonth = preferences.monthlyIncomeTargetByMonth + (selectedMonthKey to amount)
-            )
-            BudgetField.AverageExpense -> preferences.copy(monthlyBudget = amount)
-            BudgetField.AverageIncome -> preferences.copy(monthlyIncomeTarget = amount)
-        }
-        onPreferencesChanged(updated)
-        when (field) {
-            BudgetField.MonthlyExpense -> expenseDraft = null
-            BudgetField.MonthlyIncome -> incomeDraft = null
-            BudgetField.AverageExpense -> averageExpenseDraft = null
-            BudgetField.AverageIncome -> averageIncomeDraft = null
-        }
-        finishEditing()
-    }
-
-    fun moveSelectedMonth(months: Long) {
-        val candidate = selectedMonth.plusMonths(months)
-        if (!candidate.isAfter(currentMonth)) {
-            finishEditing()
-            selectedMonthKey = candidate.toString()
-        }
-    }
-
-    Scaffold(
-        modifier = Modifier.imePadding(),
-        containerColor = Color.Transparent,
+    SettingsScaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("每月预算", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.background
-                )
-            )
+            SettingsTopBar("每月预算", onBack) {
+                if (month != currentMonth) {
+                    TextButton(onClick = { selectedMonthKey = currentMonth.toString() }) { Text("回到本月") }
+                }
+            }
         }
     ) { padding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .elasticVerticalOverscroll(),
-            contentPadding = ledgerPagePadding(top = 4.dp, bottom = 24.dp) + padding,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
+            contentPadding = ledgerPagePadding(bottom = bottomClearance) + padding,
+            verticalArrangement = Arrangement.spacedBy(SettingsGroupGap)
         ) {
             item {
-                BudgetOverview(
-                    entries = entries,
-                    month = selectedMonth,
-                    currentMonth = currentMonth,
-                    expenseStatus = expenseStatus,
-                    incomeStatus = incomeStatus,
-                    onMoveMonth = ::moveSelectedMonth
+                BudgetOverview(totals, currentMonth) { selectedMonthKey = it.toString() }
+            }
+            item {
+                SettingsCard {
+                    PanelTitle("${monthLabel}预算")
+                    BudgetRow(
+                        Icons.Rounded.AccountBalanceWallet, "支出预算", expense, hasExpenseOverride,
+                        expenseProgress(totals.expense, expense, hasExpenseOverride),
+                        highlight = expense > 0 && totals.expense > expense
+                    ) { editing = BudgetField.MonthlyExpense }
+                    SettingsDivider()
+                    BudgetRow(
+                        Icons.Rounded.Savings, "收入预算", income, hasIncomeOverride,
+                        incomeProgress(totals.income, income, hasIncomeOverride)
+                    ) { editing = BudgetField.MonthlyIncome }
+                }
+            }
+            item {
+                SettingsCard {
+                    PanelTitle("平均预算")
+                    BudgetRow(Icons.Rounded.AccountBalanceWallet, "平均支出预算", preferences.monthlyBudget.toBudgetCents()) {
+                        editing = BudgetField.AverageExpense
+                    }
+                    SettingsDivider()
+                    BudgetRow(Icons.Rounded.Savings, "平均收入预算", preferences.monthlyIncomeTarget.toBudgetCents()) {
+                        editing = BudgetField.AverageIncome
+                    }
+                }
+            }
+        }
+    }
+
+    editing?.let { field ->
+        val amount = when (field) {
+            BudgetField.MonthlyExpense -> budget.expenseBudget
+            BudgetField.MonthlyIncome -> budget.incomeTarget
+            BudgetField.AverageExpense -> preferences.monthlyBudget
+            BudgetField.AverageIncome -> preferences.monthlyIncomeTarget
+        }
+        val overridden = when (field) {
+            BudgetField.MonthlyExpense -> hasExpenseOverride
+            BudgetField.MonthlyIncome -> hasIncomeOverride
+            else -> false
+        }
+        BudgetEditor(
+            title = if (field.average) field.title else monthLabel + field.title,
+            amount = amount,
+            average = field.average,
+            overridden = overridden,
+            onDismiss = { editing = null },
+            onSave = { value ->
+                onPreferencesChanged(preferences.withBudgetChange(month, field, value))
+                editing = null
+            }
+        )
+    }
+}
+
+internal data class BudgetTotals(val month: YearMonth, val expense: Long, val income: Long)
+
+internal fun budgetTotals(
+    entries: List<LedgerEntry>,
+    month: YearMonth,
+    zone: ZoneId = ZoneId.systemDefault()
+): BudgetTotals {
+    val start = month.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    val end = month.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    var expense = 0L
+    var income = 0L
+    for (entry in entries) {
+        if (entry.timestamp < start || entry.timestamp >= end) continue
+        when (entry.type) {
+            EntryType.EXPENSE -> expense += entry.amountCents
+            EntryType.INCOME -> income += entry.amountCents
+            else -> Unit
+        }
+    }
+    return BudgetTotals(month, expense, income)
+}
+
+@Composable
+private fun BudgetOverview(totals: BudgetTotals, current: YearMonth, onSelect: (YearMonth) -> Unit) {
+    val month = totals.month
+    val select by rememberUpdatedState(onSelect)
+    SettingsCard(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier
+            .semantics {
+                customActions = buildList {
+                    add(CustomAccessibilityAction("上个月") { select(month.minusMonths(1)); true })
+                    if (month < current) {
+                        add(CustomAccessibilityAction("下个月") { select(month.plusMonths(1)); true })
+                    }
+                }
+            }
+            .pointerInput(month, current) {
+                var drag = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { drag = 0f },
+                    onDragEnd = {
+                        if (drag > 48.dp.toPx()) select(month.minusMonths(1))
+                        if (drag < -48.dp.toPx() && month < current) select(month.plusMonths(1))
+                    },
+                    onHorizontalDrag = { _, delta -> drag += delta }
                 )
             }
-            item {
-                val shape = MaterialTheme.shapes.large
-                Card(
-                    modifier = Modifier.fillMaxWidth().softCardShadow(shape),
-                    shape = shape,
-                    colors = CardDefaults.cardColors(containerColor = budgetCardColor(0.38f)),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        AnimatedContent(
+            targetState = totals,
+            transitionSpec = {
+                val direction = targetState.month.compareTo(initialState.month).coerceIn(-1, 1)
+                (slideInHorizontally(tween(220)) { direction * it / 3 } + fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(220)) { -direction * it / 3 } + fadeOut(tween(160)))
+            },
+            label = "budget_month_overview"
+        ) { values ->
+            BudgetSummaryRow(values, current)
+        }
+    }
+}
+
+internal fun BudgetTotals.summaryItems(current: YearMonth): List<Pair<String, String>> {
+    val prefix = monthPrefix(month, current)
+    return listOf(
+        "${prefix}结余" to "¥${formatMoney(income - expense)}",
+        "${prefix}支出" to "¥${formatMoney(-expense)}",
+        "${prefix}收入" to "¥${formatMoney(income)}"
+    )
+}
+
+@Composable
+private fun BudgetSummaryRow(totals: BudgetTotals, current: YearMonth) {
+    val items = totals.summaryItems(current)
+    val measurer = rememberTextMeasurer()
+    val gap = 6.dp
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp)) {
+        val gapPixels = with(LocalDensity.current) { gap.roundToPx() }
+        val cellWidth = ((constraints.maxWidth - gapPixels * 2) / 3).coerceAtLeast(1)
+        // Fit all three values together so the columns keep a shared baseline on narrow screens.
+        fun fitted(style: TextStyle, text: (Pair<String, String>) -> String): TextStyle {
+            val widest = items.maxOf { measurer.measure(text(it), style, softWrap = false).size.width }
+            if (widest <= cellWidth) return style
+            return style.copy(fontSize = style.fontSize * (cellWidth.toFloat() / widest * 0.97f))
+        }
+        val labelStyle = fitted(MaterialTheme.typography.labelSmall) { it.first }
+        val amountStyle = fitted(MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)) { it.second }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+            items.forEach { (label, amount) ->
+                Column(
+                    Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    HorizontalPager(
-                        state = pager,
-                        modifier = Modifier.fillMaxWidth(),
-                        overscrollEffect = null,
-                        flingBehavior = PagerDefaults.flingBehavior(
-                            state = pager,
-                            snapAnimationSpec = HomePageSettleSpec
-                        )
-                    ) { page ->
-                        val average = page == 1
-                        val expenseField = if (average) BudgetField.AverageExpense else BudgetField.MonthlyExpense
-                        val incomeField = if (average) BudgetField.AverageIncome else BudgetField.MonthlyIncome
-                        BudgetInputPanel(
-                            title = if (average) "平均预算" else "${monthPrefix(selectedMonth, currentMonth)}预算",
-                            page = page
-                        ) {
-                            BudgetTextField(
-                                amount = if (average) preferences.monthlyBudget else effectiveBudget.expenseBudget,
-                                zeroIsConfigured = average || hasExpenseOverride,
-                                draft = if (average) averageExpenseDraft else expenseDraft,
-                                label = if (average) "平均支出预算" else "支出预算",
-                                editing = editing == expenseField,
-                                onEdit = { editing = expenseField },
-                                onDraftChanged = { if (average) averageExpenseDraft = it else expenseDraft = it },
-                                onSave = { saveBudget(expenseField, it) },
-                                onFinishEditing = ::finishEditing
-                            )
-                            BudgetTextField(
-                                amount = if (average) preferences.monthlyIncomeTarget else effectiveBudget.incomeTarget,
-                                zeroIsConfigured = average || hasIncomeOverride,
-                                draft = if (average) averageIncomeDraft else incomeDraft,
-                                label = if (average) "平均收入预算" else "收入预算",
-                                editing = editing == incomeField,
-                                onEdit = { editing = incomeField },
-                                onDraftChanged = { if (average) averageIncomeDraft = it else incomeDraft = it },
-                                onSave = { saveBudget(incomeField, it) },
-                                onFinishEditing = ::finishEditing
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BudgetInputPanel(
-    title: String,
-    page: Int,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(15.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 3.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f)
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                repeat(2) { index ->
-                    Box(
-                        Modifier.size(6.dp).background(
-                            color = if (index == page) MaterialTheme.colorScheme.primary else
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
-                            shape = CircleShape
-                        )
+                    Text(
+                        label, style = labelStyle, maxLines = 1,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f)
                     )
+                    Text(amount, style = amountStyle, maxLines = 1)
                 }
             }
         }
-        content()
     }
 }
 
 @Composable
-private fun BudgetTextField(
-    amount: Double,
-    zeroIsConfigured: Boolean,
-    draft: String?,
+private fun PanelTitle(title: String) {
+    Text(
+        title,
+        modifier = Modifier.padding(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 3.dp),
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold
+    )
+}
+
+@Composable
+private fun BudgetRow(
+    icon: ImageVector,
     label: String,
-    editing: Boolean,
-    onEdit: () -> Unit,
-    onDraftChanged: (String) -> Unit,
-    onSave: (Double) -> Unit,
-    onFinishEditing: () -> Unit
+    amount: Long,
+    overridden: Boolean = false,
+    progress: String = "",
+    highlight: Boolean = false,
+    onClick: () -> Unit
 ) {
-    val focusRequester = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    val changedAmount = changedBudgetAmount(draft, amount, zeroIsConfigured)
-    val displayedValue = draft ?: amount.takeIf { zeroIsConfigured || it > 0.0 }
-        ?.let(::formatBudgetInput).orEmpty()
-    val amountStyle = MaterialTheme.typography.titleMedium.copy(color = MaterialTheme.colorScheme.onSurface)
-
-    LaunchedEffect(editing) {
-        if (editing) {
-            focusRequester.requestFocus()
-            keyboard?.show()
-        }
-    }
-
-    Surface(
-        shape = LedgerControlShape,
-        color = lerp(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.primaryContainer, 0.12f),
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp
+    val value = if (amount == 0L && !overridden) "未设置" else "¥${formatMoney(amount)}"
+    val titleStyle = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
+    val valueStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium)
+    val measurer = rememberTextMeasurer()
+    Row(
+        Modifier.fillMaxWidth().clickable(onClickLabel = "编辑$label", onClick = onClick)
+            .padding(horizontal = 15.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .then(if (editing) Modifier else Modifier.clickable(onClickLabel = "编辑$label", onClick = onEdit))
-                    .padding(start = 15.dp, top = 8.dp, bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+        SettingsIconTile { SettingsIcon(icon) }
+        BoxWithConstraints(Modifier.weight(1f).padding(start = 11.dp, end = 5.dp)) {
+            val amountWidth = measurer.measure(value, valueStyle, softWrap = false).size.width
+            val titleWidth = measurer.measure(label, titleStyle, softWrap = false).size.width
+            val gap = 8.dp
+            val stacked = titleWidth + amountWidth + with(LocalDensity.current) { gap.roundToPx() } > constraints.maxWidth
+            val amountColor = if (amount == 0L && !overridden) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (editing) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("¥ ", style = amountStyle)
-                        BasicTextField(
-                            value = displayedValue,
-                            onValueChange = { if (BudgetInputPattern.matches(it)) onDraftChanged(it) },
-                            modifier = Modifier.weight(1f)
-                                .focusRequester(focusRequester)
-                                .semantics { contentDescription = label },
-                            singleLine = true,
-                            textStyle = amountStyle,
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Decimal,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(onDone = { onFinishEditing() })
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(label, style = titleStyle)
+                    if (stacked) Text(value, style = valueStyle, color = amountColor)
+                    if (progress.isNotBlank()) {
+                        Text(
+                            progress, style = MaterialTheme.typography.bodySmall,
+                            color = if (highlight) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                } else if (displayedValue.isNotBlank()) {
-                    Text("¥ $displayedValue", style = amountStyle)
                 }
-            }
-            if (changedAmount != null) {
-                IconButton(onClick = { onSave(changedAmount) }) {
-                    Icon(Icons.Rounded.Check, "保存$label", tint = MaterialTheme.colorScheme.primary)
-                }
+                if (!stacked) Text(value, style = valueStyle, color = amountColor, textAlign = TextAlign.End)
             }
         }
+        SettingsChevron()
+    }
+}
+
+internal fun expenseProgress(actual: Long, limit: Long, overridden: Boolean): String = when {
+    limit == 0L && overridden -> "已设为 ¥0.00"
+    limit <= 0L -> "可设置每月支出上限"
+    actual > limit -> "已超支 ¥${formatMoney(actual - limit)}"
+    actual == limit -> "预算已用完"
+    actual >= limit - limit / 5 -> "已用 ${(actual * 100 / limit).coerceAtMost(99)}% · 剩余 ¥${formatMoney(limit - actual)}"
+    else -> "剩余 ¥${formatMoney(limit - actual)}"
+}
+
+internal fun incomeProgress(actual: Long, target: Long, overridden: Boolean): String = when {
+    target == 0L && overridden -> "已设为 ¥0.00"
+    target <= 0L -> "可设置每月收入目标"
+    actual >= target -> "收入目标已达成"
+    else -> "还差 ¥${formatMoney(target - actual)}"
+}
+
+@Composable
+private fun BudgetEditor(
+    title: String,
+    amount: Double,
+    average: Boolean,
+    overridden: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (Double?) -> Unit
+) {
+    val initial = amount.takeIf { it > 0.0 || overridden }?.let(::formatBudgetInput).orEmpty()
+    var draft by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(initial, selection = TextRange(0, initial.length)))
+    }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    var reset by rememberSaveable { mutableStateOf(false) }
+    val changed = changedBudgetAmount(draft.text, amount, average || overridden)
+    GlassAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        scrollText = true,
+        text = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = draft,
+                    enabled = !reset,
+                    onValueChange = { if (BudgetInputPattern.matches(it.text)) draft = it },
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    label = { Text("金额") },
+                    prefix = { Text("¥ ") },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.medium,
+                    colors = glassDialogFieldColors(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { keyboard?.hide() })
+                )
+                if (overridden) {
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(reset, role = Role.Checkbox) { reset = it },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = reset, onCheckedChange = null, modifier = Modifier.padding(12.dp))
+                        Text("恢复使用平均预算", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            LaunchedEffect(Unit) { if (!reset) focus.requestFocus() }
+        },
+        confirmButton = {
+            TextButton(enabled = reset || changed != null, onClick = { onSave(if (reset) null else changed) }) {
+                Text("保存")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
+}
+
+// Null removes just this month's override. A saved 0 remains a real override.
+internal fun AppPreferences.withBudgetChange(month: YearMonth, field: BudgetField, amount: Double?): AppPreferences {
+    val key = month.toString()
+    fun Map<String, Double>.updated() = if (amount == null) this - key else this + (key to amount)
+    return when (field) {
+        BudgetField.MonthlyExpense -> copy(monthlyBudgetByMonth = monthlyBudgetByMonth.updated())
+        BudgetField.MonthlyIncome -> copy(monthlyIncomeTargetByMonth = monthlyIncomeTargetByMonth.updated())
+        BudgetField.AverageExpense -> copy(monthlyBudget = requireNotNull(amount))
+        BudgetField.AverageIncome -> copy(monthlyIncomeTarget = requireNotNull(amount))
     }
 }
 
@@ -391,214 +436,6 @@ internal fun changedBudgetAmount(
     // Typing zero can commit a month override even when its current fallback is zero.
     val createsZeroOverride = !zeroIsConfigured && parsed == 0.0 && draft.isNotEmpty()
     return parsed.takeIf { createsZeroOverride || it != displayedAmount }
-}
-
-@Composable
-private fun BudgetOverview(
-    entries: List<LedgerEntry>,
-    month: YearMonth,
-    currentMonth: YearMonth,
-    expenseStatus: String,
-    incomeStatus: String,
-    onMoveMonth: (Long) -> Unit
-) {
-    val moveMonth by rememberUpdatedState(onMoveMonth)
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val density = LocalDensity.current
-        val textMeasurer = rememberTextMeasurer()
-        val labelStyle = MaterialTheme.typography.labelSmall
-        val amountStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-        val statusStyle = MaterialTheme.typography.bodySmall
-        val width = maxWidth
-        val tileWidth = ((width - 40.dp) / 3f).coerceAtLeast(1.dp)
-        val totals = remember(entries, month) { totalsForMonth(entries, month) }
-        val items = monthSummaryItems(month, currentMonth, totals)
-        val tileWidthPx = with(density) { tileWidth.roundToPx().coerceAtLeast(1) }
-        val fits = items.all { (label, amount) ->
-            textMeasurer.measure(label, labelStyle, maxLines = 1, softWrap = false).size.width <= tileWidthPx &&
-                textMeasurer.measure(amount, amountStyle, maxLines = 1, softWrap = false).size.width <= tileWidthPx
-        }
-        val summaryHeight = if (fits) {
-            val labelHeight = items.maxOf { textMeasurer.measure(it.first, labelStyle).size.height }
-            val amountHeight = items.maxOf { textMeasurer.measure(it.second, amountStyle).size.height }
-            with(density) { (labelHeight + amountHeight).toDp() } + 18.dp
-        } else {
-            val labelWidth = with(density) { ((width - 28.dp) / 2f).roundToPx().coerceAtLeast(1) }
-            val maxTextWidth = Constraints(maxWidth = labelWidth)
-            val linesHeight = items.sumOf { (label, amount) ->
-                maxOf(
-                    textMeasurer.measure(label, labelStyle, constraints = maxTextWidth).size.height,
-                    textMeasurer.measure(amount, amountStyle, constraints = maxTextWidth).size.height
-                )
-            }
-            with(density) { linesHeight.toDp() } + 24.dp
-        }
-        val statusWidth = with(density) { (width - 68.dp).roundToPx().coerceAtLeast(1) }
-        val statusHeight = listOf(expenseStatus, incomeStatus).maxOf { status ->
-            textMeasurer.measure(status, statusStyle, constraints = Constraints(maxWidth = statusWidth)).size.height
-        }
-        val cardHeight = maxOf(56.dp, summaryHeight, with(density) { statusHeight.toDp() } + 16.dp)
-        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            val shape = MaterialTheme.shapes.large
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .softCardShadow(shape)
-                    .pointerInput(month, currentMonth) {
-                        var dragDistance = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = { dragDistance = 0f },
-                            onDragCancel = { dragDistance = 0f },
-                            onDragEnd = {
-                                when {
-                                    dragDistance > 48.dp.toPx() -> moveMonth(-1)
-                                    dragDistance < -48.dp.toPx() && month.isBefore(currentMonth) -> moveMonth(1)
-                                }
-                            },
-                            onHorizontalDrag = { _, delta -> dragDistance += delta }
-                        )
-                    },
-                shape = shape,
-                colors = CardDefaults.cardColors(containerColor = budgetCardColor(0.46f)),
-                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-            ) {
-                AnimatedContent(
-                    targetState = month,
-                    transitionSpec = {
-                        val direction = if (targetState.isBefore(initialState)) -1 else 1
-                        (slideInHorizontally(tween(280)) { direction * it / 2 } + fadeIn(tween(220))) togetherWith
-                            (slideOutHorizontally(tween(280)) { -direction * it / 2 } + fadeOut(tween(180)))
-                    },
-                    label = "budget_month_overview"
-                ) { targetMonth ->
-                    val targetTotals = remember(entries, targetMonth) { totalsForMonth(entries, targetMonth) }
-                    BudgetSummaryTiles(monthSummaryItems(targetMonth, currentMonth, targetTotals), fits, cardHeight)
-                }
-            }
-            BudgetHintCard("支出", expenseStatus, cardHeight)
-            BudgetHintCard("收入", incomeStatus, cardHeight)
-        }
-    }
-}
-
-private fun monthSummaryItems(month: YearMonth, currentMonth: YearMonth, totals: Pair<Long, Long>): List<Pair<String, String>> {
-    val prefix = monthPrefix(month, currentMonth)
-    return listOf(
-        "${prefix}结余" to "¥${formatMoney(totals.second - totals.first)}",
-        "${prefix}支出" to "¥${formatMoney(-totals.first)}",
-        "${prefix}收入" to "¥${formatMoney(totals.second)}"
-    )
-}
-
-@Composable
-private fun BudgetSummaryTiles(items: List<Pair<String, String>>, horizontally: Boolean, cardHeight: Dp) {
-    if (horizontally) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = cardHeight).padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            items.forEach { (label, amount) ->
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    BudgetSummaryLabel(label, textAlign = TextAlign.Center)
-                    BudgetSummaryAmount(amount, textAlign = TextAlign.Center)
-                }
-            }
-        }
-    } else {
-        Column(
-            Modifier.fillMaxWidth().heightIn(min = cardHeight).padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp, alignment = Alignment.CenterVertically)
-        ) {
-            items.forEach { (label, amount) ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    BudgetSummaryLabel(label, Modifier.weight(1f))
-                    BudgetSummaryAmount(amount, Modifier.weight(1f), textAlign = TextAlign.End)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BudgetSummaryLabel(
-    value: String,
-    modifier: Modifier = Modifier,
-    textAlign: TextAlign = TextAlign.Start
-) {
-    Text(
-        value, modifier,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = textAlign
-    )
-}
-
-@Composable
-private fun BudgetSummaryAmount(
-    value: String,
-    modifier: Modifier = Modifier,
-    textAlign: TextAlign = TextAlign.Start
-) {
-    Text(
-        value, modifier,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onSurface,
-        textAlign = textAlign
-    )
-}
-
-@Composable
-private fun BudgetHintCard(title: String, status: String, cardHeight: Dp) {
-    val shape = MaterialTheme.shapes.large
-    Surface(
-        modifier = Modifier.fillMaxWidth().softCardShadow(shape),
-        shape = shape,
-        color = budgetCardColor(0.30f),
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp
-    ) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = cardHeight).padding(horizontal = 14.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                title,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                status,
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.End
-            )
-        }
-    }
-}
-
-@Composable
-private fun budgetCardColor(emphasis: Float): Color = lerp(
-    MaterialTheme.colorScheme.surface,
-    MaterialTheme.colorScheme.primaryContainer,
-    emphasis.coerceIn(0f, 1f),
-)
-
-private fun totalsForMonth(entries: List<LedgerEntry>, month: YearMonth): Pair<Long, Long> {
-    val zone = ZoneId.systemDefault()
-    val monthEntries = entries.filter { entry ->
-        YearMonth.from(Instant.ofEpochMilli(entry.timestamp).atZone(zone)) == month
-    }
-    return monthEntries.filter { it.type == EntryType.EXPENSE }.sumOf { it.amountCents } to
-        monthEntries.filter { it.type == EntryType.INCOME }.sumOf { it.amountCents }
 }
 
 private fun monthPrefix(month: YearMonth, currentMonth: YearMonth): String = when {

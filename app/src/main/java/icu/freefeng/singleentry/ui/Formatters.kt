@@ -18,6 +18,9 @@ private val moneyFormat = DecimalFormat("#,##0.00")
 
 fun formatMoney(cents: Long): String = moneyFormat.format(cents / 100.0)
 
+internal fun formatRecognizedBillTotals(expenseCents: Long, incomeCents: Long): String =
+    "支出 ¥${formatMoney(expenseCents)} · 收入 ¥${formatMoney(incomeCents)}"
+
 /**
  * Formats a signed RMB amount with the currency symbol before the sign.
  *

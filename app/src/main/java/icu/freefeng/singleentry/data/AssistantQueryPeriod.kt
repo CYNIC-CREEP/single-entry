@@ -14,6 +14,9 @@ internal data class AssistantQueryPeriod(
     val error: String? = null
 )
 
+internal val assistantRollingPeriodExpression =
+    Regex("""(?:最近|近|过去)(?:(\d+|[一二两三四五六七八九十])个?(天|周|星期|月|年)|半年)""")
+
 internal fun assistantQueryPeriod(question: String, today: LocalDate): AssistantQueryPeriod {
     val text = Normalizer.normalize(question, Normalizer.Form.NFKC)
     fun period(start: LocalDate?, end: LocalDate, label: String) =
@@ -41,14 +44,14 @@ internal fun assistantQueryPeriod(question: String, today: LocalDate): Assistant
         "一" -> 1L; "二", "两" -> 2L; "三" -> 3L; "四" -> 4L; "五" -> 5L
         "六" -> 6L; "七" -> 7L; "八" -> 8L; "九" -> 9L; "十" -> 10L; else -> null
     }
-    val recent = Regex("""(?:最近|近|过去)(\d+|[一二两三四五六七八九十])个?(天|周|星期|月|年)""").find(text)
+    val recent = assistantRollingPeriodExpression.find(text)
     if (recent != null) {
+        if (recent.value.endsWith("半年")) return period(today.minusDays(179), today, "近180天（含今天）")
         val amount = count(recent.groupValues[1])?.takeIf { it in 1..1200 } ?: return invalid()
         val days = amount * when (recent.groupValues[2]) { "周", "星期" -> 7; "月" -> 30; "年" -> 365; else -> 1 }
         if (days > 36_600) return invalid()
         return period(today.minusDays(days - 1), today, "近${days}天（含今天）")
     }
-    if (text.contains("最近半年") || text.contains("近半年")) return period(today.minusDays(179), today, "近180天（含今天）")
     val month = YearMonth.from(today)
     fun monthly(value: YearMonth, label: String) = period(value.atDay(1), value.atEndOfMonth(), label)
     when {
@@ -82,7 +85,7 @@ internal fun assistantQueryPeriod(question: String, today: LocalDate): Assistant
     val year = Regex("""(\d{4})年""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: when {
         text.contains("去年") -> today.year - 1
         text.contains("前年") -> today.year - 2
-        text.contains("今年") || text.contains("本年度") -> today.year
+        text.contains("今年") || text.contains("本年") -> today.year
         else -> null
     }
     if (year != null) return runCatching { period(LocalDate.of(year, 1, 1), LocalDate.of(year, 12, 31), "指定年度") }.getOrElse { invalid() }

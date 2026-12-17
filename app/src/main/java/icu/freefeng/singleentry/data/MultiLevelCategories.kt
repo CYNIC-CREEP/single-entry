@@ -106,7 +106,7 @@ val defaultMultiExpenseGroups: List<MultiExpenseGroup> = listOf(
     MultiExpenseGroup("appliances", "家电家具", "appliance", listOf(
         section("冰箱", "洗衣机", "烘干机", "电视机", "空调", "热水器", "洗碗机"),
         section("电饭煲", "电煮锅", "高压锅", "微波炉", "烤箱", "油烟机", "燃气灶", "空气炸锅", "豆浆机", "破壁机"),
-        section("吸尘器", "除螨仪", "扫地机", "加湿器", "空气净化", "电风扇", "吹风机", "热水壶", "净水器"),
+        section("吸尘器", "除螨仪", "扫地机", "加湿器", "空气净化", "电风扇", "电热毯", "吹风机", "热水壶", "净水器"),
         section("床", "床垫", "衣柜", "桌子", "床上桌", "椅子", "沙发", "画"),
         section("鞋柜", "置物架", "书架", "电视柜"),
         section("台灯", "插排", "灯", "插座", "电瓶", "其他家具", "其他家电")
@@ -145,7 +145,7 @@ val defaultMultiExpenseGroups: List<MultiExpenseGroup> = listOf(
     )),
     MultiExpenseGroup("health", "医疗健康", "health", listOf(
         section("挂号", "诊疗费", "体检", "检查检验", "住院费", "疫苗", "牙科"),
-        section("药物"),
+        section("药物", "眼药水"),
         section("创可贴", "碘伏", "绷带", "口罩", "棉签", "医疗器械"),
         section("保健品", "钙片", "维生素", "鱼油", "蛋白粉"),
         section("推拿", "针灸", "拔罐", "理疗", "按摩"),
@@ -216,6 +216,7 @@ val defaultMultiExpenseGroups: List<MultiExpenseGroup> = listOf(
 )
 
 private val multiExpenseAliases: Map<String, List<String>> by lazy { mapOf(
+    "drinks:果汁" to specialtyFruitJuiceAliases,
     "fashion:指甲油" to listOf("甲油", "甲油胶", "美甲油"),
     "fashion:剃须泡沫" to listOf("刮胡泡沫", "刮胡膏", "剃须膏", "剃须啫喱"),
     "home_daily:床单" to listOf("床笠", "床罩", "床上床单"),
@@ -244,6 +245,7 @@ private val multiExpenseAliases: Map<String, List<String>> by lazy { mapOf(
     "groceries:罐头" to cannedPorridgeNames,
     "appliances:吹风机" to hairDryerNames,
     "appliances:热水壶" to electricKettleNames,
+    "appliances:电热毯" to electricBlanketNames,
     "appliances:床上桌" to bedDeskNames,
     "fashion:内衣" to listOf("文胸", "胸罩", "胸衣"),
     "fashion:鞋带" to shoelaceNames,
@@ -312,6 +314,7 @@ private val multiExpenseAliases: Map<String, List<String>> by lazy { mapOf(
     "home_daily:手套" to householdGloveNames,
     "抽纸盒" to listOf("盒装抽纸", "盒装纸巾", "纸巾盒", "抽纸盒装"),
     "白醋" to listOf("白米醋"),
+    "groceries:食盐" to cookingSaltNames + "盐",
     "低筋粉" to listOf("低筋面粉", "蛋糕粉"),
     "锅盖" to listOf("玻璃锅盖", "炒锅锅盖"),
     "食品夹" to listOf("食物夹", "厨房夹", "面包夹"),
@@ -340,7 +343,7 @@ private val multiExpenseAliases: Map<String, List<String>> by lazy { mapOf(
     "碟子" to listOf("小碟", "小碟子", "蘸料碟"),
     "炉子" to listOf("燃气灶", "煤气灶", "卡式炉", "便携炉"),
     "刮勺" to listOf("刮刀", "硅胶刮刀", "烘焙刮刀"),
-    "餐具" to listOf("筷子", "叉子", "勺子", "筷勺", "刀叉勺"),
+    "餐具" to listOf("筷子", "叉子", "勺子", "筷勺", "刀叉勺", "泡面碗", "方便面碗"),
     "睡裙" to listOf("睡眠裙", "睡觉裙"),
     "马甲" to listOf("背心马甲", "无袖马甲"),
     "睡衣" to listOf("睡衣套装", "家居睡衣", "睡衣裤"),
@@ -421,6 +424,7 @@ private val multiExpenseAliases: Map<String, List<String>> by lazy { mapOf(
     "手机膜" to listOf("钢化膜"),
     "电脑" to listOf("笔记本电脑", "台式电脑", "台式机", "电脑主机"),
     "health:药物" to medicineExpenseKeywords,
+    "health:眼药水" to eyeDropExpenseKeywords,
     "pets:罐头" to petExpenseNames.getValue("罐头"),
     "pets:零食" to petExpenseNames.getValue("零食"),
     "pets:看病" to (listOf("宠物看病", "宠物医院") + petClinicalServiceNames),
@@ -464,7 +468,6 @@ private val legacyMultiExpenseItemIds: Map<String, String> = mapOf(
     "multi:health:胃药" to "multi:health:药物",
     "multi:health:退烧药" to "multi:health:药物",
     "multi:health:止咳药" to "multi:health:药物",
-    "multi:health:眼药水" to "multi:health:药物",
     "multi:subscriptions:GPT订阅" to "multi:subscriptions:AI订阅",
     LegacyWebReadingCategory to CurrentBookSubscriptionCategory
 ) + formerGroceryHomeLabels.associate { label -> "multi:groceries:$label" to "multi:home_daily:$label" }
@@ -639,8 +642,9 @@ fun classifyMultiExpenseLeaves(text: String): List<String> {
     val knownPackagedTeaDrink = normalized.looksLikeKnownPackagedTeaDrink()
     val specificLampLeaf = normalized.looksLikeSpecificLampLeaf()
     val handicraft = normalized.isHandicraftExpense()
-    val freshMeatSearch = normalized.withoutPreparedAuditMeat()
-    val cookedChickenSearch = normalized.withoutExplicitRawPoultry()
+    val meatSearch = normalized.withoutPackagedChickenWings()
+    val freshMeatSearch = meatSearch.withoutPreparedAuditMeat()
+    val cookedChickenSearch = meatSearch.withoutExplicitRawPoultry()
     return allMultiExpenseItems.asSequence()
         .filterNot { item ->
             (preparedDish && item.isRawIngredientLeaf()) ||
@@ -661,9 +665,10 @@ fun classifyMultiExpenseLeaves(text: String): List<String> {
                 text.replace(phrase, " ")
             } ?: normalized
             val searchable = when (item.id) {
+                "multi:subscriptions:AI订阅" -> unshadowed.replace(relayApiCharge, " ")
                 "multi:travel:充电费" -> unshadowed.withoutNonVehicleCharging()
                 "multi:study:报名费" -> unshadowed.withoutNonFeeTeacherExamStages()
-                "multi:health:药物" -> unshadowed.withoutPetMedicineItems()
+                "multi:health:药物", "multi:health:眼药水" -> unshadowed.withoutPetMedicineItems()
                 "multi:misc:快递运费" -> unshadowed.withoutSpecializedFreightFees()
                 "multi:groceries:魔芋零食" -> unshadowed.withoutKonjacTripeVariant()
                 "multi:fresh:排骨", "multi:fresh:鲜鸡腿", "multi:fresh:鲜鸡翅" -> freshMeatSearch
@@ -678,6 +683,9 @@ fun classifyMultiExpenseLeaves(text: String): List<String> {
                     when {
                         item.id == "multi:meals:大馍" && keyword == "大膜" -> largeBunTypo.matches(searchable)
                         item.id == "multi:home_daily:锅" && keyword == "锅" -> searchable.isBarePotPurchase()
+                        item.id == "multi:groceries:食盐" && keyword == "盐" -> searchable.containsStandaloneSalt()
+                        item.id == "multi:groceries:鸡翅" && keyword == item.label -> meatSearch != normalized
+                        item.id == "multi:groceries:鸡爪" && keyword == item.label -> searchable.hasSnackChickenClaws()
                         item.id == "multi:drinks:茶" && keyword == "茶" -> searchable.isStandaloneFoodName(keyword)
                         item.id == "multi:meals:粥" && keyword == "粥" -> searchable.isStandaloneFoodName(keyword)
                         item.groupId == "fresh" && item.label in freshProduceLabels -> searchable.containsFreshProduceKeyword(keyword)
@@ -702,11 +710,14 @@ fun classifyMultiExpenseLeaves(text: String): List<String> {
 
 /** Only mask the qualified occurrence, so independent items in the same title survive. */
 private val largeBunTypo = Regex("""^(?:买(?:了)?\s*)?大膜(?:\s*(?:[一二两三四五六七八九十0-9]+[个只块斤袋]|[¥￥]?[0-9]+(?:\.[0-9]+)?元?))?$""")
+private val relayApiCharge = Regex("""CHAT\s*GPT\s*中转站?\s*API(?![A-Z0-9])""")
 
 private val phrasesShadowingLeaf = mapOf(
+    "multi:groceries:淀粉" to listOf("淀粉肠"),
+    "multi:groceries:方便面" to listOf("泡面碗", "方便面碗"),
     "multi:meals:馒头" to listOf("大馒头"),
     "multi:meals:饺子" to frozenDumplingNames,
-    "multi:home_daily:锅" to preparedPotDishes,
+    "multi:home_daily:锅" to preparedPotDishes + listOf("铁锅盖", "铁锅铲"),
     "multi:home_daily:铲子" to listOf("锅铲套装"),
     "multi:appliances:电瓶" to listOf("电瓶车充电"),
     "multi:digital:车充" to vehicleChargingNames,

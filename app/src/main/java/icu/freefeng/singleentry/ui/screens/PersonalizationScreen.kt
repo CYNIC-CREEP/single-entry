@@ -3,26 +3,25 @@ package icu.freefeng.singleentry.ui.screens
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MergeType
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -35,12 +34,11 @@ import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
 import icu.freefeng.singleentry.ui.plus
@@ -51,8 +49,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -65,7 +61,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -79,13 +74,19 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import icu.freefeng.singleentry.ui.ledgerModuleShadow
 import icu.freefeng.singleentry.data.AppPreferences
+import icu.freefeng.singleentry.data.withClipboardUnlimited
+import icu.freefeng.singleentry.data.CloudUnavailableException
 import icu.freefeng.singleentry.data.DownloadableFontManager
 import icu.freefeng.singleentry.data.MAX_SIZE_PERCENT
 import icu.freefeng.singleentry.data.MIN_SIZE_PERCENT
+import icu.freefeng.singleentry.data.isClipboardSeparator
+import icu.freefeng.singleentry.data.normalizeClipboardSeparators
 import icu.freefeng.singleentry.ui.DefaultLedgerFont
+import icu.freefeng.singleentry.ui.MARKER_GOTHIC_STYLE
+import icu.freefeng.singleentry.ui.MarkerGothicFont
 import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.GRAPHITE_THEME_PALETTE
 import icu.freefeng.singleentry.ui.LocalDarkTheme
@@ -93,10 +94,13 @@ import icu.freefeng.singleentry.ui.LocalThemeReveal
 import icu.freefeng.singleentry.ui.SubpageBackHandler
 import icu.freefeng.singleentry.ui.SubpageTransitionHost
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
+import icu.freefeng.singleentry.ui.glassDialogFieldColors
+import icu.freefeng.singleentry.ui.subpageOrigin
 import icu.freefeng.singleentry.ui.themePalettes
 import icu.freefeng.singleentry.ui.themeContrast
 import icu.freefeng.singleentry.ui.availableLedgerFontStyle
 import icu.freefeng.singleentry.ui.availableThemePalette
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -116,228 +120,183 @@ fun PersonalizationScreen(
     var transitionDialogOpen by rememberSaveable { mutableStateOf(false) }
     var showHideMarkersConfirm by rememberSaveable { mutableStateOf(false) }
     var pendingFontStyle by rememberSaveable { mutableIntStateOf(availableLedgerFontStyle(preferences.fontStyle)) }
-    var downloadedFontStyles by remember(context) {
-        mutableStateOf<Set<Int>>(
-            DownloadableFontManager.fonts
-                .filter { DownloadableFontManager.isDownloaded(context, it.styleIndex) }
-                .mapTo(mutableSetOf()) { it.styleIndex }
-        )
-    }
     var downloadingFontStyle by remember { mutableIntStateOf(-1) }
     var pendingTransitionStyle by rememberSaveable {
         mutableIntStateOf(preferences.analysisTransitionStyle.coerceIn(0, 1))
     }
     var ledgerPreferencePage by rememberSaveable { mutableStateOf<LedgerPreferencePage?>(null) }
-    SubpageBackHandler(enabled = ledgerPreferencePage != null) { ledgerPreferencePage = null }
+    val backFromLedgerPreference = {
+        ledgerPreferencePage = if (ledgerPreferencePage == LedgerPreferencePage.CLIPBOARD) {
+            LedgerPreferencePage.INPUT
+        } else null
+    }
+    SubpageBackHandler(enabled = ledgerPreferencePage != null, onBack = backFromLedgerPreference)
     SubpageTransitionHost(
         route = ledgerPreferencePage ?: LedgerPreferencePage.HOME,
-        parentOf = { if (it == LedgerPreferencePage.HOME) null else LedgerPreferencePage.HOME }
+        parentOf = {
+            when (it) {
+                LedgerPreferencePage.HOME -> null
+                LedgerPreferencePage.CLIPBOARD -> LedgerPreferencePage.INPUT
+                else -> LedgerPreferencePage.HOME
+            }
+        }
     ) { currentPreferencePage ->
         if (currentPreferencePage != LedgerPreferencePage.HOME) {
             LedgerPreferenceSectionScreen(
                 page = currentPreferencePage,
                 preferences = preferences,
-                onBack = { ledgerPreferencePage = null },
+                onBack = backFromLedgerPreference,
                 onChanged = onChanged,
-                onRequestHideMarkers = { onChanged(preferences.copy(hideEntryMarkers = true)) }
+                onRequestHideMarkers = { onChanged(preferences.copy(hideEntryMarkers = true)) },
+                onOpenClipboardSettings = { ledgerPreferencePage = LedgerPreferencePage.CLIPBOARD }
             )
         } else {
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
                 containerColor = Color.Transparent,
                 topBar = {
-                    TopAppBar(
-                        title = { Text("个性化", fontWeight = FontWeight.Bold) },
-                        navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
-                        actions = {
-                            var centerInWindow by remember { mutableStateOf<Offset?>(null) }
-                            IconButton(
-                                onClick = {
-                                    val change = {
-                                        onChanged(
-                                            latestPreferences.copy(
-                                                nightMode = !darkTheme,
-                                                followSystemNightMode = false
-                                            )
+                    SettingsTopBar("个性化", onBack) {
+                        var centerInWindow by remember { mutableStateOf<Offset?>(null) }
+                        IconButton(
+                            onClick = {
+                                val change = {
+                                    onChanged(
+                                        latestPreferences.copy(
+                                            nightMode = !darkTheme,
+                                            followSystemNightMode = false
                                         )
-                                    }
-                                    if (reveal == null) change() else reveal.switchFrom(centerInWindow, change)
-                                },
-                                modifier = Modifier
-                                    .onGloballyPositioned { coordinates ->
-                                        centerInWindow = coordinates.positionInWindow() +
-                                            Offset(coordinates.size.width / 2f, coordinates.size.height / 2f)
-                                    }
-                                    .semantics {
-                                        stateDescription = if (darkTheme) "夜间模式" else "日间模式"
-                                    }
+                                    )
+                                }
+                                if (reveal == null) change() else reveal.switchFrom(centerInWindow, change)
+                            },
+                            modifier = Modifier
+                                .onGloballyPositioned { coordinates ->
+                                    centerInWindow = coordinates.positionInWindow() +
+                                        Offset(coordinates.size.width / 2f, coordinates.size.height / 2f)
+                                }
+                                .semantics {
+                                    stateDescription = if (darkTheme) "夜间模式" else "日间模式"
+                                }
+                        ) {
+                            Icon(
+                                imageVector = if (darkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                contentDescription = if (darkTheme) "切换日间模式" else "切换夜间模式"
+                            )
+                        }
+                    }
+                }
+            ) { padding ->
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
+                    contentPadding = ledgerPagePadding(bottom = 120.dp) + padding,
+                    verticalArrangement = Arrangement.spacedBy(SettingsGroupGap)
+                ) {
+                    item {
+                        val paletteOrder = remember {
+                            themePalettes.keys.filter { it != GRAPHITE_THEME_PALETTE } + GRAPHITE_THEME_PALETTE
+                        }
+                        SettingsCard {
+                            Row(
+                                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = if (darkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                    contentDescription = if (darkTheme) "切换日间模式" else "切换夜间模式"
+                                Text("主题颜色", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                Text(
+                                    themePalettes.getValue(availableThemePalette(preferences.themePalette)).name,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.background
-                )
-            )
-        }
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
-            contentPadding = ledgerPagePadding(bottom = 120.dp) + padding,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth().ledgerModuleShadow(MaterialTheme.shapes.extraLarge),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                ) {
-                    Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            modifier = Modifier.size(66.dp),
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
-                            shadowElevation = 0.dp,
-                            tonalElevation = 0.dp
-                        ) {
-                            Box(contentAlignment = Alignment.Center) { Text("📒", style = MaterialTheme.typography.headlineMedium) }
-                        }
-                        Column(Modifier.weight(1f).padding(start = 15.dp)) {
-                            Text("把小账本调成喜欢的样子", fontWeight = FontWeight.ExtraBold)
-                            Text(
-                                "${themePalettes.getValue(availableThemePalette(preferences.themePalette)).name} · ${if (darkTheme) "夜间" else "日间"}模式",
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Row(Modifier.padding(top = 9.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Surface(Modifier.size(28.dp, 8.dp), CircleShape, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)) {}
-                                Surface(Modifier.size(18.dp, 8.dp), CircleShape, color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.66f)) {}
-                                Surface(Modifier.size(12.dp, 8.dp), CircleShape, color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.60f)) {}
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                paletteOrder.forEach { index ->
+                                    val palette = themePalettes.getValue(index)
+                                    ThemeColorDot(
+                                        name = palette.name,
+                                        color = palette.primary,
+                                        selected = availableThemePalette(preferences.themePalette) == index,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onChanged(preferences.copy(themePalette = index)) }
+                                    )
+                                }
+                            }
+                            SettingsDivider()
+                            SettingsRowContent(
+                                Icons.Rounded.BrightnessAuto, "跟随系统外观",
+                                onClick = { onChanged(preferences.copy(followSystemNightMode = !preferences.followSystemNightMode)) }
+                            ) {
+                                Switch(
+                                    checked = preferences.followSystemNightMode,
+                                    onCheckedChange = { onChanged(preferences.copy(followSystemNightMode = it)) }
+                                )
                             }
                         }
                     }
-                }
-            }
-            item { SectionTitle("主题颜色") }
-            item {
-                val paletteOrder = remember {
-                    themePalettes.keys.filter { it != GRAPHITE_THEME_PALETTE } + GRAPHITE_THEME_PALETTE
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    paletteOrder.forEach { index ->
-                        val palette = themePalettes.getValue(index)
-                        ThemeColorDot(
-                            name = palette.name,
-                            color = palette.primary,
-                            selected = availableThemePalette(preferences.themePalette) == index,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onChanged(preferences.copy(themePalette = index)) }
-                        )
+                    item {
+                        SettingsCard {
+                            PreferenceSlider("布局大小", preferences.layoutSize) { onChanged(preferences.copy(layoutSize = it)) }
+                            SettingsDivider()
+                            PreferenceSlider("字体大小", preferences.fontSize) { onChanged(preferences.copy(fontSize = it)) }
+                        }
                     }
-                }
-            }
-            item {
-                SettingsCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth()
-                            .toggleable(
-                                value = preferences.followSystemNightMode,
-                                role = Role.Switch,
-                                onValueChange = { onChanged(preferences.copy(followSystemNightMode = it)) }
+                    item {
+                        SettingsCard {
+                            SettingsRow(
+                                icon = Icons.Rounded.TextFields,
+                                title = "字体样式",
+                                subtitle = "",
+                                onClick = {
+                                    val currentStyle = availableLedgerFontStyle(preferences.fontStyle)
+                                    pendingFontStyle = if (
+                                        DownloadableFontManager.spec(currentStyle) != null &&
+                                        DownloadableFontManager.fontFamily(context, currentStyle) == null
+                                    ) 0 else currentStyle
+                                    fontDialogOpen = true
+                                }
                             )
-                            .padding(horizontal = 15.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("跟随系统外观", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                        Switch(checked = preferences.followSystemNightMode, onCheckedChange = null)
+                            SettingsDivider()
+                            SettingsRow(
+                                icon = Icons.Rounded.SwapHoriz,
+                                title = "切换动画",
+                                subtitle = "",
+                                onClick = {
+                                    pendingTransitionStyle = preferences.analysisTransitionStyle.coerceIn(0, 1)
+                                    transitionDialogOpen = true
+                                }
+                            )
+                        }
+                    }
+                    item {
+                        SettingsCard {
+                            SettingsSubpageRow(
+                                destination = LedgerPreferencePage.INPUT,
+                                icon = Icons.Rounded.TouchApp,
+                                title = "录入与识别",
+                                onClick = { ledgerPreferencePage = LedgerPreferencePage.INPUT }
+                            )
+                            SettingsDivider()
+                            SettingsSubpageRow(
+                                destination = LedgerPreferencePage.DISPLAY,
+                                icon = Icons.Rounded.Visibility,
+                                title = "账单显示",
+                                onClick = { ledgerPreferencePage = LedgerPreferencePage.DISPLAY }
+                            )
+                            SettingsDivider()
+                            SettingsSubpageRow(
+                                destination = LedgerPreferencePage.ANALYSIS,
+                                icon = Icons.Rounded.CalendarMonth,
+                                title = "分析与标签",
+                                onClick = { ledgerPreferencePage = LedgerPreferencePage.ANALYSIS }
+                            )
+                        }
                     }
                 }
             }
-            item { SectionTitle("布局大小") }
-            item {
-                PreferenceSlider(
-                    value = preferences.layoutSize,
-                    onValueChanged = { onChanged(preferences.copy(layoutSize = it)) }
-                )
-            }
-            item { SectionTitle("字体大小") }
-            item {
-                PreferenceSlider(
-                    value = preferences.fontSize,
-                    onValueChanged = { onChanged(preferences.copy(fontSize = it)) }
-                )
-            }
-            item { SectionTitle("字体样式") }
-            item {
-                SettingsCard {
-                    SettingsRow(
-                        icon = Icons.Rounded.TextFields,
-                        title = "字体样式",
-                        subtitle = "",
-                        onClick = {
-                            downloadedFontStyles = DownloadableFontManager.fonts
-                                .filter { DownloadableFontManager.isDownloaded(context, it.styleIndex) }
-                                .mapTo(mutableSetOf()) { it.styleIndex }
-                            val currentStyle = availableLedgerFontStyle(preferences.fontStyle)
-                            pendingFontStyle = if (
-                                currentStyle <= 1 || currentStyle in downloadedFontStyles
-                            ) currentStyle else 0
-                            fontDialogOpen = true
-                        }
-                    )
-                }
-            }
-            item { SectionTitle("切换动画") }
-            item {
-                SettingsCard {
-                    SettingsRow(
-                        icon = Icons.Rounded.SwapHoriz,
-                        title = "切换动画",
-                        subtitle = "",
-                        onClick = {
-                            pendingTransitionStyle = preferences.analysisTransitionStyle.coerceIn(0, 1)
-                            transitionDialogOpen = true
-                        }
-                    )
-                }
-            }
-            item { SectionTitle("记账偏好") }
-            item {
-                SettingsCard {
-                    SettingsSubpageRow(
-                        destination = LedgerPreferencePage.INPUT,
-                        icon = Icons.Rounded.TouchApp,
-                        title = "录入与识别",
-                        onClick = { ledgerPreferencePage = LedgerPreferencePage.INPUT }
-                    )
-                    SettingsDivider()
-                    SettingsSubpageRow(
-                        destination = LedgerPreferencePage.DISPLAY,
-                        icon = Icons.Rounded.Visibility,
-                        title = "账单显示",
-                        onClick = { ledgerPreferencePage = LedgerPreferencePage.DISPLAY }
-                    )
-                    SettingsDivider()
-                    SettingsSubpageRow(
-                        destination = LedgerPreferencePage.ANALYSIS,
-                        icon = Icons.Rounded.CalendarMonth,
-                        title = "分析与标签",
-                        onClick = { ledgerPreferencePage = LedgerPreferencePage.ANALYSIS }
-                    )
-                }
-            }
         }
-        }
-    }
     }
 
     if (ledgerPreferencePage == null && fontDialogOpen) {
@@ -347,70 +306,57 @@ fun PersonalizationScreen(
             title = { Text("选择字体样式") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    FontStyleOption(
+                    StyleOption(
                         title = "小赖手写",
-                        description = "内置 · 默认字体",
-                        preview = "single entry · 今天也要好好记账",
+                        subtitle = "这是小赖手写呀～",
                         fontFamily = DefaultLedgerFont,
                         selected = pendingFontStyle == 0,
                         onClick = { pendingFontStyle = 0 }
                     )
-                    FontStyleOption(
+                    StyleOption(
+                        title = "霞鹜漫黑",
+                        subtitle = "用漫黑记下今天的好心情。",
+                        fontFamily = MarkerGothicFont,
+                        selected = pendingFontStyle == MARKER_GOTHIC_STYLE,
+                        onClick = { pendingFontStyle = MARKER_GOTHIC_STYLE }
+                    )
+                    StyleOption(
                         title = "书卷",
-                        description = "温柔、有纸张感，适合慢慢翻阅",
-                        preview = "single entry · 每一笔都有温度",
+                        subtitle = "来试试书卷字体怎么样？",
                         fontFamily = FontFamily.Serif,
                         selected = pendingFontStyle == 1,
                         onClick = { pendingFontStyle = 1 }
                     )
                     DownloadableFontManager.fonts.forEach { font ->
-                        val downloaded = font.styleIndex in downloadedFontStyles
+                        val family = DownloadableFontManager.fontFamily(context, font.styleIndex)
                         val downloading = downloadingFontStyle == font.styleIndex
-                        val selected = pendingFontStyle == font.styleIndex
-                        FontStyleOption(
+                        StyleOption(
                             title = font.name,
-                            description = if (downloaded) {
-                                "已下载到本机，可随时切换使用"
-                            } else {
-                                "按需下载，不会增加安装包体积"
-                            },
-                            preview = if (downloaded) {
-                                "single entry · 每一笔都写得很可爱"
-                            } else {
-                                "下载后可预览完整手写效果"
-                            },
-                            fontFamily = DownloadableFontManager.fontFamily(context, font.styleIndex)
-                                ?: DefaultLedgerFont,
-                            selected = selected,
-                            enabled = downloaded,
+                            subtitle = if (family != null) "悠哉悠哉，慢慢记一笔。" else null,
+                            fontFamily = family,
+                            selected = family != null && pendingFontStyle == font.styleIndex,
                             actionLabel = when {
+                                family != null -> null
                                 downloading -> "下载中…"
-                                downloaded && selected -> null
-                                downloaded -> "已下载"
                                 else -> "下载"
                             },
-                            actionEnabled = !downloaded && !downloading,
-                            onAction = if (!downloaded && !downloading) {
+                            onAction = if (family == null && !downloading) {
                                 {
                                     downloadingFontStyle = font.styleIndex
                                     scope.launch {
-                                        runCatching {
+                                        val message = try {
                                             DownloadableFontManager.download(context, font.styleIndex)
-                                        }.onSuccess {
-                                            downloadedFontStyles = downloadedFontStyles + font.styleIndex
-                                            Toast.makeText(
-                                                context,
-                                                "${font.name}下载完成，轻触字体即可选择",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }.onFailure {
-                                            Toast.makeText(
-                                                context,
-                                                "${font.name}下载失败，请检查网络后重试",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
+                                            "${font.name}下载完成，轻触字体即可选择"
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: CloudUnavailableException) {
+                                            "当前暂不支持下载，请稍后重试。"
+                                        } catch (_: Exception) {
+                                            "无法保存字体，请检查设备存储空间后重试。"
+                                        } finally {
+                                            downloadingFontStyle = -1
                                         }
-                                        downloadingFontStyle = -1
+                                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             } else null,
@@ -437,17 +383,15 @@ fun PersonalizationScreen(
             title = { Text("选择切换动画") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FontStyleOption(
+                    StyleOption(
                         title = "滑动淡出",
-                        description = "卡片跟随手指左右滑动，排行依次展开",
-                        fontFamily = MaterialTheme.typography.bodyMedium.fontFamily ?: DefaultLedgerFont,
+                        subtitle = "卡片跟随手指左右滑动，排行依次展开",
                         selected = pendingTransitionStyle == 0,
                         onClick = { pendingTransitionStyle = 0 }
                     )
-                    FontStyleOption(
+                    StyleOption(
                         title = "淡入过渡",
-                        description = "内容轻柔淡入，并上下依次出现",
-                        fontFamily = MaterialTheme.typography.bodyMedium.fontFamily ?: DefaultLedgerFont,
+                        subtitle = "内容轻柔淡入，并上下依次出现",
                         selected = pendingTransitionStyle == 1,
                         onClick = { pendingTransitionStyle = 1 }
                     )
@@ -487,7 +431,8 @@ fun PersonalizationScreen(
 }
 
 private enum class LedgerPreferencePage(val title: String) {
-    HOME("个性化"), INPUT("录入与识别"), DISPLAY("账单显示"), ANALYSIS("分析与标签")
+    HOME("个性化"), INPUT("录入与识别"), DISPLAY("账单显示"), ANALYSIS("分析与标签"),
+    CLIPBOARD("自动识别提示栏")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -497,22 +442,19 @@ private fun LedgerPreferenceSectionScreen(
     preferences: AppPreferences,
     onBack: () -> Unit,
     onChanged: (AppPreferences) -> Unit,
-    onRequestHideMarkers: () -> Unit
+    onRequestHideMarkers: () -> Unit,
+    onOpenClipboardSettings: () -> Unit
 ) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                title = { Text(page.title, fontWeight = FontWeight.Bold) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
-            )
+            SettingsTopBar(page.title, onBack)
         }
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
-            contentPadding = ledgerPagePadding(top = 12.dp, bottom = 12.dp) + padding,
+            contentPadding = ledgerPagePadding(bottom = 12.dp) + padding,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -520,15 +462,21 @@ private fun LedgerPreferenceSectionScreen(
                     when (page) {
                         LedgerPreferencePage.HOME -> Unit
                         LedgerPreferencePage.INPUT -> {
-                            ToggleSetting(Icons.Rounded.TouchApp, "记账触感", "保存成功时轻轻震动", preferences.hapticsEnabled) {
-                                onChanged(preferences.copy(hapticsEnabled = it))
-                            }
-                            SettingsDivider()
                             ToggleSetting(Icons.Rounded.History, "最近常记", "收进小账本时显示最近常用账目", preferences.showRecentFrequent) {
                                 onChanged(preferences.copy(showRecentFrequent = it))
                             }
                             SettingsDivider()
-                            ToggleSetting(Icons.Rounded.ContentPaste, "自动识别提示栏", "打开应用时识别剪贴板里的短账单", preferences.autoClipboardRecognition) {
+                            val recognitionEnabled = preferences.autoClipboardRecognition
+                            ToggleSetting(
+                                Icons.Rounded.ContentPaste,
+                                "自动识别提示栏",
+                                if (recognitionEnabled) "轻触设置笔数、日期和分隔符" else "打开应用时识别剪贴板里的账单",
+                                recognitionEnabled,
+                                modifier = if (recognitionEnabled) Modifier.subpageOrigin(
+                                    LedgerPreferencePage.CLIPBOARD, MaterialTheme.colorScheme.surface
+                                ) else Modifier,
+                                onOpenOptions = onOpenClipboardSettings.takeIf { recognitionEnabled }
+                            ) {
                                 onChanged(preferences.copy(autoClipboardRecognition = it))
                             }
                             SettingsDivider()
@@ -556,22 +504,122 @@ private fun LedgerPreferenceSectionScreen(
                                 onChanged(preferences.copy(recent30DaysAnalysisEnabled = it))
                             }
                             SettingsDivider()
-                            ToggleSetting(Icons.AutoMirrored.Rounded.MergeType, "多标签", "可选择多个二级标签后统一保存", preferences.multiTagSelectionEnabled) {
+                            ToggleSetting(Icons.AutoMirrored.Rounded.MergeType, "多标签", "自动保存匹配的二级标签，关闭后随机选一个", preferences.multiTagSelectionEnabled) {
                                 onChanged(preferences.copy(multiTagSelectionEnabled = it))
                             }
-                            SettingsDivider()
-                            ToggleSetting(Icons.Rounded.CalendarMonth, "跳转每日账目", "允许从分析记录直达对应日期", preferences.jumpToDailyLedger) {
-                                onChanged(preferences.copy(jumpToDailyLedger = it))
-                            }
-                            SettingsDivider()
-                            ToggleSetting(Icons.AutoMirrored.Rounded.MergeType, "合并支出相似关键词", "合并 API、炒饭、面食等相似项目", preferences.mergeSimilarExpenseKeywords) {
-                                onChanged(preferences.copy(mergeSimilarExpenseKeywords = it))
-                            }
                         }
+                        LedgerPreferencePage.CLIPBOARD -> ClipboardRecognitionOptions(preferences, onChanged)
                     }
                 }
             }
         }
+    }
+}
+
+private enum class ClipboardRecognitionOption { LIMIT, SEPARATORS }
+
+@Composable
+private fun ClipboardRecognitionOptions(preferences: AppPreferences, onChanged: (AppPreferences) -> Unit) {
+    var editing by rememberSaveable { mutableStateOf<ClipboardRecognitionOption?>(null) }
+    ToggleSetting(
+        Icons.Rounded.EditCalendar,
+        "识别标注日期",
+        "把写有日期的账单记到对应日期",
+        preferences.clipboardUseEntryDates
+    ) { onChanged(preferences.copy(clipboardUseEntryDates = it)) }
+    SettingsDivider()
+    ToggleSetting(
+        Icons.Rounded.ContentPaste,
+        "不限笔数",
+        "识别剪贴板中的全部账单",
+        preferences.clipboardEntryLimit == null
+    ) { onChanged(preferences.withClipboardUnlimited(it)) }
+    val currentLimit = preferences.clipboardEntryLimit
+    if (currentLimit != null) {
+        SettingsDivider()
+        SettingsRow(
+            Icons.Rounded.TextFields,
+            "账单笔数上限",
+            "最多 $currentLimit 笔，超过时不提示"
+        ) { editing = ClipboardRecognitionOption.LIMIT }
+    }
+    SettingsDivider()
+    SettingsRow(
+        Icons.AutoMirrored.Rounded.MergeType, "账单分隔符",
+        listOf("换行").plus(preferences.clipboardSeparators.map(Char::toString)).joinToString("、")
+    ) { editing = ClipboardRecognitionOption.SEPARATORS }
+
+    when (editing) {
+        ClipboardRecognitionOption.LIMIT -> if (currentLimit != null) {
+            var draft by rememberSaveable(currentLimit) { mutableStateOf(currentLimit.toString()) }
+            val limit = draft.toIntOrNull()?.takeIf { it > 0 }
+            GlassAlertDialog(
+                onDismissRequest = { editing = null },
+                title = { Text("账单笔数上限") },
+                text = {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it.filter { digit -> digit in '0'..'9' }.take(10) },
+                        label = { Text("最多识别笔数") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = LedgerControlShape,
+                        colors = glassDialogFieldColors(),
+                        isError = draft.isNotEmpty() && limit == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = limit != null,
+                        onClick = {
+                            if (limit != null) {
+                                onChanged(preferences.copy(clipboardEntryLimit = limit, clipboardLastFiniteLimit = limit))
+                            }
+                            editing = null
+                        }
+                    ) { Text("保存") }
+                },
+                dismissButton = { TextButton(onClick = { editing = null }) { Text("取消") } }
+            )
+        }
+        ClipboardRecognitionOption.SEPARATORS -> {
+            var draft by rememberSaveable { mutableStateOf(preferences.clipboardSeparators) }
+            val valid = draft.all { it.isWhitespace() || isClipboardSeparator(it) }
+            GlassAlertDialog(
+                onDismissRequest = { editing = null },
+                title = { Text("账单分隔符") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("换行始终分隔账单。可填写 +、；、| 等符号，留空则只按换行分隔。")
+                        OutlinedTextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            label = { Text("额外分隔符") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            shape = LedgerControlShape,
+                            colors = glassDialogFieldColors(),
+                            isError = !valid,
+                            supportingText = if (valid) null else {
+                                { Text("请使用符号，保留小数点和日期分隔符。") }
+                            }
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = valid,
+                        onClick = {
+                            onChanged(preferences.copy(clipboardSeparators = normalizeClipboardSeparators(draft)))
+                            editing = null
+                        }
+                    ) { Text("保存") }
+                },
+                dismissButton = { TextButton(onClick = { editing = null }) { Text("取消") } }
+            )
+        }
+        null -> Unit
     }
 }
 
@@ -619,6 +667,7 @@ private fun ThemeColorDot(
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
 private fun PreferenceSlider(
+    label: String,
     value: Float,
     onValueChanged: (Float) -> Unit
 ) {
@@ -627,144 +676,102 @@ private fun PreferenceSlider(
     } else {
         50f
     }
-    Surface(
-        modifier = Modifier.fillMaxWidth().ledgerModuleShadow(MaterialTheme.shapes.large),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface
-    ) {
-        Column(Modifier.padding(horizontal = 15.dp, vertical = 11.dp)) {
-            Box(Modifier.fillMaxWidth().height(42.dp)) {
-                val inactive = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
-                val active = MaterialTheme.colorScheme.primary.copy(alpha = 0.58f)
-                Canvas(Modifier.matchParentSize().padding(horizontal = 10.dp)) {
-                    val trackHeight = 9.dp.toPx()
-                    val left = 0f
-                    val right = size.width
-                    val top = (size.height - trackHeight) / 2f
-                    val fraction = (safeValue / MAX_SIZE_PERCENT).coerceIn(0f, 1f)
-                    drawRoundRect(
-                        color = inactive,
-                        topLeft = Offset(left, top),
-                        size = Size(right - left, trackHeight),
-                        cornerRadius = CornerRadius(trackHeight / 2f)
-                    )
-                    drawRoundRect(
-                        color = active,
-                        topLeft = Offset(left, top),
-                        size = Size((right - left) * fraction, trackHeight),
-                        cornerRadius = CornerRadius(trackHeight / 2f)
-                    )
-                }
-                Slider(
-                    value = safeValue,
-                    onValueChange = { onValueChanged(it.coerceIn(MIN_SIZE_PERCENT, MAX_SIZE_PERCENT)) },
-                    valueRange = MIN_SIZE_PERCENT..MAX_SIZE_PERCENT,
-                    steps = 0,
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = Color.Transparent,
-                        inactiveTrackColor = Color.Transparent,
-                        activeTickColor = Color.Transparent,
-                        inactiveTickColor = Color.Transparent
-                    ),
-                    thumb = {
-                        Surface(
-                            modifier = Modifier.size(width = 9.dp, height = 25.dp),
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.86f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)),
-                            shadowElevation = 2.dp
-                        ) {}
-                    },
-                    track = { Box(Modifier.fillMaxWidth().height(9.dp)) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Text("${safeValue.roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Box(Modifier.fillMaxWidth().height(42.dp)) {
+            val inactive = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
+            val active = MaterialTheme.colorScheme.primary.copy(alpha = 0.58f)
+            Canvas(Modifier.matchParentSize().padding(horizontal = 10.dp)) {
+                val trackHeight = 9.dp.toPx()
+                val left = 0f
+                val right = size.width
+                val top = (size.height - trackHeight) / 2f
+                val fraction = (safeValue / MAX_SIZE_PERCENT).coerceIn(0f, 1f)
+                drawRoundRect(
+                    color = inactive,
+                    topLeft = Offset(left, top),
+                    size = Size(right - left, trackHeight),
+                    cornerRadius = CornerRadius(trackHeight / 2f)
+                )
+                drawRoundRect(
+                    color = active,
+                    topLeft = Offset(left, top),
+                    size = Size((right - left) * fraction, trackHeight),
+                    cornerRadius = CornerRadius(trackHeight / 2f)
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("小", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    "${safeValue.roundToInt()}%",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text("大", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            Slider(
+                value = safeValue,
+                onValueChange = { onValueChanged(it.coerceIn(MIN_SIZE_PERCENT, MAX_SIZE_PERCENT)) },
+                valueRange = MIN_SIZE_PERCENT..MAX_SIZE_PERCENT,
+                steps = 0,
+                colors = SliderDefaults.colors(
+                    thumbColor = MaterialTheme.colorScheme.primary,
+                    activeTrackColor = Color.Transparent,
+                    inactiveTrackColor = Color.Transparent,
+                    activeTickColor = Color.Transparent,
+                    inactiveTickColor = Color.Transparent
+                ),
+                thumb = {
+                    Surface(
+                        modifier = Modifier.size(width = 9.dp, height = 25.dp),
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.86f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)),
+                        shadowElevation = 0.dp
+                    ) {}
+                },
+                track = { Box(Modifier.fillMaxWidth().height(9.dp)) }
+            )
         }
     }
 }
 
 @Composable
-private fun FontStyleOption(
+private fun StyleOption(
     title: String,
-    description: String,
-    preview: String? = null,
-    fontFamily: FontFamily,
+    subtitle: String?,
     selected: Boolean,
-    enabled: Boolean = true,
+    fontFamily: FontFamily? = null,
     actionLabel: String? = null,
-    actionEnabled: Boolean = true,
     onAction: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
-    val optionShape = MaterialTheme.shapes.medium
+    val shape = MaterialTheme.shapes.medium
+    val selection = if (actionLabel == null) {
+        Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+    } else Modifier
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(optionShape)
-            .clickable(enabled = enabled, onClick = onClick),
-        shape = optionShape,
+        modifier = Modifier.fillMaxWidth().clip(shape).then(selection),
+        shape = shape,
         color = if (selected) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceContainer,
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp
+        else MaterialTheme.colorScheme.surfaceContainer
     ) {
-        Column(Modifier.padding(horizontal = 13.dp, vertical = 9.dp)) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        Row(
+            modifier = Modifier.heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, fontWeight = FontWeight.Bold, fontFamily = fontFamily)
-                if (actionLabel != null) {
-                    Surface(
-                        modifier = Modifier.clickable(
-                            enabled = actionEnabled && onAction != null,
-                            onClick = { onAction?.invoke() }
-                        ),
-                        shape = LedgerControlShape,
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f)
-                    ) {
-                        Text(
-                            actionLabel,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary.copy(
-                                alpha = if (actionEnabled) 0.82f else 0.58f
-                            )
-                        )
-                    }
-                } else if (selected) {
-                    Text("已选择", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                if (subtitle != null) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = fontFamily,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
-            Text(
-                description,
-                modifier = Modifier.padding(top = 2.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            preview?.let {
-                Text(
-                    it,
-                    modifier = Modifier.padding(top = 5.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = fontFamily,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+            if (actionLabel != null) {
+                TextButton(enabled = onAction != null, onClick = { onAction?.invoke() }) {
+                    Text(actionLabel)
+                }
+            } else if (selected) {
+                Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             }
         }
     }
@@ -777,21 +784,14 @@ private fun ToggleSetting(
     subtitle: String,
     checked: Boolean,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    onOpenOptions: (() -> Unit)? = null,
     onChecked: (Boolean) -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .alpha(if (enabled) 1f else 0.78f)
-            .clickable(enabled = enabled) { onChecked(!checked) }
-            .padding(horizontal = 15.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically
+    SettingsRowContent(
+        icon, title, subtitle, modifier, enabled = enabled,
+        onClick = { onOpenOptions?.invoke() ?: onChecked(!checked) }
     ) {
-        SettingsIcon(icon)
-        Column(Modifier.weight(1f).padding(horizontal = 11.dp)) {
-            Text(title, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
         Switch(checked = checked, enabled = enabled, onCheckedChange = onChecked)
     }
 }

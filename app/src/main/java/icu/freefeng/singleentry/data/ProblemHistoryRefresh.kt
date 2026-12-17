@@ -5,7 +5,8 @@ import org.json.JSONObject
 
 data class ProblemHistoryRefreshResult(
     val records: List<ProblemFeedbackHistory>,
-    val failedRemoteNames: Set<String>
+    val failedRemoteNames: Set<String>,
+    val serviceUnavailable: Boolean = false
 )
 
 /** No missing/unknown remote status is allowed to silently downgrade a completed local record. */
@@ -48,7 +49,12 @@ internal fun refreshProblemRecords(
     remove: (String) -> Unit = {}
 ): ProblemHistoryRefreshResult {
     val failed = mutableSetOf<String>()
+    var unavailable = false
     val refreshed = records.mapNotNull { local ->
+        if (unavailable) {
+            failed += local.remoteName
+            return@mapNotNull local
+        }
         try {
             val merged = mergeRemoteProblem(local, read(local.remoteName))
             if (merged.status == ProblemFeedbackStatus.DELETED) {
@@ -60,12 +66,14 @@ internal fun refreshProblemRecords(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            // Don't repeat a connection timeout for every cached record.
+            unavailable = error is CloudUnavailableException
             failed += local.remoteName
             local
         }
     }
-    return ProblemHistoryRefreshResult(refreshed.sortedByDescending { it.createdAt }, failed)
+    return ProblemHistoryRefreshResult(refreshed.sortedByDescending { it.createdAt }, failed, unavailable)
 }
 
 internal fun JSONObject.replaceProblemIssueTexts(issues: List<ProblemHistoryIssue>) {

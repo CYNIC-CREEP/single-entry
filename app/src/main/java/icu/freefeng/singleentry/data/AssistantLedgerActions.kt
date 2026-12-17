@@ -37,6 +37,7 @@ internal fun assistantLedgerAction(question: String): AssistantLedgerAction? {
         return AssistantLedgerAction.Feedback(text, draft)
     }
     if (readOnlyChangeRequest.containsMatchIn(compact) || pastChange.containsMatchIn(compact)) return null
+    if (Regex("一键|批量|所有账|全部账|这些账|这几笔|多笔|整个账本|重新识别").containsMatchIn(compact)) return null
     val separator = changeDestination.find(compact)
     val explicitRecordChange = separator != null && changeLead.containsMatchIn(compact)
     if (!changeTag.containsMatchIn(compact) && !explicitRecordChange) return null

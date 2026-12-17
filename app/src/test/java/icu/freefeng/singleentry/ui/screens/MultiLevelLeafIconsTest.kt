@@ -1,12 +1,27 @@
 package icu.freefeng.singleentry.ui.screens
 
 import icu.freefeng.singleentry.data.allMultiExpenseItems
+import icu.freefeng.singleentry.data.classifyMultiExpenseLeaves
 import icu.freefeng.singleentry.data.MultiExpenseItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MultiLevelLeafIconsTest {
+    @Test fun specificFoodAndCookwareTitlesUseTheirOwnIllustrations() {
+        mapOf(
+            "瓦味鸡爪" to "snack_packaged_claw",
+            "佤味鸡翅尖" to "snack_packaged_wing",
+            "泡椒凤爪" to "snack_chicken_feet",
+            "铁锅" to "home_item_pan",
+            "盐" to "grocery_salt"
+        ).forEach { (title, expected) ->
+            val id = classifyMultiExpenseLeaves(title).single()
+            assertEquals(title, expected, multiLeafIconKindFor(allMultiExpenseItems.single { it.id == id }))
+            assertTrue(expected in illustratedCategoryMarkerKinds)
+        }
+    }
+
     @Test fun betaTwelveLeavesUseDistinctObjectDrawings() {
         val addedKinds = allMultiExpenseItems.mapNotNull(::latestLeafIconKind)
         assertEquals(16, addedKinds.size)
@@ -54,7 +69,7 @@ class MultiLevelLeafIconsTest {
 
     @Test
     fun healthcareHouseholdAppliancesAndGroceryLeavesUseTheirOwnColoredArt() {
-        val expected = mapOf("health" to 29, "home_daily" to 86, "appliances" to 45, "groceries" to 87)
+        val expected = mapOf("health" to 30, "home_daily" to 86, "appliances" to 46, "groceries" to 89)
         val art = healthIllustrations + homeIllustrations + applianceIllustrations + groceryIllustrations +
             specificIllustrations + savorySnackIllustrations + sweetSnackIllustrations + coverageIllustrations +
             goodsAuditIllustrations + serviceIllustrations
@@ -68,7 +83,9 @@ class MultiLevelLeafIconsTest {
         }
         assertEquals("grocery_rice_noodle_bowl", multiLeafIconKindFor(item("groceries", "米线")))
         assertEquals("grocery_rice_vermicelli", multiLeafIconKindFor(item("groceries", "米粉")))
+        assertEquals("appliance_item_electric_blanket", multiLeafIconKindFor(item("appliances", "电热毯")))
         assertEquals("health_medicine", multiLeafIconKindFor(MultiExpenseItem("health", "感冒药")))
+        assertEquals("health_eye", multiLeafIconKindFor(item("health", "眼药水")))
         assertTrue(illustratedCategoryMarkerKinds.containsAll(listOf("health_group", "home_group", "appliance_group", "grocery_group")))
     }
 
@@ -184,7 +201,7 @@ class MultiLevelLeafIconsTest {
     fun everyFreshProduceUsesItsOwnIllustratedSubject() {
         val kinds = allMultiExpenseItems.filter { it.groupId == "fresh" }.map(::multiLeafIconKindFor)
 
-        assertEquals(84, kinds.size)
+        assertEquals(89, kinds.size)
         assertEquals(kinds.size, kinds.toSet().size)
         assertTrue(kinds.all { it in freshIllustrations || it in goodsAuditIllustrations })
         assertTrue("fresh_group" in illustratedCategoryMarkerKinds)

@@ -154,10 +154,14 @@ class LedgerAssistantQuestionFactsTest {
     @Test fun datesUseLocalTimeAndMonthBudgetsRemainIndependent() {
         val entries = listOf(LedgerEntry(1, "跨月", 1, timestamp =
             InstantForTest("2026-09-30T17:00:00Z")))
-        val data = json(facts(entries, AppPreferences(monthlyBudgetByMonth = mapOf("2026-10" to 123.45))))
+        val data = json(facts(entries, AppPreferences(
+            monthlyBudgetByMonth = mapOf("2026-10" to 123.45),
+            monthlyIncomeTargetByMonth = mapOf("2026-10" to 0.29)
+        )))
         val month = rows(data.getJSONArray("全部月份")).single()
         assertEquals("2026-10", month.getString("月份"))
         assertEquals("123.45", month.getString("支出预算"))
+        assertEquals("0.29", month.getString("收入目标"))
         assertEquals("2026-10-01", data.getString("首笔日期"))
     }
 

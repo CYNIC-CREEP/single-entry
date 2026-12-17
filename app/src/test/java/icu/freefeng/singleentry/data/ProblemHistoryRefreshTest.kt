@@ -9,6 +9,18 @@ class ProblemHistoryRefreshTest {
     private fun record(id: String = "one", status: ProblemFeedbackStatus = ProblemFeedbackStatus.PENDING) =
         ProblemFeedbackHistory(id, "$id.json", 100, "1.3.9", status, listOf(ProblemHistoryIssue(1, "原始反馈")))
 
+    @Test fun oneOutagePreservesAllCachedRecordsWithoutWaitingForEveryTimeout() {
+        val local = listOf(record("one"), record("two", ProblemFeedbackStatus.COMPLETED))
+        var calls = 0
+        val result = refreshProblemRecords(local,
+            read = { calls++; throw CloudUnavailableException() },
+            save = { fail("offline refresh must not overwrite local feedback") })
+        assertEquals(1, calls)
+        assertTrue(result.serviceUnavailable)
+        assertEquals(local, result.records)
+        assertEquals(setOf("one.json", "two.json"), result.failedRemoteNames)
+    }
+
     @Test fun completedCloudStatusReplacesPendingAndRetainsText() {
         val result = mergeRemoteProblem(record(), JSONObject("""{"uploadId":"one","status":"completed"}"""))
         assertEquals(ProblemFeedbackStatus.COMPLETED, result.status)

@@ -103,7 +103,9 @@ internal fun ProblemFeedbackHistoryPage(onBack: () -> Unit) {
                 }
                 failedNames = result.failedRemoteNames
                 synchronized = true
-                if (failedNames.isNotEmpty()) {
+                if (result.serviceUnavailable) {
+                    showMessage("当前功能暂停开放，已显示本机反馈记录。")
+                } else if (failedNames.isNotEmpty()) {
                     showMessage("${failedNames.size} 条反馈暂未同步，已显示本地缓存")
                 } else if (manual) {
                     showMessage("已刷新反馈状态")

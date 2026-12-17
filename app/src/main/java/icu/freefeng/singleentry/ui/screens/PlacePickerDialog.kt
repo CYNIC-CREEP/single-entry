@@ -42,6 +42,7 @@ import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.data.Place
 import icu.freefeng.singleentry.data.PlaceKind
 import icu.freefeng.singleentry.data.canonicalPlaceKey
+import icu.freefeng.singleentry.data.canonicalPlaceAliases
 import icu.freefeng.singleentry.ui.GlassDialogWindowEffect
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.ui.glassDialogContainerColor
@@ -55,6 +56,7 @@ fun PlacePickerDialog(
     places: List<Place>,
     selected: Place?,
     onDismiss: () -> Unit,
+    onAddPlace: () -> Unit,
     onSelected: (Place?) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
@@ -62,9 +64,14 @@ fun PlacePickerDialog(
     // The places snapshot is part of the key, so a newly persisted custom place
     // is reflected immediately without re-sorting the full list on every frame.
     val filtered = remember(places, query, kind) {
+        val term = query.trim()
         places.asSequence()
             .filter { kind == null || it.kind == kind }
-            .filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }
+            .filter { place ->
+                term.isBlank() || place.name.contains(term, ignoreCase = true) ||
+                    place.aliases.any { it.contains(term, ignoreCase = true) } ||
+                    canonicalPlaceAliases(place.name, place.kind).any { it.contains(term, ignoreCase = true) }
+            }
             .distinctBy { canonicalPlaceKey(it.name, it.kind) }
             .sortedWith(compareBy<Place>({ PlaceAlphabet.initial(it.name) }, { it.name.lowercase() }))
             .toList()
@@ -122,13 +129,8 @@ fun PlacePickerDialog(
                     LocationFilter("超市", kind == PlaceKind.SUPERMARKET) { kind = PlaceKind.SUPERMARKET }
                     LocationFilter("烘焙", kind == PlaceKind.BAKERY) { kind = PlaceKind.BAKERY }
                 }
-                Surface(
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, end = 8.dp).clickable { onSelected(null) },
-                    shape = LedgerControlShape,
-                    color = if (selected == null) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.46f)
-                ) {
-                    Text("不标注地点", Modifier.padding(horizontal = 14.dp, vertical = 10.dp), fontWeight = FontWeight.SemiBold)
-                }
+                PlacePickerAction("不标注地点", selected = selected == null) { onSelected(null) }
+                PlacePickerAction("添加到常去地点", onClick = onAddPlace)
                 Box(Modifier.fillMaxSize().padding(top = 6.dp)) {
                     if (filtered.isEmpty()) {
                         Box(Modifier.fillMaxSize().padding(end = 30.dp), contentAlignment = Alignment.Center) {
@@ -182,6 +184,19 @@ fun PlacePickerDialog(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PlacePickerAction(text: String, selected: Boolean = false, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, end = 8.dp),
+        shape = LedgerControlShape,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.46f)
+    ) {
+        Text(text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), fontWeight = FontWeight.SemiBold)
     }
 }
 

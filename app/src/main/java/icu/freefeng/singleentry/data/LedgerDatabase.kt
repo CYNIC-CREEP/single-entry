@@ -150,6 +150,77 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
         deleteEntries(setOf(id))
     }
 
+    internal fun insertNewEntries(entries: List<LedgerEntry>) {
+        require(entries.all { it.id == 0L })
+        writableDatabase.transaction {
+            entries.forEach { saveEntry(it) }
+        }
+    }
+
+    internal fun importSharedEntries(incoming: List<LedgerEntry>, checkActive: () -> Unit): SharedImportPlan =
+        writableDatabase.transaction {
+            checkActive()
+            val plan = EntryDuplicateDetector.planSharedImport(allEntries(), incoming)
+            plan.entries.forEach {
+                checkActive()
+                saveEntry(it)
+            }
+            checkActive()
+            plan
+        }
+
+    /** Compare and save on the same SQLite transaction so a concurrent edit cannot be overwritten. */
+    internal fun applyExpenseTagSync(
+        updates: List<LedgerEntry>,
+        previewSources: Map<Long, LedgerEntry>,
+        isProtected: (LedgerEntry, LedgerEntry) -> Boolean,
+        onProgress: (Int) -> Unit,
+    ): Int = writableDatabase.transaction {
+        val current = allEntries().associateBy(LedgerEntry::id)
+        var applied = 0
+        updates.forEachIndexed { index, proposed ->
+            val saved = current[proposed.id]
+            if (saved != null && saved.type == EntryType.EXPENSE && saved == previewSources[proposed.id] &&
+                !isProtected(saved, proposed)
+            ) {
+                val values = ContentValues().apply {
+                    put("category", proposed.category)
+                    put("multi_level_category", proposed.multiLevelCategory)
+                    put("multi_level_categories", encodeMultiCategories(proposed.multiLevelCategories))
+                }
+                check(update("ledger_entries", values, "id = ?", arrayOf(proposed.id.toString())) == 1)
+                applied++
+            }
+            // Throwing on cancellation here rolls back every update in the batch.
+            onProgress(index + 1)
+        }
+        applied
+    }
+
+    internal fun applyPlaceRecognition(
+        proposals: List<PlaceRecognitionProposal>,
+        isManual: (Long) -> Boolean,
+        onProgress: (Int) -> Unit,
+    ): Int = writableDatabase.transaction {
+        val current = allEntries().associateBy(LedgerEntry::id)
+        val placeNames = allPlaces().associate { it.id to it.name }
+        var applied = 0
+        proposals.forEachIndexed { index, proposal ->
+            val id = proposal.source.id
+            if (proposal.canApplyTo(current[id], placeNames, isManual)) {
+                val values = ContentValues().apply {
+                    put("place_id", proposal.place.id)
+                    put("place_name", proposal.place.name)
+                }
+                check(update("ledger_entries", values, "id = ?", arrayOf(id.toString())) == 1)
+                applied++
+            }
+            // The caller checks cancellation here, inside the transaction, even for skipped rows.
+            onProgress(index + 1)
+        }
+        applied
+    }
+
     fun deleteEntries(ids: Set<Long>) {
         if (ids.isEmpty()) return
         val entries = allEntries().filter { it.id in ids }
@@ -293,9 +364,11 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
         }
     }
 
-    fun clearEntries() {
-        writableDatabase.delete("ledger_entries", null, null)
-    }
+    // UI lists are populated asynchronously. Read both tables together even during startup.
+    internal fun backupSnapshot(preferences: AppPreferences): BackupData =
+        writableDatabase.transaction(exclusive = false) {
+            BackupData(allEntries(), allPlaces(), preferences)
+        }
 
     fun replaceAll(entries: List<LedgerEntry>, places: List<Place>) {
         val database = writableDatabase

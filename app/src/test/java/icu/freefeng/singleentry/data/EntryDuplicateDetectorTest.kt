@@ -1,9 +1,29 @@
 package icu.freefeng.singleentry.data
 
+import java.time.Instant
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class EntryDuplicateDetectorTest {
+    @Test
+    fun sharedImportPreservesDailyNotesAndCountsConflictsSeparatelyFromDuplicates() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val existing = LedgerEntry(
+            id = 8L, title = "原备注", type = EntryType.NOTE, amountCents = 0,
+            timestamp = Instant.parse("2026-12-17T15:58:00Z").toEpochMilli()
+        )
+        val conflict = existing.copy(id = 0L, title = "另一条备注", timestamp = existing.timestamp + 60_000L)
+        val tomorrow = conflict.copy(timestamp = existing.timestamp + 120_000L)
+        val expense = LedgerEntry(id = 8L, title = "早餐", amountCents = 500L, timestamp = existing.timestamp)
+        val incoming = listOf(existing.copy(id = 0L), conflict, tomorrow, tomorrow.copy(title = "同日另一条"), expense, expense)
+        val plan = EntryDuplicateDetector.planSharedImport(listOf(existing), incoming, zone)
+        assertEquals(listOf(tomorrow, expense.copy(id = 0L)), plan.entries)
+        assertEquals(2, plan.duplicates)
+        assertEquals(2, plan.noteConflicts)
+        assertEquals(incoming.size, plan.duplicates + plan.noteConflicts + plan.entries.size)
+    }
+
     @Test
     fun sharedImportSkipsExistingAndRepeatedIncomingEntries() {
         val existing = LedgerEntry(title = "午饭", amountCents = 1800, timestamp = 1_720_000_000_000)

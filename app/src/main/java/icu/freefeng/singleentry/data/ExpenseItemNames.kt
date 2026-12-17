@@ -20,9 +20,19 @@ private val portableCharging = Regex("(?:手机|平板|手表|耳机|充电宝)�
 internal fun String.withoutNonVehicleCharging(): String =
     replace(chargingHardware, " ").replace(portableCharging, " ")
 
-internal val conventionalPotNames = listOf("煎锅", "平底锅", "不粘锅", "蒸锅", "砂锅", "珐琅锅", "奶锅", "煎蛋锅", "铸铁锅")
+internal val conventionalPotNames = listOf(
+    "煎锅", "平底锅", "不粘锅", "蒸锅", "砂锅", "珐琅锅", "奶锅", "煎蛋锅",
+    "铁锅", "铸铁锅", "生铁锅", "熟铁锅", "精铁锅", "不锈钢锅", "陶瓷锅", "搪瓷锅", "铝锅"
+)
 internal val cookwareNames = listOf("锅具", "炊具套装", "厨房炊具", "锅铲套装", "烹饪工具套装", "锅夹", "隔热锅垫")
-internal val preparedPotDishes = listOf("砂锅米线", "砂锅米粉", "砂锅面", "砂锅粥", "砂锅饭", "砂锅焖饭", "砂锅粉")
+internal val preparedPotDishes = listOf(
+    "砂锅米线", "砂锅米粉", "砂锅面", "砂锅粥", "砂锅饭", "砂锅焖饭", "砂锅粉",
+    "铁锅炖", "铁锅焖", "铁锅炒饭", "铁锅烧", "铁锅烙饼"
+)
+
+internal val cookingSaltNames = listOf("食用盐", "加碘盐", "无碘盐", "低钠盐", "碘盐", "精制盐", "精盐", "细盐", "粗盐", "井盐", "岩盐")
+private val standaloneSalt = Regex("""(?:^|[\s，,、;；+＋和与及]|买了?|购入|购买|一包|一袋|一罐)海?盐(?=$|[\s，,、;；+＋和与及\d¥￥]|[一二两三四五六七八九十]+[包袋罐])""")
+internal fun String.containsStandaloneSalt(): Boolean = standaloneSalt.containsMatchIn(this)
 internal val namedSpatulas = listOf("锅铲", "炒菜铲", "硅胶铲", "饭铲")
 
 private val barePotPurchase = Regex("^(?:(?:买(?:了)?|购买)\\s*)?锅$")
@@ -30,6 +40,7 @@ internal fun String.isBarePotPurchase(): Boolean = barePotPurchase.matches(trim(
 
 internal val hairDryerNames = listOf("电吹风", "吹风筒", "电吹风筒")
 internal val electricKettleNames = listOf("烧水壶", "电水壶", "电热水壶", "电热壶", "烧水电壶")
+internal val electricBlanketNames = listOf("电热毯", "电暖毯", "电褥子", "电热褥", "电热被", "电加热毯")
 internal val bedDeskNames = listOf(
     "床上笔记本电脑桌", "床上折叠电脑桌", "床上电脑桌", "床上折叠桌", "床上小桌", "床上学习桌",
     "床上写字桌", "床上书桌", "床上餐桌", "床用小桌", "床上桌"

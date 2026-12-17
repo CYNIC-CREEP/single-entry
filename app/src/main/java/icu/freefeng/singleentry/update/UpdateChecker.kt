@@ -11,6 +11,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.IOException
 import java.net.URI
 
 private val stableUpdateVersionPattern = Regex("""\d+\.\d+\.\d+""")
@@ -126,8 +127,16 @@ private fun fetchBaidu(transport: CloudSubmissionTransport, currentVersionCode: 
     return UpdateInfo(versionCode, versionName, apkUrl, manifest.updateNotes(), manifest.optString("publishedAt", ""))
 }
 
-private fun fetchGitHub(transport: CloudSubmissionTransport): UpdateInfo {
-    val release = transport.getJson(GITHUB_RELEASE_API, mapOf("Accept" to "application/vnd.github+json"))
+private fun fetchGitHub(transport: CloudSubmissionTransport): UpdateInfo? {
+    // GitHub is the last public source. Network blocks should finish the manual check quietly.
+    // A previously confirmed but unavailable newer APK still wins over this result.
+    val reply = try {
+        transport.execute("GET", GITHUB_RELEASE_API, mapOf("Accept" to "application/vnd.github+json"), null)
+    } catch (_: IOException) {
+        return null
+    }
+    if (reply.httpCode !in 200..299) return null
+    val release = JSONObject(reply.body)
     require(!release.optBoolean("draft") && !release.optBoolean("prerelease"))
     val tag = release.getString("tag_name")
     val versionName = tag.removePrefix("v")

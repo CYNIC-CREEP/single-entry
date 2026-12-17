@@ -8,7 +8,6 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,10 +20,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,8 +32,6 @@ import icu.freefeng.singleentry.ui.ledgerPagePadding
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.clickable
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,13 +51,11 @@ import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.ui.compactDayLabel
 import icu.freefeng.singleentry.ui.formatSignedMoney
-import icu.freefeng.singleentry.ui.ledgerModuleShadow
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RecycleBinScreen(
     entries: List<RecycleBinEntry>,
@@ -75,70 +68,43 @@ fun RecycleBinScreen(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = { Text("回收站", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
-                    }
-                },
-                actions = {
-                    TextButton(
-                        enabled = entries.isNotEmpty(),
-                        onClick = { showClearConfirm = true }
-                    ) {
-                        Text(
-                            "一键清空",
-                            color = if (entries.isNotEmpty()) MaterialTheme.colorScheme.primary.copy(alpha = 0.58f)
-                            else MaterialTheme.colorScheme.outline
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.background
-                )
-            )
+            SettingsTopBar("回收站", onBack) {
+                IconButton(enabled = entries.isNotEmpty(), onClick = { showClearConfirm = true }) {
+                    Icon(Icons.Rounded.DeleteSweep, contentDescription = "清空回收站")
+                }
+            }
         }
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
-            contentPadding = ledgerPagePadding(top = 4.dp, bottom = 120.dp) + padding,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = ledgerPagePadding(bottom = 120.dp) + padding,
+            verticalArrangement = Arrangement.spacedBy(SettingsGroupGap)
         ) {
             item {
-                Text(
-                    "删除的账目会在这里保留 24 小时，过期后自动清理。",
-                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            if (entries.isEmpty()) {
-                item {
-                    val shape = MaterialTheme.shapes.large
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .ledgerModuleShadow(shape),
-                        shape = shape,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                SettingsCard {
+                    Row(
+                        Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)
-                        ) {
-                            Text("回收站是空的", fontWeight = FontWeight.Bold)
-                            Text("误删的账目会暂时出现在这里", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SettingsIcon(Icons.Rounded.RestoreFromTrash)
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                if (entries.isEmpty()) "回收站是空的" else "向左滑动账目可恢复",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                "删除的账目会保留 24 小时，过期后自动清理。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
-            } else {
-                items(entries, key = { it.recycleId }) { item ->
-                    RecycleBinRow(item = item, onRestore = { onRestore(item.recycleId) })
-                }
+            }
+            items(entries, key = { it.recycleId }) { item ->
+                RecycleBinRow(item = item, onRestore = { onRestore(item.recycleId) })
             }
         }
     }
@@ -166,18 +132,13 @@ private fun RecycleBinRow(item: RecycleBinEntry, onRestore: () -> Unit) {
             (60f * 60f * 1000f)
     ).toInt()
     SwipeRestoreContainer(onRestore = onRestore) { foregroundModifier ->
-        val shape = MaterialTheme.shapes.medium
-        Card(
-            modifier = foregroundModifier.fillMaxWidth().ledgerModuleShadow(shape, strength = 0.68f),
-            shape = shape,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-        ) {
+        SettingsCard(modifier = foregroundModifier) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 CuteMarkerIcon(cuteMarkerKey(entry), Modifier.size(24.dp))
-                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                Column(Modifier.weight(1f).padding(start = 14.dp, end = 8.dp)) {
                     Text(entry.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Text(
                         "${compactDayLabel(entry.timestamp)} · 约 $hoursLeft 小时后清理",

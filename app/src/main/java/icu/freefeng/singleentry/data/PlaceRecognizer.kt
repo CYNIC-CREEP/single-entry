@@ -4,6 +4,17 @@ import java.util.Locale
 
 data class RecognizedPlace(val id: Long?, val name: String, val kind: PlaceKind? = null)
 
+/** Keep the exact preview source separate from the two place fields we can change. */
+internal data class PlaceRecognitionProposal(val source: LedgerEntry, val place: RecognizedPlace) {
+    fun canApplyTo(
+        saved: LedgerEntry?,
+        placeNames: Map<Long, String>,
+        isManual: (Long) -> Boolean,
+    ): Boolean = source.id > 0 && source.type == EntryType.EXPENSE && saved == source &&
+        source.placeId == null && source.placeName.isNullOrBlank() && !isManual(source.id) &&
+        place.name.isNotBlank() && (place.id == null || placeNames[place.id] == place.name)
+}
+
 /** Infers a place from a short expense title without overriding a manual choice. */
 object PlaceRecognizer {
     private val aliases = linkedMapOf(
@@ -26,6 +37,7 @@ object PlaceRecognizer {
         "大润发" to listOf("大润发", "rtmart", "rt-mart"),
         "沃尔玛" to listOf("沃尔玛", "walmart"),
         "永辉超市" to listOf("永辉超市", "永辉"),
+        "奥乐齐超市" to canonicalPlaceAliases("奥乐齐超市", PlaceKind.SUPERMARKET).toList(),
         "盒马鲜生" to listOf("盒马鲜生", "盒马")
     )
 

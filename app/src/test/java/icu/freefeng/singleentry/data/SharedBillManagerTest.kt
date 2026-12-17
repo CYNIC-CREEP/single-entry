@@ -3,9 +3,22 @@ package icu.freefeng.singleentry.data
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class SharedBillManagerTest {
+    @Test
+    fun sameNameWithAnotherValidPasswordCannotSelectADifferentShare() {
+        val name = "七月 账单"
+        val selectedId = SharedBillManager.shareIdForCredentials(name, "first-test")
+        val otherId = SharedBillManager.shareIdForCredentials(name, "second-test")
+        assertEquals(name, SharedBillManager.validate("  七月   账单 ", "first-test", selectedId))
+        assertEquals(name, SharedBillManager.validate(name, "second-test", otherId))
+        assertThrows(IllegalArgumentException::class.java) {
+            SharedBillManager.validate(name, "second-test", selectedId)
+        }
+    }
+
     @Test
     fun preservesSecondaryTagsAndAcceptsOlderSharesWithOnlyAPrimaryCategory() {
         val tags = listOf("multi:meals:炒饭", "multi:drinks:奶茶")

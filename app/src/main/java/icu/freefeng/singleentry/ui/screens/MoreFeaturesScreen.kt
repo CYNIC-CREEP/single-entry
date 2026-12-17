@@ -9,7 +9,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,11 +17,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Label
+import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.PinDrop
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -40,9 +38,9 @@ import icu.freefeng.singleentry.ui.plus
 import icu.freefeng.singleentry.ui.ledgerPagePadding
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +60,7 @@ import icu.freefeng.singleentry.ui.SubpageTransitionHost
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.DailyReminderManager
+import kotlinx.coroutines.delay
 
 private enum class MorePage { HOME, TAGS, REMINDER, ASSISTANT }
 
@@ -134,63 +133,47 @@ fun MoreFeaturesScreen(
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
                 containerColor = MaterialTheme.colorScheme.background,
-                topBar = {
-                    TopAppBar(
-                        title = { Text("更多功能", fontWeight = FontWeight.Bold) },
-                        navigationIcon = {
-                            IconButton(onClick = onBack) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.background,
-                            scrolledContainerColor = MaterialTheme.colorScheme.background
-                        )
-                    )
-                }
+                topBar = { SettingsTopBar("更多功能", onBack) }
             ) { padding ->
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
-                    contentPadding = ledgerPagePadding(top = 8.dp, bottom = 120.dp) + padding,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    contentPadding = ledgerPagePadding(bottom = 120.dp) + padding,
+                    verticalArrangement = Arrangement.spacedBy(SettingsGroupGap)
                 ) {
-                    item { SectionTitle("标签与地点") }
-                    item {
-                        SettingsCard {
-                            SettingsSubpageRow(MorePage.TAGS, Icons.Rounded.Label, "标签管理") {
-                                selectedPage = MorePage.TAGS
-                            }
-                            SettingsDivider()
-                            SettingsRow(Icons.Rounded.AutoFixHigh, "一键识别标签", "") {
-                                onPreview(MoreFeatureAction.RECOGNIZE_TAGS)
-                            }
-                            SettingsDivider()
-                            SettingsRow(Icons.Rounded.PinDrop, "一键识别店铺", "") {
-                                onPreview(MoreFeatureAction.RECOGNIZE_PLACES)
-                            }
-                            SettingsDivider()
-                            SettingsRow(Icons.Rounded.SyncAlt, "同步标签", "") {
-                                onPreview(MoreFeatureAction.SYNC_TAGS)
-                            }
-                            SettingsDivider()
-                            SettingsRow(Icons.Rounded.CloudUpload, "同步地点与标签到云端", "") {
-                                onPreview(MoreFeatureAction.SYNC_CLOUD)
-                            }
-                        }
-                    }
-                    item { SectionTitle("智能助手") }
                     item {
                         SettingsCard {
                             SettingsSubpageRow(MorePage.ASSISTANT, Icons.Rounded.AutoAwesome, "智能助手", "模型连接与本机配置", radius = LedgerPanelCorner) {
                                 selectedPage = MorePage.ASSISTANT
                             }
-                        }
-                    }
-                    item { SectionTitle("提醒") }
-                    item {
-                        SettingsCard {
+                            SettingsDivider()
                             SettingsSubpageRow(MorePage.REMINDER, Icons.Rounded.Notifications, "记账提醒", "每天在设定时间提醒记账", radius = LedgerPanelCorner) {
                                 selectedPage = MorePage.REMINDER
+                            }
+                        }
+                    }
+                    item {
+                        SettingsCard {
+                            SettingsSubpageRow(MorePage.TAGS, Icons.AutoMirrored.Rounded.Label, "标签管理") {
+                                selectedPage = MorePage.TAGS
+                            }
+                            SettingsDivider()
+                            SettingsRow(Icons.Rounded.AutoFixHigh, "一键识别标签") {
+                                onPreview(MoreFeatureAction.RECOGNIZE_TAGS)
+                            }
+                            SettingsDivider()
+                            SettingsRow(Icons.Rounded.PinDrop, "一键识别店铺") {
+                                onPreview(MoreFeatureAction.RECOGNIZE_PLACES)
+                            }
+                        }
+                    }
+                    item {
+                        SettingsCard {
+                            SettingsRow(Icons.Rounded.SyncAlt, "同步标签") {
+                                onPreview(MoreFeatureAction.SYNC_TAGS)
+                            }
+                            SettingsDivider()
+                            SettingsRow(Icons.Rounded.CloudUpload, "同步地点与标签到云端") {
+                                onPreview(MoreFeatureAction.SYNC_CLOUD)
                             }
                         }
                     }
@@ -199,7 +182,18 @@ fun MoreFeaturesScreen(
         }
     }
 
-    if (active) when (state) {
+    if (active) MoreFeatureDialogs(state, onConfirm, onDismissPreviewItem, onCancel, onDismissState)
+}
+
+@Composable
+internal fun MoreFeatureDialogs(
+    state: MoreFeatureState,
+    onConfirm: () -> Unit,
+    onDismissPreviewItem: (String) -> Unit,
+    onCancel: () -> Unit,
+    onDismissState: () -> Unit,
+) {
+    when (state) {
         MoreFeatureState.Idle -> Unit
         is MoreFeatureState.Preview -> MoreFeaturePreviewDialog(
             state = state,
@@ -220,6 +214,13 @@ private fun MoreFeaturePreviewDialog(
     onDismissItem: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val dismiss by rememberUpdatedState(onDismiss)
+    state.autoDismissMillis?.let { timeout ->
+        LaunchedEffect(state.action, timeout) {
+            delay(timeout)
+            dismiss()
+        }
+    }
     val title = when (state.action) {
         MoreFeatureAction.RECOGNIZE_TAGS -> "标签识别结果"
         MoreFeatureAction.RECOGNIZE_PLACES -> "店铺识别结果"
@@ -286,11 +287,15 @@ private fun MoreFeaturePreviewDialog(
                                         Text(item.title, fontWeight = FontWeight.SemiBold)
                                         Text(item.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    if (state.action == MoreFeatureAction.RECOGNIZE_TAGS || uploadDetails != null) {
+                                    if (state.action != MoreFeatureAction.RECOGNIZE_PLACES) {
                                         IconButton(onClick = { onDismissItem(item.key) }) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Close,
-                                                contentDescription = if (uploadDetails == null) "忽略这条识别结果" else "移除此项",
+                                                contentDescription = when (state.action) {
+                                                    MoreFeatureAction.SYNC_TAGS -> "忽略这条同步建议"
+                                                    MoreFeatureAction.RECOGNIZE_TAGS -> "忽略这条识别结果"
+                                                    else -> "移除此项"
+                                                },
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }

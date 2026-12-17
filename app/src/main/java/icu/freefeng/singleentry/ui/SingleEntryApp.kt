@@ -5,14 +5,20 @@ import android.content.Context
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,6 +42,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.Lifecycle
@@ -43,18 +50,25 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import icu.freefeng.singleentry.BuildConfig
 import icu.freefeng.singleentry.LedgerViewModel
+import icu.freefeng.singleentry.data.AssistantPage
+import icu.freefeng.singleentry.ui.screens.AnalysisScreen
+import icu.freefeng.singleentry.ui.screens.BudgetManagementScreen
+import icu.freefeng.singleentry.ui.screens.MoreFeatureDialogs
+import icu.freefeng.singleentry.ui.screens.TagManagementFlow
 import icu.freefeng.singleentry.UpdateState
 import icu.freefeng.singleentry.ui.screens.ProfileScreen
 import icu.freefeng.singleentry.ui.screens.AssistantChatScreen
 import icu.freefeng.singleentry.ui.screens.AssistantSettingsScreen
 import icu.freefeng.singleentry.ui.screens.TodayScreen
 import icu.freefeng.singleentry.update.BAIDU_RELEASE_PAGE_URL
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineStart
 
-private enum class AssistantDestination { CHAT, SETTINGS }
+private enum class AssistantDestination { CHAT, SETTINGS, BUDGET, TAGS, ANALYSIS }
 internal val LocalLedgerDockHeight = staticCompositionLocalOf<Dp?> { null }
+private val clipboardDateLabel = DateTimeFormatter.ofPattern("uuuu年M月d日")
 
 @Composable
 fun SingleEntryApp(viewModel: LedgerViewModel) {
@@ -101,8 +115,12 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
         if (viewModel.preferences.autoCheckUpdates) viewModel.checkForUpdates()
     }
 
-    DisposableEffect(lifecycleOwner, context, view, viewModel.preferences.autoClipboardRecognition) {
-        var lastInspectedText: String? = null
+    DisposableEffect(
+        lifecycleOwner, context, view, viewModel.preferences.autoClipboardRecognition,
+        viewModel.preferences.clipboardEntryLimit, viewModel.preferences.clipboardUseEntryDates,
+        viewModel.preferences.clipboardSeparators,
+    ) {
+        var lastInspectedClip: Pair<Long, String>? = null
 
         fun inspectClipboard() {
             if (!viewModel.preferences.autoClipboardRecognition) return
@@ -114,9 +132,12 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
                     // provider for a URI and freeze every touch for several seconds.
                     // Automatic bookkeeping only accepts actual text clips.
                     val text = clip.getItemAt(0).text?.toString() ?: return@runCatching
-                    if (text == lastInspectedText) return@runCatching
-                    lastInspectedText = text
-                    viewModel.considerClipboardText(text)
+                    val copiedAt = clip.description.timestamp
+                    val identity = copiedAt to text
+                    if (identity == lastInspectedClip) return@runCatching
+                    if (viewModel.clipboardSaving || viewModel.clipboardSuggestions.isNotEmpty()) return@runCatching
+                    lastInspectedClip = identity
+                    viewModel.considerClipboardText(text, copiedAt)
                 }
             }
         }
@@ -158,6 +179,12 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
         }
     }
 
+    fun returnToChat() { assistantDestination = AssistantDestination.CHAT }
+    fun openDayFromChat(day: Long) {
+        assistantDestination = null
+        screenState.removeState("assistant-chat")
+        openLedgerDay(day)
+    }
     when (assistantDestination) {
         AssistantDestination.CHAT -> {
             screenState.SaveableStateProvider("assistant-chat") {
@@ -165,6 +192,18 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
                     entries = viewModel.entries,
                     places = viewModel.places,
                     preferences = viewModel.preferences,
+                    recognize = viewModel::recognizedTagUpdates,
+                    onAppAction = { action ->
+                        when (action.page) {
+                            AssistantPage.REVIEW_TAGS -> viewModel.previewAssistantTags(action)
+                            AssistantPage.DAILY -> action.start?.let {
+                                openDayFromChat(it.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
+                            }
+                            AssistantPage.BUDGET -> assistantDestination = AssistantDestination.BUDGET
+                            AssistantPage.TAGS -> assistantDestination = AssistantDestination.TAGS
+                            AssistantPage.ANALYSIS -> assistantDestination = AssistantDestination.ANALYSIS
+                        }
+                    },
                     onSaveRelabel = { original, updated ->
                         if (viewModel.entries.firstOrNull { it.id == original.id } != original) false
                         else viewModel.saveEntry(updated) > 0L
@@ -178,11 +217,30 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
                     },
                     onConfigure = { assistantDestination = AssistantDestination.SETTINGS }
                 )
+                MoreFeatureDialogs(
+                    viewModel.moreFeatureState, viewModel::confirmMoreFeatureAction,
+                    viewModel::dismissMoreFeaturePreviewItem, viewModel::cancelMoreFeatureAction,
+                    viewModel::dismissMoreFeatureState
+                )
             }
             return
         }
         AssistantDestination.SETTINGS -> {
             AssistantSettingsScreen(onBack = { assistantDestination = AssistantDestination.CHAT })
+            return
+        }
+        AssistantDestination.BUDGET -> {
+            BackHandler(onBack = ::returnToChat)
+            BudgetManagementScreen(viewModel.entries, viewModel.preferences, ::returnToChat, viewModel::updatePreferences)
+            return
+        }
+        AssistantDestination.TAGS -> {
+            TagManagementFlow(viewModel.preferences, viewModel::updatePreferences, ::returnToChat)
+            return
+        }
+        AssistantDestination.ANALYSIS -> {
+            BackHandler(onBack = ::returnToChat)
+            AnalysisScreen(viewModel.entries, viewModel.preferences, ::openDayFromChat, ::returnToChat)
             return
         }
         null -> Unit
@@ -256,7 +314,6 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
                         onDismissSharedMessage = viewModel::dismissSharedBillMessage,
                         onRestoreRecycleBinEntry = viewModel::restoreRecycleBinEntry,
                         onClearRecycleBin = viewModel::clearRecycleBin,
-                        onClearEntries = viewModel::clearEntries,
                         onDismissDataMessage = viewModel::dismissDataTransferMessage,
                         moreFeatureState = viewModel.moreFeatureState,
                         onPreviewMoreFeature = viewModel::previewMoreFeature,
@@ -284,10 +341,20 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
 
     val releaseHighlights = viewModel.releaseHighlights
     if (releaseHighlights != null) {
-        UpdateMessageDialog(
-            title = "${BuildConfig.VERSION_NAME} 更新内容",
-            message = releaseHighlights.joinToString("\n\n") { "• $it" },
-            onDismiss = viewModel::dismissReleaseHighlights
+        GlassAlertDialog(
+            onDismissRequest = viewModel::dismissReleaseHighlights,
+            scrollText = true,
+            titleSpacing = 10.dp,
+            title = { Text("${BuildConfig.VERSION_NAME} 更新内容") },
+            text = {
+                val paragraph = MaterialTheme.typography.bodyLarge.copy(lineBreak = LineBreak.Heading)
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    releaseHighlights.forEach { Text(it, style = paragraph) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::dismissReleaseHighlights) { Text("知道啦") }
+            }
         )
         return
     }
@@ -295,6 +362,8 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
     viewModel.clipboardSuggestions.takeIf { it.isNotEmpty() }?.let { suggestions ->
         val clipboardTargetDay = ledgerManagerClipboardDay.takeIf { pagerState.targetPage == RootTab.HOME.ordinal }
         val clipboardTargetLabel = clipboardTargetDay?.let(::dayOfMonthLabel) ?: "今日"
+        val hasMarkedDates = remember(suggestions) { suggestions.any { it.date != null } }
+        val expenseCents = remember(suggestions) { suggestions.sumOf { it.amountCents } }
         GlassAlertDialog(
             onDismissRequest = viewModel::dismissClipboardSuggestion,
             shape = RoundedCornerShape(28.dp),
@@ -305,20 +374,34 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
                 )
             },
             text = {
-                Text(
-                    suggestions.joinToString(
-                        separator = "\n",
-                        postfix = "\n\n是否添加到${clipboardTargetLabel}账单？"
-                    ) { "• ${it.title}  ¥${formatMoney(it.amountCents)}" }
-                )
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item { Text(formatRecognizedBillTotals(expenseCents, 0L)) }
+                    viewModel.clipboardSaveError?.let { message ->
+                        item { Text(message, color = MaterialTheme.colorScheme.error) }
+                    }
+                    items(suggestions) { suggestion ->
+                        val date = if (hasMarkedDates) {
+                            "${suggestion.date?.format(clipboardDateLabel) ?: clipboardTargetLabel} · "
+                        } else ""
+                        Text("• $date${suggestion.title}  ¥${formatMoney(suggestion.amountCents)}")
+                    }
+                    item {
+                        Text(if (hasMarkedDates) "确认后按上方所示日期入账。" else "是否添加到${clipboardTargetLabel}账单？")
+                    }
+                }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    val timestamp = clipboardTargetDay?.let(::timeOnDay)
-                    viewModel.confirmClipboardSuggestion(timestamp ?: System.currentTimeMillis())
-                }) { Text(if (suggestions.size == 1) "确定" else "全部添加") }
+                TextButton(
+                    enabled = !viewModel.clipboardSaving,
+                    onClick = {
+                        val timestamp = clipboardTargetDay?.let(::timeOnDay)
+                        viewModel.confirmClipboardSuggestion(timestamp ?: System.currentTimeMillis())
+                    }
+                ) { Text(if (viewModel.clipboardSaving) "正在添加…" else if (suggestions.size == 1) "确定" else "全部添加") }
             },
-            dismissButton = { TextButton(onClick = viewModel::dismissClipboardSuggestion) { Text("取消") } }
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissClipboardSuggestion, enabled = !viewModel.clipboardSaving) { Text("取消") }
+            }
         )
     }
 
@@ -333,7 +416,7 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
             },
             dismissButton = { TextButton(onClick = viewModel::dismissUpdateMessage) { Text("稍后") } }
         )
-        UpdateState.Latest -> UpdateMessageDialog("暂未发现新版本", "当前版本 ${BuildConfig.VERSION_NAME}", viewModel::dismissUpdateMessage)
+        UpdateState.Latest -> UpdateMessageDialog("当前已是最新版本", "当前版本 ${BuildConfig.VERSION_NAME}", viewModel::dismissUpdateMessage)
         is UpdateState.Error -> UpdateMessageDialog(
             "暂时无法更新",
             "${state.message}。可以稍后重试，或在下载目录中选择正式版 APK 覆盖安装。",

@@ -1,10 +1,62 @@
 package icu.freefeng.singleentry.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaceRecognizerTest {
+    @Test
+    fun placeProposalRequiresTheSameExpenseAndAnUnchangedPlace() {
+        val entry = LedgerEntry(id = 12L, title = "老乡鸡", amountCents = 2600L)
+        val proposal = PlaceRecognitionProposal(entry, RecognizedPlace(8L, entry.title))
+        val places = mapOf(8L to entry.title)
+        assertTrue(proposal.canApplyTo(entry, places) { false })
+        assertFalse(proposal.canApplyTo(entry, places) { it == entry.id })
+        assertFalse(proposal.canApplyTo(entry, emptyMap()) { false })
+        assertFalse(proposal.canApplyTo(entry, mapOf(8L to "新店名")) { false })
+        listOf(
+            null,
+            entry.copy(note = "刚改的备注"),
+            entry.copy(title = "午餐"),
+            entry.copy(amountCents = 2500),
+            entry.copy(category = "multi:meals:快餐"),
+            entry.copy(placeId = 99, placeName = "别家分店"),
+            entry.copy(type = EntryType.INCOME)
+        ).forEach { saved -> assertFalse(proposal.canApplyTo(saved, places) { false }) }
+    }
+
+    @Test
+    fun builtInPlaceOnlyFillsAnUnmarkedExpense() {
+        val entry = LedgerEntry(id = 3L, title = "KFC", amountCents = 2200L)
+        val match = requireNotNull(PlaceRecognizer.recognize(entry.title, emptyList()))
+        fun accepts(source: LedgerEntry) =
+            PlaceRecognitionProposal(source, match).canApplyTo(source, emptyMap()) { false }
+        assertNull(match.id)
+        assertTrue(accepts(entry))
+        assertFalse(accepts(entry.copy(placeName = "另一家店")))
+        assertFalse(accepts(entry.copy(placeId = 2)))
+        assertFalse(accepts(entry.copy(type = EntryType.NOTE)))
+    }
+
+    @Test
+    fun aldiAliasesFindOneSupermarketAndHonorTheSavedPlace() {
+        val store = Place(81, "奥乐齐超市", PlaceKind.SUPERMARKET)
+        val kind = store.kind
+        for (name in listOf("奥乐齐", "奥乐齐超市", "ALDI", "aldi", "奥乐齐ALDI", "ALDI奥乐齐")) {
+            assertEquals(store.name, canonicalPlaceName(name, kind))
+            assertEquals(kind, inferPlaceKind(name))
+            assertEquals(store.name, PlaceCatalog.search(name, kind).single().name)
+            assertEquals(RecognizedPlace(null, store.name, kind), PlaceRecognizer.recognize("$name 购物", emptyList()))
+            assertEquals(RecognizedPlace(store.id, store.name, kind), PlaceRecognizer.recognize("$name 购物", listOf(store)))
+        }
+        val old = store.copy(name = "ALDI奥乐齐")
+        assertEquals(old.id, PlaceRecognizer.recognize("奥乐齐 12.00", listOf(old))?.id)
+        val branch = store.copy(id = 82, name = "奥乐齐徐汇店")
+        assertEquals(branch.id, PlaceRecognizer.recognize("奥乐齐徐汇店买水果", listOf(store, branch))?.id)
+    }
+
     @Test
     fun recognizesCommonAliasesAndKeepsCurrencyDigitsOutOfTheWay() {
         assertEquals("老乡鸡", PlaceRecognizer.recognize("老乡鸡20", emptyList())?.name)

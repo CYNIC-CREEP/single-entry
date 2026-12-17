@@ -14,24 +14,29 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
@@ -146,7 +151,7 @@ private fun AssistantProviderSelector(
 ) {
     val colors = MaterialTheme.colorScheme
     val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().semantics { contentDescription = "模型服务" }) {
         val fitsOneRow = (maxWidth - AssistantControlGap * 2) / 3 >= 76.dp * fontScale
         val providerChip: @Composable (AssistantProvider, Modifier) -> Unit = { provider, modifier ->
             val selected = provider == selectedProvider
@@ -156,7 +161,7 @@ private fun AssistantProviderSelector(
                 label = "assistant_provider_fill"
             )
             val outline by animateColorAsState(
-                if (selected) colors.outlineVariant else colors.outline.copy(alpha = 0.34f),
+                colors.onSurface.copy(alpha = if (selected) 0.22f else 0.12f),
                 tween(160, easing = ProviderTransitionEasing),
                 label = "assistant_provider_border"
             )
@@ -207,6 +212,7 @@ internal fun AssistantSettingsScreen(onBack: () -> Unit) {
     val focus = LocalFocusManager.current
     val snackbar = remember { SnackbarHostState() }
     var adding by rememberSaveable { mutableStateOf(false) }
+    var discoverOnOpen by remember { mutableStateOf(false) }
     var provider by rememberSaveable { mutableStateOf(AssistantProvider.DEEPSEEK) }
     var choosingSavedModel by rememberSaveable { mutableStateOf(false) }
     var choosingThinking by rememberSaveable { mutableStateOf(false) }
@@ -241,15 +247,12 @@ internal fun AssistantSettingsScreen(onBack: () -> Unit) {
     SubpageBackHandler(onBack = ::close)
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         icu.freefeng.singleentry.ui.ScrollEdgeLayout(Modifier.fillMaxWidth().weight(1f), topBar = {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = ::close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") }
-                Text("智能助手", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            }
+            SettingsTopBar("智能助手", ::close)
         }) { topInset ->
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = ledgerPagePadding(top = topInset + 8.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = ledgerPagePadding(top = topInset, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(SettingsGroupGap)
             ) {
                 if (!assistant.modelSettingsReady) {
                     item { CircularProgressIndicator(Modifier.size(22.dp)) }
@@ -258,6 +261,8 @@ internal fun AssistantSettingsScreen(onBack: () -> Unit) {
                         AssistantModelSetup(
                             assistant = assistant,
                             selectedProvider = provider,
+                            discoverOnOpen = discoverOnOpen,
+                            onDiscoveryStarted = { discoverOnOpen = false },
                             onProviderChanged = { choice ->
                                 if (choice != provider) {
                                     focus.clearFocus()
@@ -269,35 +274,43 @@ internal fun AssistantSettingsScreen(onBack: () -> Unit) {
                     }
                 } else {
                     item(key = "current-model") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AssistantPreferenceField("当前模型", selected?.model ?: "不使用模型", enabled = !assistant.busy) {
-                                choosingSavedModel = true
-                            }
-                            Text(
-                                "账目在手机上筛选。问到店铺或商品时，少量匹配名称会发给所选模型。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        SettingsCard {
+                            SettingsRowContent(
+                                icon = Icons.Outlined.SmartToy,
+                                title = "当前模型",
+                                subtitle = selected?.displayName ?: "不使用模型",
+                                enabled = !assistant.busy,
+                                onClick = { choosingSavedModel = true }
                             )
+                            SettingsDivider()
+                            val canChoose = selected != null && selected.thinkingOptions.size > 1
+                            SettingsRowContent(
+                                icon = Icons.Outlined.Psychology,
+                                title = "思考等级",
+                                subtitle = selected?.thinking?.label ?: "—",
+                                enabled = !assistant.busy && canChoose,
+                                onClick = { choosingThinking = true }
+                            ) {
+                                if (canChoose) SettingsChevron()
+                            }
                         }
                     }
-                    item(key = "thinking") {
-                        AssistantPreferenceField(
-                            label = "思考等级",
-                            value = selected?.thinking?.label ?: "—",
-                            enabled = !assistant.busy && selected != null && selected.thinkingOptions.size > 1,
-                            onClick = { choosingThinking = true }
-                        )
-                    }
                     item(key = "switch-model") {
-                        OutlinedButton(
-                            onClick = {
+                        SettingsCard {
+                            SettingsRow(Icons.Outlined.AddCircleOutline, "添加或配置模型") {
                                 selected?.provider?.let { provider = it }
                                 assistant.clearModelList()
                                 adding = true
-                            },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            shape = LedgerControlShape
-                        ) { Text("切换模型") }
+                            }
+                        }
+                    }
+                    item(key = "privacy") {
+                        Text(
+                            "账目在手机上筛选。所选模型会收到问题和查询汇总，必要时还会收到少量匹配的店铺或商品名称。",
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -313,6 +326,15 @@ internal fun AssistantSettingsScreen(onBack: () -> Unit) {
             selectedId = assistant.selectedModelId,
             enabled = !assistant.busy,
             onDismiss = { choosingSavedModel = false },
+            onDiscover = {
+                if (selected != null) {
+                    assistant.prepareActiveModelDiscovery()
+                    provider = selected.provider
+                    discoverOnOpen = true
+                    choosingSavedModel = false
+                    adding = true
+                }
+            },
             onSelect = {
                 assistant.selectModel(it)
                 choosingSavedModel = false
@@ -337,7 +359,7 @@ internal fun AssistantSettingsScreen(onBack: () -> Unit) {
         GlassAlertDialog(
             onDismissRequest = { deletionCandidate = null },
             title = { Text("删除模型？") },
-            text = { Text(toDelete.model) },
+            text = { Text(toDelete.displayName) },
             confirmButton = {
                 TextButton(enabled = !assistant.busy, onClick = {
                     assistant.deleteModel(toDelete.id)
@@ -349,44 +371,33 @@ internal fun AssistantSettingsScreen(onBack: () -> Unit) {
     }
 }
 
-@Composable
-private fun AssistantPreferenceField(label: String, value: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        OutlinedButton(
-            enabled = enabled,
-            onClick = onClick,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            shape = LedgerControlShape
-        ) {
-            Text(value, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (enabled) Icon(Icons.Rounded.ExpandMore, contentDescription = null, modifier = Modifier.size(18.dp))
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AssistantModelSetup(
     assistant: LedgerAssistantViewModel,
     selectedProvider: AssistantProvider,
+    discoverOnOpen: Boolean,
+    onDiscoveryStarted: () -> Unit,
     onProviderChanged: (AssistantProvider) -> Unit
 ) {
     val motion = rememberRootMotionEnabled()
     var showModels by remember { mutableStateOf(false) }
     val initialModelsRevision = remember { assistant.modelsRevision }
+    LaunchedEffect(discoverOnOpen) {
+        if (discoverOnOpen) {
+            onDiscoveryStarted()
+            assistant.discoverModels(assistant.modelDraft(selectedProvider))
+        }
+    }
     LaunchedEffect(assistant.modelsRevision) {
         if (assistant.modelsRevision > initialModelsRevision && assistant.models.isNotEmpty()) showModels = true
     }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column {
-            Text("选择模型服务", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            AssistantProviderSelector(
-                selectedProvider = selectedProvider,
-                enabled = !assistant.settingsBusy,
-                onSelect = onProviderChanged
-            )
-        }
+    Column(verticalArrangement = Arrangement.spacedBy(SettingsGroupGap)) {
+        AssistantProviderSelector(
+            selectedProvider = selectedProvider,
+            enabled = !assistant.settingsBusy,
+            onSelect = onProviderChanged
+        )
         AnimatedContent(
             targetState = selectedProvider,
             transitionSpec = {
@@ -416,30 +427,41 @@ private fun AssistantModelSetup(
             val hasCredential = address != null && draft.apiKey.isNotBlank() &&
                 draft.apiKey.none(Char::isISOControl)
             val canConnect = canEdit && !assistant.busy && hasCredential
-            val availableIds = (if (active) assistant.models else emptyList()).ifEmpty { provider.modelIds }
+            val detected = if (active) assistant.models else emptyList()
+            val options = detected.ifEmpty { provider.modelIds.map { AssistantCatalogModel(it) } }
 
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (provider == AssistantProvider.CUSTOM) {
-                    OutlinedTextField(
-                        value = draft.endpoint,
-                        onValueChange = { text ->
-                            val next = text.take(500)
-                            val newAddress = runCatching { assistantCompletionEndpoint(next) }.getOrNull()
-                            val changedService = address != null && address != newAddress
-                            if (changedService) reveal = false
-                            assistant.clearModelList()
-                            update(endpoint = next, key = if (changedService) "" else draft.apiKey)
-                        },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = AssistantControlHeight),
-                        enabled = canEdit,
-                        label = { Text("HTTPS 地址") },
-                        singleLine = true,
-                        shape = LedgerControlShape,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
+            val fieldColors = TextFieldDefaults.colors(
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                disabledContainerColor = Color.Transparent,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                disabledIndicatorColor = Color.Transparent
+            )
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(SettingsGroupGap)) {
+                SettingsCard {
+                    if (provider == AssistantProvider.CUSTOM) {
+                        TextField(
+                            value = draft.endpoint,
+                            onValueChange = { text ->
+                                val next = text.take(500)
+                                val newAddress = runCatching { assistantCompletionEndpoint(next) }.getOrNull()
+                                val changedService = address != null && address != newAddress
+                                if (changedService) reveal = false
+                                assistant.clearModelList()
+                                update(endpoint = next, key = if (changedService) "" else draft.apiKey)
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = AssistantControlHeight),
+                            enabled = canEdit,
+                            label = { Text("HTTPS 地址") },
+                            leadingIcon = { SettingsIcon(Icons.Outlined.Language) },
+                            singleLine = true,
+                            colors = fieldColors,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
+                        )
+                        SettingsDivider()
+                    }
+                    TextField(
                         value = draft.apiKey,
                         onValueChange = { text ->
                             val next = text.take(4096)
@@ -447,73 +469,72 @@ private fun AssistantModelSetup(
                             assistant.clearModelList()
                             update(key = next)
                         },
-                        modifier = Modifier.weight(1f).heightIn(min = AssistantControlHeight)
+                        modifier = Modifier.fillMaxWidth().heightIn(min = AssistantControlHeight)
                             .semantics { contentDescription = "API Key" },
                         enabled = canEdit,
-                        placeholder = { Text("API Key") },
+                        label = { Text("API Key") },
+                        leadingIcon = { SettingsIcon(Icons.Outlined.Key) },
                         singleLine = true,
-                        shape = LedgerControlShape,
+                        colors = fieldColors,
                         visualTransformation = if (active && reveal) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         trailingIcon = {
                             if (draft.apiKey.isNotBlank()) IconButton(enabled = canEdit, onClick = { reveal = !reveal }) {
                                 Icon(
-                                    if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                     if (reveal) "隐藏 API Key" else "显示 API Key"
                                 )
                             }
                         }
                     )
-                    AssistantSetupAction(Icons.Rounded.Search, "识别模型", canConnect) { assistant.discoverModels(draft) }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
+                    SettingsDivider()
+                    TextField(
                         value = draft.model,
                         onValueChange = { update(model = it.take(120)) },
-                        modifier = Modifier.weight(1f).heightIn(min = AssistantControlHeight)
+                        modifier = Modifier.fillMaxWidth().heightIn(min = AssistantControlHeight)
                             .semantics { contentDescription = "模型选择" },
                         enabled = canEdit,
-                        placeholder = { Text("模型选择") },
+                        label = { Text("模型 ID") },
+                        leadingIcon = { SettingsIcon(Icons.Outlined.SmartToy) },
                         singleLine = true,
-                        shape = LedgerControlShape,
+                        colors = fieldColors,
                         trailingIcon = {
-                            if (availableIds.isNotEmpty()) IconButton(enabled = canEdit, onClick = { showModels = true }) {
-                                Icon(Icons.Rounded.ExpandMore, "选择模型")
+                            if (options.isNotEmpty()) IconButton(enabled = canEdit, onClick = { showModels = true }) {
+                                Icon(Icons.Outlined.KeyboardArrowDown, "选择模型")
                             }
                         }
                     )
-                    AssistantSetupAction(
-                        Icons.Rounded.Bolt, "测试连接并保存模型",
-                        canConnect && draft.model.isNotBlank() && draft.model.none(Char::isISOControl)
-                    ) { assistant.testAndSaveModel(draft) }
+                }
+                SettingsCard {
+                    SettingsRowContent(
+                        icon = Icons.Outlined.Search,
+                        title = "识别服务端模型",
+                        modifier = Modifier.alpha(if (canConnect) 1f else 0.48f),
+                        enabled = canConnect,
+                        onClick = { assistant.discoverModels(draft) }
+                    )
+                    SettingsDivider()
+                    val canTest = canConnect && draft.model.isNotBlank() && draft.model.none(Char::isISOControl)
+                    SettingsRowContent(
+                        icon = Icons.Outlined.Bolt,
+                        title = "测试工具调用并保存",
+                        subtitle = "验证工具调用和结果回传，测试时不会发送账目。",
+                        modifier = Modifier.alpha(if (canTest) 1f else 0.48f),
+                        enabled = canTest,
+                        onClick = { assistant.testAndSaveModel(draft) },
+                        trailing = {}
+                    )
                 }
                 if (active && assistant.settingsBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            if (active && showModels && availableIds.isNotEmpty()) {
-                ModelIdPickerSheet(availableIds, draft.model, onDismiss = { showModels = false }) {
+            if (active && showModels && options.isNotEmpty()) {
+                ModelIdPickerSheet(options, provider, detected.isNotEmpty(), draft.model, onDismiss = { showModels = false }) {
                     update(model = it)
                     showModels = false
                 }
             }
         }
     }
-}
-
-@Composable
-private fun AssistantSetupAction(
-    icon: ImageVector,
-    description: String,
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    val colors = MaterialTheme.colorScheme
-    OutlinedIconButton(
-        onClick = onClick,
-        modifier = Modifier.size(48.dp),
-        enabled = enabled,
-        shape = CircleShape,
-        border = BorderStroke(1.dp, colors.outline.copy(alpha = if (enabled) 0.38f else 0.14f))
-    ) { Icon(icon, contentDescription = description, modifier = Modifier.size(21.dp)) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -523,6 +544,7 @@ private fun SavedAssistantModelsSheet(
     selectedId: String?,
     enabled: Boolean,
     onDismiss: () -> Unit,
+    onDiscover: () -> Unit,
     onSelect: (String?) -> Unit,
     onDelete: (String) -> Unit
 ) {
@@ -533,8 +555,17 @@ private fun SavedAssistantModelsSheet(
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             item {
-                Text("当前模型", Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.titleLarge,
+                Text("已保存的模型", Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold)
+            }
+            if (selectedId != null) {
+                item(key = "discover") {
+                    TextButton(onClick = onDiscover, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("识别当前服务的模型", Modifier.weight(1f))
+                    }
+                }
             }
             item(key = "local") {
                 TextButton(
@@ -543,7 +574,7 @@ private fun SavedAssistantModelsSheet(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) {
                     Text("不使用模型", Modifier.weight(1f))
-                    if (selectedId == null) Icon(Icons.Rounded.Check, "已选择")
+                    if (selectedId == null) Icon(Icons.Outlined.Check, "已选择")
                 }
             }
             items(profiles, key = { it.id }) { profile ->
@@ -562,19 +593,17 @@ private fun SavedAssistantModelsSheet(
                 ) {
                     Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(profile.model, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(profile.displayName)
                             val source = if (profile.provider == AssistantProvider.CUSTOM) {
                                 profile.endpoint.removePrefix("https://").removeSuffix("/chat/completions")
                             } else profile.provider.label
                             Text(
-                                source,
+                                if (profile.displayName == profile.model) source else "$source · ${profile.model}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        if (profile.id == selectedId) Icon(Icons.Rounded.Check, "已选择")
+                        if (profile.id == selectedId) Icon(Icons.Outlined.Check, "已选择")
                     }
                 }
             }
@@ -602,7 +631,7 @@ private fun AssistantThinkingSheet(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) {
                     Text(option.label, Modifier.weight(1f))
-                    if (option == selected) Icon(Icons.Rounded.Check, "已选择")
+                    if (option == selected) Icon(Icons.Outlined.Check, "已选择")
                 }
             }
         }
@@ -611,19 +640,34 @@ private fun AssistantThinkingSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ModelIdPickerSheet(ids: List<String>, selected: String, onDismiss: () -> Unit, onSelect: (String) -> Unit) {
+private fun ModelIdPickerSheet(
+    options: List<AssistantCatalogModel>,
+    provider: AssistantProvider,
+    detected: Boolean,
+    selected: String,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit
+) {
     var search by remember { mutableStateOf("") }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().imePadding().padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("选择模型", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text(if (detected) "服务端模型" else "预置模型", style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold)
             OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), shape = LedgerControlShape,
                 label = { Text("搜索模型") }, singleLine = true, colors = glassDialogFieldColors())
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
-                items(ids.filter { it.contains(search, ignoreCase = true) }, key = { it }) { id ->
-                    TextButton(onClick = { onSelect(id) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text(id, Modifier.weight(1f))
-                        if (selected == id) Icon(Icons.Rounded.Check, "已选择")
+                items(options.filter {
+                    it.id.contains(search, ignoreCase = true) || it.displayName(provider).contains(search, ignoreCase = true)
+                }, key = { it.id }) { option ->
+                    TextButton(onClick = { onSelect(option.id) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        val name = option.displayName(provider)
+                        Column(Modifier.weight(1f)) {
+                            Text(name)
+                            if (name != option.id) Text(option.id, style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (selected == option.id) Icon(Icons.Outlined.Check, "已选择")
                     }
                 }
             }

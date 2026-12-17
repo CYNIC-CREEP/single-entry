@@ -13,6 +13,17 @@ class AssistantModelLibraryTest {
     private val mimo = AssistantConfig("https://api.xiaomimimo.com/v1", "mimo-v2.5", "fake-mimo-key")
     private val gateway = AssistantConfig("https://my-gateway.example.test/v1", "deepseek-flash", "fake-custom-key")
 
+    @Test fun fullVersionLabelsApplyOnlyToOfficialProfilesAndRespectNewerServiceMetadata() {
+        val official = AssistantModelLibrary().saveTested(deepseek).models.single().profile()
+        assertEquals("DeepSeek-V4.1-Flash-1214", official.displayName)
+        assertEquals("deepseek-flash", official.model)
+        val custom = AssistantModelLibrary().saveTested(gateway).models.single().profile()
+        assertEquals(gateway.model, custom.displayName)
+        val specific = AssistantCatalogModel("deepseek-flash", "Different version from service")
+        assertEquals(specific.name, specific.displayName(AssistantProvider.DEEPSEEK))
+        assertEquals("DeepSeek-V4-Pro-0813", AssistantCatalogModel("deepseek-v4-pro").displayName(AssistantProvider.DEEPSEEK))
+    }
+
     @Test fun changingAndDisablingSelectionKeepsEveryCredentialSeparate() {
         val library = AssistantModelLibrary().saveTested(deepseek) { "deepseek" }.saveTested(mimo) { "mimo" }
         assertEquals(mimo.apiKey, library.active?.apiKey)

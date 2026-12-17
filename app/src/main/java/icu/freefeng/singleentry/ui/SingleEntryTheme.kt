@@ -65,10 +65,12 @@ val themePalettes = mapOf(
 internal fun availableThemePalette(storedId: Int): Int = if (storedId in themePalettes) storedId else 0
 
 internal val DefaultLedgerFont by lazy { FontFamily(Font(R.font.xiaolai_regular)) }
+internal const val MARKER_GOTHIC_STYLE = 4
+internal val MarkerGothicFont by lazy { FontFamily(Font(R.font.lxgw_marker_gothic_regular)) }
 
 // The former downloadable Xiaolai (2) and the original default (0) now share the bundled font.
 internal fun availableLedgerFontStyle(storedId: Int): Int = when (storedId) {
-    1, 3 -> storedId
+    1, 3, MARKER_GOTHIC_STYLE -> storedId
     else -> 0
 }
 
@@ -117,6 +119,7 @@ fun SingleEntryTheme(
     val fontFamily = when (val style = availableLedgerFontStyle(preferences.fontStyle)) {
         1 -> FontFamily.Serif
         3 -> DownloadableFontManager.fontFamily(context, style) ?: DefaultLedgerFont
+        MARKER_GOTHIC_STYLE -> MarkerGothicFont
         else -> DefaultLedgerFont
     }
     MaterialTheme(

@@ -43,6 +43,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import icu.freefeng.singleentry.LedgerAssistantViewModel
 import icu.freefeng.singleentry.ProblemUploadState
 import icu.freefeng.singleentry.data.AppPreferences
+import icu.freefeng.singleentry.data.AssistantAppAction
 import icu.freefeng.singleentry.data.AssistantChatDay
 import icu.freefeng.singleentry.data.AssistantChatTurn
 import icu.freefeng.singleentry.data.AssistantLedgerAction
@@ -81,6 +82,8 @@ internal fun AssistantChatScreen(
     preferences: AppPreferences,
     onBack: () -> Unit,
     onConfigure: () -> Unit,
+    onAppAction: (AssistantAppAction) -> Unit,
+    recognize: (List<LedgerEntry>) -> List<LedgerEntry>,
     onSaveRelabel: (LedgerEntry, LedgerEntry) -> Boolean,
     problemUploadState: ProblemUploadState,
     onUploadProblems: (List<ProblemIssueDraft>) -> Unit,
@@ -145,7 +148,7 @@ internal fun AssistantChatScreen(
             }
             null -> Unit
         }
-        if (assistant.ask(snapshot, draft, entries, preferences, places)) {
+        if (assistant.ask(snapshot, draft, entries, places, preferences, recognize)) {
             followSentDay = today
             draft = ""
         }
@@ -173,7 +176,7 @@ internal fun AssistantChatScreen(
         Surface(Modifier.fillMaxSize(), color = paper, contentColor = MaterialTheme.colorScheme.onSurface) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 ChatToolbar(
-                    needsModelConfiguration = assistant.modelSettingsReady && assistant.modelProfiles.isEmpty(),
+                    needsModelConfiguration = assistant.modelSettingsReady && !assistant.configured,
                     onHistory = {
                         focus.clearFocus()
                         scope.launch { drawer.open() }
@@ -230,7 +233,8 @@ internal fun AssistantChatScreen(
                                     item(key = "question-${turn.id}") { UserChatBubble(turn.question) }
                                     item(key = "reply-${turn.id}") {
                                         val pending = assistant.activeChatTurnId == turn.id
-                                        AssistantChatReply(turn, ledgerById, pending, if (pending) assistant.streamingReply else "")
+                                        AssistantChatReply(turn, ledgerById, pending, if (pending) assistant.streamingReply else "",
+                                            onAppAction = onAppAction.takeIf { isToday && !assistant.busy })
                                     }
                                 }
                             }
@@ -469,8 +473,9 @@ private fun AssistantConversationEmpty(ready: Boolean, isToday: Boolean, configu
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center
         )
-        if (ready && isToday && configured) Text(
-            "询问店铺或商品时，匹配的名称会发给当前模型。",
+        if (ready && isToday) Text(
+            if (configured) "模型会按问题调用查账工具。需要辨认账目时，匹配的少量名称会发给当前模型。"
+            else "请先选择支持工具调用的模型。",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall,
             textAlign = TextAlign.Center
@@ -503,7 +508,8 @@ private fun AssistantChatReply(
     turn: AssistantChatTurn,
     ledgerById: Map<Long, LedgerEntry>,
     pending: Boolean,
-    streamingText: String
+    streamingText: String,
+    onAppAction: ((AssistantAppAction) -> Unit)?,
 ) {
     Column(
         Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 10.dp),
@@ -514,8 +520,9 @@ private fun AssistantChatReply(
             Text(
                 when {
                     pending && streamingText.isNotBlank() -> "小橘正在回答…"
-                    pending -> "小橘正在查账…"
-                    turn.local -> "本机查账"
+                    pending && turn.evidence.isNotEmpty() -> "小橘正在整理查账结果…"
+                    pending -> "小橘正在处理你的问题…"
+                    turn.local -> "小橘 · 本机查账"
                     else -> "小橘"
                 },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -528,6 +535,11 @@ private fun AssistantChatReply(
         }
         turn.error?.takeIf(String::isNotBlank)?.let { message ->
             Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        }
+        if (onAppAction != null) {
+            turn.actions.forEach { action ->
+                OutlinedButton(onClick = { onAppAction(action) }) { Text(action.label) }
+            }
         }
         val evidence = remember(turn.evidence, ledgerById) { turn.evidence.map { it.resolve(ledgerById) } }
         evidence.forEachIndexed { index, result ->

@@ -189,7 +189,7 @@ object PdfReportGenerator {
         summaryFigure(canvas, "支出", expense, MARGIN + 185f, 149f, red)
         summaryFigure(canvas, "结余", balance, MARGIN + 348f, 149f, blue, signed = true)
 
-        val budgetCents = if (annual) 0L else (preferences.budgetForMonth(period).expenseBudget * 100).toLong()
+        val budgetCents = if (annual) 0L else preferences.budgetForMonth(period).expenseBudget.toBudgetCents()
         val observation = when {
             budgetCents > 0 && expense > budgetCents -> "$scopeName 支出超出预算 ${money(expense - budgetCents)} 元，可以优先检查非必要消费。"
             budgetCents > 0 && expense < budgetCents * 6 / 10 -> "$scopeName 支出低于预算很多，消费节奏比较克制。"
@@ -415,7 +415,7 @@ object PdfReportGenerator {
         incomeLines.forEach { value -> y = drawBulletParagraph(canvas, value, y, green) }
 
         y += 10f
-        val budgetCents = if (annual) 0L else (preferences.budgetForMonth(period).expenseBudget * 100).toLong()
+        val budgetCents = if (annual) 0L else preferences.budgetForMonth(period).expenseBudget.toBudgetCents()
         val conclusion = when {
             balance >= 0 && budgetCents > 0 && expense <= budgetCents -> "本期收支保持正结余，支出也在预算以内。可以继续维持当前节奏，并为结余设置更明确的储蓄用途。"
             balance >= 0 -> "本期收入覆盖支出，整体现金流健康。建议保留固定比例结余，避免下个周期被偶发大额消费抵消。"

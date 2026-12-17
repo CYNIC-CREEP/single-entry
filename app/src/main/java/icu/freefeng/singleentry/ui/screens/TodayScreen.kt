@@ -52,6 +52,7 @@ import icu.freefeng.singleentry.data.EntryType
 import icu.freefeng.singleentry.data.LedgerEntry
 import icu.freefeng.singleentry.data.Place
 import icu.freefeng.singleentry.data.budgetForMonth
+import icu.freefeng.singleentry.data.toBudgetCents
 import icu.freefeng.singleentry.data.multiExpenseGroupCategory
 import icu.freefeng.singleentry.data.multiExpenseGroupIdOfCategory
 import icu.freefeng.singleentry.data.multiExpenseGroupOf
@@ -294,7 +295,7 @@ private fun TodayHome(
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState(), overscrollEffect = null)
                         .padding(
-                            top = topInset + 2.dp * layoutScale,
+                            top = topInset,
                             bottom = bottomClearance + 12.dp
                         ),
                     verticalArrangement = Arrangement.spacedBy(HomeCardSpacing)
@@ -303,7 +304,7 @@ private fun TodayHome(
                     HomeOverviewCards(
                         snapshot = snapshot,
                         summary = HomeBudgetSummary(
-                            budgetCents = if (budget.isFinite()) (budget * 100).toLong().coerceAtLeast(0L) else 0L,
+                            budgetCents = budget.toBudgetCents(),
                             spentCents = snapshot.monthExpenseCents
                         ),
                         cardInset = overviewCardInset,
@@ -420,7 +421,7 @@ private fun TodayHome(
             onSave = { entry ->
                 val savedId = onSave(entry)
                 if (entry.id == 0L && entry.type != EntryType.NOTE) arrival.mark(savedId)
-                if (preferences.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 showEditor = false
                 editingEntry = null
             },
@@ -689,9 +690,7 @@ internal fun MergedExpenseDetailScreen(
                     },
                     onMarkerClick = if (selectionMode) null else ({ onMarkerClick(entry) }),
                     onLongClick = {
-                        if (preferences.hapticsEnabled) {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        }
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         selectionMode = true
                         selectedIds = selectedIds + entry.id
                     },

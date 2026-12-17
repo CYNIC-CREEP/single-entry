@@ -12,8 +12,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -28,24 +26,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.DeleteForever
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.EditCalendar
 import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.RestoreFromTrash
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import icu.freefeng.singleentry.ui.LedgerControlShape
@@ -55,9 +49,9 @@ import icu.freefeng.singleentry.ui.ledgerPagePadding
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import icu.freefeng.singleentry.data.CLOUD_PAUSED
+import icu.freefeng.singleentry.data.ProjectDirectory
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -81,7 +75,7 @@ import icu.freefeng.singleentry.data.LedgerEntry
 import icu.freefeng.singleentry.data.SharedBillManager
 import icu.freefeng.singleentry.data.SharedBillRecord
 import icu.freefeng.singleentry.ui.compactDayLabel
-import icu.freefeng.singleentry.ui.formatMoney
+import icu.freefeng.singleentry.ui.formatRecognizedBillTotals
 import icu.freefeng.singleentry.ui.formatSignedMoney
 import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.LocalSubpageActive
@@ -92,14 +86,12 @@ import icu.freefeng.singleentry.ui.subpageOrigin
 import icu.freefeng.singleentry.ui.monthKey
 import icu.freefeng.singleentry.ui.monthTitle
 import icu.freefeng.singleentry.ui.glassDialogFieldColors
-import icu.freefeng.singleentry.ui.ledgerModuleShadow
 import java.util.Calendar
 
 private enum class ExportKind { PDF, EXCEL, MARKDOWN, TEXT }
 private enum class RangeEnd { START, END }
 private enum class SoftwareDataPage { HOME, EXPORT, SHARES }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SoftwareDataScreen(
     entries: List<LedgerEntry>,
@@ -127,7 +119,6 @@ fun SoftwareDataScreen(
     onDismissSharedMessage: () -> Unit,
     recycleBinCount: Int,
     onOpenRecycleBin: () -> Unit,
-    onClearEntries: () -> Unit,
     onDismissMessage: () -> Unit,
     recycleBinOrigin: Modifier = Modifier
 ) {
@@ -135,7 +126,6 @@ fun SoftwareDataScreen(
     val busy = dataTransferState is DataTransferState.Working ||
         billImportState == BillImportState.Working || sharedBillState is SharedBillState.Working
     var pendingBackupImport by remember { mutableStateOf<Uri?>(null) }
-    var showClearConfirm by remember { mutableStateOf(false) }
     var showPasteDialog by remember { mutableStateOf(false) }
     var pasteText by remember { mutableStateOf("") }
     var selectedPage by rememberSaveable { mutableStateOf(SoftwareDataPage.HOME) }
@@ -163,7 +153,6 @@ fun SoftwareDataScreen(
             permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
     }
-    val months = entries.map { monthKey(it.timestamp) }.distinct().sortedDescending()
 
     SubpageBackHandler(enabled = selectedPage != SoftwareDataPage.HOME) { selectedPage = SoftwareDataPage.HOME }
     SubpageTransitionHost(
@@ -208,120 +197,88 @@ fun SoftwareDataScreen(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = { Text("软件数据", fontWeight = FontWeight.Bold) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.background
-                )
-            )
-        }
+        topBar = { SettingsTopBar("软件数据", onBack) }
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
             contentPadding = ledgerPagePadding(bottom = 120.dp) + padding,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(SettingsGroupGap)
         ) {
-            item { SectionTitle("共享账单") }
             item {
                 SettingsCard {
-                    DataActionRow(
-                        Icons.Rounded.Share,
-                        "创建共享账单",
-                        null,
-                        !busy
-                    ) { showShareDialog = true }
+                    SettingsRowContent(Icons.Rounded.Share, "创建共享账单", enabled = !busy, onClick = { showShareDialog = true })
                     SettingsDivider()
-                    DataActionRow(
-                        Icons.Rounded.CloudDownload,
-                        "接收共享账单",
-                        null,
-                        !busy
-                    ) { showReceiveDialog = true }
+                    SettingsRowContent(Icons.Rounded.CloudDownload, "接收共享账单", enabled = !busy, onClick = { showReceiveDialog = true })
                     SettingsDivider()
-                    DataActionRow(
-                        Icons.Rounded.EditCalendar,
-                        "账单管理",
-                        null,
-                        !busy,
-                        modifier = Modifier.subpageOrigin(SoftwareDataPage.SHARES, MaterialTheme.colorScheme.surface)
-                    ) { selectedPage = SoftwareDataPage.SHARES }
+                    SettingsRowContent(
+                        Icons.Rounded.FolderShared,
+                        "管理共享账单",
+                        modifier = Modifier.subpageOrigin(SoftwareDataPage.SHARES, MaterialTheme.colorScheme.surface),
+                        enabled = !busy,
+                        onClick = { selectedPage = SoftwareDataPage.SHARES }
+                    )
                 }
             }
-            item { SectionTitle("导入与导出") }
             item {
                 SettingsCard {
-                    DataActionRow(
-                        Icons.Rounded.Description,
+                    SettingsRowContent(
+                        Icons.Rounded.UploadFile,
                         "导入账单",
-                        "XLSX · CSV · DOCX · TXT · Markdown",
-                        !busy
-                    ) {
-                        billFileLauncher.launch(
-                            arrayOf(
-                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                "text/csv", "text/tab-separated-values", "text/plain", "text/markdown"
+                        "XLSX · CSV · TSV · DOCX · TXT · Markdown",
+                        enabled = !busy,
+                        onClick = {
+                            billFileLauncher.launch(
+                                arrayOf(
+                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                    "text/csv", "text/tab-separated-values", "text/plain", "text/markdown"
+                                )
                             )
-                        )
-                    }
+                        }
+                    )
                     SettingsDivider()
-                    DataActionRow(
+                    SettingsRowContent(
                         Icons.Rounded.ContentPaste,
                         "粘贴导入",
-                        null,
-                        !busy
-                    ) {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        pasteText = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                        showPasteDialog = true
-                    }
+                        enabled = !busy,
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            pasteText = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                            showPasteDialog = true
+                        }
+                    )
                     SettingsDivider()
-                    DataActionRow(
+                    SettingsRowContent(
                         Icons.Rounded.FileDownload,
                         "导出账单",
-                        null,
-                        months.isNotEmpty() && !busy,
-                        modifier = Modifier.subpageOrigin(SoftwareDataPage.EXPORT, MaterialTheme.colorScheme.surface)
-                    ) { selectedPage = SoftwareDataPage.EXPORT }
+                        modifier = Modifier.subpageOrigin(SoftwareDataPage.EXPORT, MaterialTheme.colorScheme.surface),
+                        enabled = entries.isNotEmpty() && !busy,
+                        onClick = { selectedPage = SoftwareDataPage.EXPORT }
+                    )
                 }
             }
-            item { SectionTitle("迁移与备份") }
             item {
                 SettingsCard {
-                    DataActionRow(Icons.Rounded.FileDownload, "备份到本地", null, !busy) {
-                        withWritePermission(onBackup)
-                    }
+                    SettingsRowContent(
+                        Icons.Rounded.SaveAlt, "备份到本地", enabled = !busy,
+                        onClick = { withWritePermission(onBackup) }
+                    )
                     SettingsDivider()
-                    DataActionRow(Icons.Rounded.UploadFile, "恢复本地数据", null, !busy) {
-                        backupImportLauncher.launch(arrayOf("application/json", "text/json", "text/plain"))
-                    }
+                    SettingsRowContent(
+                        Icons.Rounded.Restore, "恢复本地数据", enabled = !busy,
+                        onClick = { backupImportLauncher.launch(arrayOf("application/json", "text/json", "text/plain")) }
+                    )
                 }
             }
-            item { SectionTitle("安全与恢复") }
             item {
                 SettingsCard {
-                    DataActionRow(
+                    SettingsRowContent(
                         Icons.Rounded.RestoreFromTrash,
                         "回收站",
                         "$recycleBinCount 条 · 保留 24 小时",
-                        true,
-                        modifier = recycleBinOrigin
-                    ) { onOpenRecycleBin() }
-                }
-            }
-            item { SectionTitle("危险操作") }
-            item {
-                SettingsCard {
-                    DataActionRow(
-                        Icons.Rounded.DeleteForever,
-                        "清空记账记录",
-                        if (entries.isEmpty()) "暂无记录" else "${entries.size} 条记录",
-                        entries.isNotEmpty(),
-                        danger = true
-                    ) { showClearConfirm = true }
+                        modifier = recycleBinOrigin,
+                        onClick = onOpenRecycleBin
+                    )
                 }
             }
         }
@@ -359,37 +316,31 @@ fun SoftwareDataScreen(
             dismissButton = { TextButton(onClick = { showPasteDialog = false }) { Text("取消") } }
         )
     }
-    if (showShareDialog) {
-        ShareBillDialog(
-            entries = entries,
-            onDismiss = { showShareDialog = false },
-            onShare = { name, password, start, end, days ->
-                showShareDialog = false
-                onShareBill(name, password, start, end, days)
+    if (showShareDialog || showReceiveDialog) {
+        val cloud = rememberCloudCheck(ProjectDirectory.SHARES)
+        val close = { showShareDialog = false; showReceiveDialog = false }
+        when (cloud.available) {
+            null -> DataMessageDialog("共享账单", "正在连接云端…", close)
+            false -> DataMessageDialog("共享账单", CLOUD_PAUSED, close, "重新连接", cloud::retry)
+            true -> if (showShareDialog) {
+                ShareBillDialog(
+                    entries = entries,
+                    onDismiss = close,
+                    onShare = { name, password, start, end, days ->
+                        close()
+                        onShareBill(name, password, start, end, days)
+                    }
+                )
+            } else {
+                ReceiveSharedBillDialog(
+                    onDismiss = close,
+                    onReceive = { name, password ->
+                        close()
+                        onReceiveSharedBill(name, password)
+                    }
+                )
             }
-        )
-    }
-    if (showReceiveDialog) {
-        ReceiveSharedBillDialog(
-            onDismiss = { showReceiveDialog = false },
-            onReceive = { name, password ->
-                showReceiveDialog = false
-                onReceiveSharedBill(name, password)
-            }
-        )
-    }
-    if (showClearConfirm) {
-        GlassAlertDialog(
-            onDismissRequest = { showClearConfirm = false },
-            title = { Text("清空所有记账记录？") },
-            text = { Text("常去地点和设置会保留；账目会进入回收站并保留 24 小时。") },
-            confirmButton = {
-                TextButton(onClick = { onClearEntries(); showClearConfirm = false }) {
-                    Text("确认清空", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { showClearConfirm = false }) { Text("取消") } }
-        )
+        }
     }
     if (permissionDenied) {
         DataMessageDialog("无法写入 Download", "请允许存储权限后重试。此权限只用于 Android 8 和 9 的公共文件。", onDismiss = {
@@ -399,8 +350,14 @@ fun SoftwareDataScreen(
     when (billImportState) {
         is BillImportState.Preview -> {
             val preview = billImportState.data
-            val expense = preview.entries.filter { it.type == EntryType.EXPENSE }.sumOf { it.amountCents }
-            val income = preview.entries.filter { it.type == EntryType.INCOME }.sumOf { it.amountCents }
+            val summary = remember(preview.entries) {
+                val expense = preview.entries.sumOf { if (it.type == EntryType.EXPENSE) it.amountCents else 0L }
+                val income = preview.entries.sumOf { if (it.type == EntryType.INCOME) it.amountCents else 0L }
+                formatRecognizedBillTotals(expense, income)
+            }
+            val days = remember(preview.entries) {
+                preview.entries.sortedBy { it.timestamp }.groupBy { fullDateLabel(it.timestamp) }
+            }
             if (showPreviousYearConfirm && preview.inferredPreviousYearDates.isNotEmpty()) {
                 GlassAlertDialog(
                     onDismissRequest = { showPreviousYearConfirm = false },
@@ -430,36 +387,32 @@ fun SoftwareDataScreen(
                     title = { Text("识别到 ${preview.entries.size} 笔账目") },
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(summary)
                             if (preview.requiresDate) {
                                 Text("原文没有明确日期，请先指定这些账目属于哪一天。", color = MaterialTheme.colorScheme.error)
                                 TextButton(onClick = { showImportDatePicker = true }) { Text("选择账单日期") }
                             }
-                            Text("支出 ¥${formatMoney(expense)} · 收入 ¥${formatMoney(income)} · 结余 ${formatSignedMoney(income - expense)}")
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 265.dp)
-                                    .verticalScroll(rememberScrollState()),
+                            LazyColumn(
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 265.dp),
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                preview.entries
-                                    .sortedBy { it.timestamp }
-                                    .groupBy { fullDateLabel(it.timestamp) }
-                                    .forEach { (date, dayEntries) ->
+                                days.forEach { (date, dayEntries) ->
+                                    item(contentType = "date") {
                                         Text(
                                             date,
                                             modifier = Modifier.padding(top = 3.dp),
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold
                                         )
-                                        dayEntries.forEach { entry ->
-                                            Text(
-                                                "${entry.title}  ${formatSignedMoney(if (entry.type == EntryType.INCOME) entry.amountCents else -entry.amountCents)}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
                                     }
+                                    items(dayEntries, contentType = { "entry" }) { entry ->
+                                        Text(
+                                            "${entry.title}  ${formatSignedMoney(if (entry.type == EntryType.INCOME) entry.amountCents else -entry.amountCents)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                             }
                             if (preview.ignoredLines > 0) {
                                 Text("已自动忽略 ${preview.ignoredLines} 行标题或无效信息", style = MaterialTheme.typography.labelSmall)
@@ -521,7 +474,6 @@ fun SoftwareDataScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ExportBillScreen(
     entries: List<LedgerEntry>,
@@ -533,65 +485,46 @@ private fun ExportBillScreen(
 ) {
     val context = LocalContext.current
     var selectedKind by remember { mutableStateOf<ExportKind?>(null) }
-    val months = remember(entries) { entries.map { monthKey(it.timestamp) }.distinct().sortedDescending() }
-    val years = remember(months) { months.map { it.substringBefore('-') }.distinct().sortedDescending() }
+    val monthCounts = remember(entries) {
+        entries.groupingBy { monthKey(it.timestamp) }.eachCount().toSortedMap(reverseOrder())
+    }
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = { Text("导出账单", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.background
-                )
-            )
-        }
+        topBar = { SettingsTopBar("导出账单", onBack) }
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
             contentPadding = ledgerPagePadding(bottom = 80.dp) + padding,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(SettingsGroupGap)
         ) {
             item {
                 SettingsCard {
-                    DataActionRow(Icons.Rounded.PictureAsPdf, "PDF 报告", null, !busy) {
-                        selectedKind = ExportKind.PDF
-                    }
+                    SettingsRowContent(Icons.Rounded.PictureAsPdf, "PDF 报告", enabled = !busy, onClick = { selectedKind = ExportKind.PDF })
                     SettingsDivider()
-                    DataActionRow(Icons.Rounded.TableChart, "Excel 表格", null, !busy) {
-                        selectedKind = ExportKind.EXCEL
-                    }
+                    SettingsRowContent(Icons.Rounded.TableChart, "Excel 表格", enabled = !busy, onClick = { selectedKind = ExportKind.EXCEL })
+                }
+            }
+            item {
+                SettingsCard {
+                    SettingsRowContent(Icons.Rounded.Description, "TXT 文本", enabled = !busy, onClick = { selectedKind = ExportKind.TEXT })
                     SettingsDivider()
-                    DataActionRow(Icons.Rounded.Description, "TXT 文本", null, !busy) {
-                        selectedKind = ExportKind.TEXT
-                    }
-                    SettingsDivider()
-                    DataActionRow(Icons.Rounded.Description, "Markdown", null, !busy) {
-                        selectedKind = ExportKind.MARKDOWN
-                    }
+                    SettingsRowContent(Icons.Rounded.Code, "Markdown", enabled = !busy, onClick = { selectedKind = ExportKind.MARKDOWN })
                 }
             }
         }
     }
 
     selectedKind?.let { kind ->
-        val options = if (kind == ExportKind.PDF) {
+        val options = remember(monthCounts, kind) {
             buildList {
-                years.forEach { year ->
-                    add(Triple(year, "${year}年度", entries.count { monthKey(it.timestamp).startsWith(year) }))
-                    months.filter { it.startsWith("$year-") }.forEach { month ->
-                        add(Triple(month, monthTitle(month), entries.count { monthKey(it.timestamp) == month }))
+                monthCounts.entries.groupBy { it.key.substringBefore('-') }.forEach { (year, months) ->
+                    if (kind == ExportKind.PDF) {
+                        add(Triple(year, "${year}年度", months.sumOf { it.value }))
                     }
+                    months.forEach { (month, count) -> add(Triple(month, monthTitle(month), count)) }
                 }
             }
-        } else {
-            months.map { month -> Triple(month, monthTitle(month), entries.count { monthKey(it.timestamp) == month }) }
         }
         GlassAlertDialog(
             onDismissRequest = { selectedKind = null },
@@ -688,7 +621,6 @@ private fun ExportMonthOption(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SharedBillManagementScreen(
     entries: List<LedgerEntry>,
@@ -701,47 +633,57 @@ private fun SharedBillManagementScreen(
     onDelete: (SharedBillRecord, String) -> Unit,
     onDismissState: () -> Unit
 ) {
+    val cloud = rememberCloudCheck(ProjectDirectory.SHARES)
     var rangeRecord by remember { mutableStateOf<SharedBillRecord?>(null) }
     var extendRecord by remember { mutableStateOf<SharedBillRecord?>(null) }
     var deleteRecord by remember { mutableStateOf<SharedBillRecord?>(null) }
-    val cardShape = MaterialTheme.shapes.large
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = { Text("账单管理", fontWeight = FontWeight.Bold) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
-            )
-        }
+        topBar = { SettingsTopBar("管理共享账单", onBack) }
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
-            contentPadding = ledgerPagePadding(top = 12.dp, bottom = 12.dp) + padding,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = ledgerPagePadding(bottom = 120.dp) + padding,
+            verticalArrangement = Arrangement.spacedBy(SettingsGroupGap)
         ) {
+            if (cloud.available == false) {
+                item {
+                    SettingsCard {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "$CLOUD_PAUSED 这里只显示本机保存的共享记录。",
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            TextButton(onClick = cloud::retry) { Text("重新连接") }
+                        }
+                    }
+                }
+            }
             if (records.isEmpty()) {
                 item {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().ledgerModuleShadow(cardShape),
-                        shape = cardShape,
-                        color = MaterialTheme.colorScheme.surface
-                    ) {
-                        Text("还没有在本机创建过共享账单", modifier = Modifier.padding(22.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    SettingsCard {
+                        Row(
+                            Modifier.padding(horizontal = 16.dp, vertical = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SettingsIcon(Icons.Rounded.FolderShared)
+                            Text("还没有在本机创建过共享账单", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
             items(records, key = SharedBillRecord::id) { record ->
                 val expired = record.expiresAt in 1..System.currentTimeMillis()
-                Surface(
-                    modifier = Modifier.fillMaxWidth().ledgerModuleShadow(cardShape),
-                    shape = cardShape,
-                    color = MaterialTheme.colorScheme.surface
-                ) {
-                    Column(Modifier.padding(horizontal = 15.dp, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(record.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                SettingsCard {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(record.name, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
                             Text(
                                 if (expired) "已失效" else "${daysRemaining(record.expiresAt)} 天后失效",
                                 color = if (expired) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
@@ -753,12 +695,13 @@ private fun SharedBillManagementScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall
                         )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(enabled = !busy, onClick = { rangeRecord = record }) { Text("修改范围") }
-                            TextButton(enabled = !busy, onClick = { extendRecord = record }) { Text("延长时间") }
-                            TextButton(enabled = !busy, onClick = { deleteRecord = record }) {
-                                Text("删除", color = MaterialTheme.colorScheme.error)
-                            }
+                    }
+                    SettingsDivider()
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        TextButton(enabled = !busy && cloud.available == true, onClick = { rangeRecord = record }) { Text("修改范围") }
+                        TextButton(enabled = !busy && cloud.available == true, onClick = { extendRecord = record }) { Text("延长时间") }
+                        TextButton(enabled = !busy && cloud.available == true, onClick = { deleteRecord = record }) {
+                            Text("删除", color = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
@@ -1052,30 +995,6 @@ private fun WorkingDialog(message: String) {
         text = { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { CircularProgressIndicator() } },
         confirmButton = {}
     )
-}
-
-@Composable
-private fun DataActionRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    subtitle: String?,
-    enabled: Boolean,
-    danger: Boolean = false,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 15.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        SettingsIcon(icon, danger)
-        Column(Modifier.weight(1f).padding(horizontal = 11.dp)) {
-            Text(title, fontWeight = FontWeight.SemiBold, color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-            if (!subtitle.isNullOrBlank()) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-    }
 }
 
 @Composable

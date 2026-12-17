@@ -20,7 +20,7 @@ data class ProblemIssueDraft(val text: String, val imageUris: List<Uri>)
 object UserCloudSubmissionManager {
     private const val LOG_DIR = CLOUD_LOG_DIR
     private const val FEEDBACK_DIR = CLOUD_FEEDBACK_DIR
-    private val client = CloudSubmissionClient()
+    private val client = projectCloudClient
     private val historyOperations = Mutex()
     private const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
     private const val MAX_IMAGES_PER_ISSUE = 5

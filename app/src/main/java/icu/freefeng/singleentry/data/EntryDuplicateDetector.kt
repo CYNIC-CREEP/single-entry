@@ -1,6 +1,15 @@
 package icu.freefeng.singleentry.data
 
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Locale
+
+internal data class SharedImportPlan(
+    val entries: List<LedgerEntry>,
+    val duplicates: Int,
+    val noteConflicts: Int
+)
 
 object EntryDuplicateDetector {
     internal fun key(entry: LedgerEntry): String = listOf(
@@ -18,5 +27,22 @@ object EntryDuplicateDetector {
         val known = existing.mapTo(mutableSetOf(), ::key)
         val fresh = incoming.filter { known.add(key(it)) }
         return fresh to (incoming.size - fresh.size)
+    }
+
+    internal fun planSharedImport(
+        existing: List<LedgerEntry>,
+        incoming: List<LedgerEntry>,
+        zone: ZoneId = ZoneId.systemDefault()
+    ): SharedImportPlan {
+        val (fresh, duplicates) = onlyNew(existing, incoming)
+        fun day(entry: LedgerEntry) = Instant.ofEpochMilli(entry.timestamp).atZone(zone).toLocalDate()
+        val noteDays = mutableSetOf<LocalDate>()
+        existing.forEach { if (it.type == EntryType.NOTE) noteDays.add(day(it)) }
+        // Preserve existing daily notes, including notes already accepted earlier in this batch.
+        val entries = fresh.mapNotNull { entry ->
+            if (entry.type == EntryType.NOTE && !noteDays.add(day(entry))) null
+            else if (entry.id == 0L) entry else entry.copy(id = 0L)
+        }
+        return SharedImportPlan(entries, duplicates, fresh.size - entries.size)
     }
 }

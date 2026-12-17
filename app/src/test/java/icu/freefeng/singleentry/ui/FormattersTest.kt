@@ -11,6 +11,12 @@ import java.util.Calendar
 
 class FormattersTest {
     @Test
+    fun recognizedBillsReportOnlyExpenseAndIncome() {
+        assertEquals("支出 ¥101.42 · 收入 ¥0.00", formatRecognizedBillTotals(10142L, 0L))
+        assertEquals("支出 ¥0.00 · 收入 ¥16.50", formatRecognizedBillTotals(0L, 1650L))
+    }
+
+    @Test
     fun parsesCommonMoneyInputToCents() {
         assertEquals(1234L, parseCents("12.34"))
         assertEquals(1200L, parseCents("12"))

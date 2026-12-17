@@ -133,8 +133,8 @@ fun EntryEditorSheet(
         )
     }
     var selectedPlaceTitle by rememberSaveable(editing?.id) { mutableStateOf(editing?.title.orEmpty()) }
-    var placePickerOpen by remember { mutableStateOf(false) }
-    var newFrequentPlaceName by rememberSaveable { mutableStateOf<String?>(null) }
+    var placePickerOpen by rememberSaveable(editing?.id) { mutableStateOf(false) }
+    var newFrequentPlaceName by rememberSaveable(editing?.id) { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var transferredTitle by rememberSaveable(editing?.id) { mutableStateOf<String?>(null) }
     var pendingAmountTransfer by remember(editing?.id, entryType, title, amount) {
@@ -196,10 +196,6 @@ fun EntryEditorSheet(
             recognizedPlaceKind = currentTitlePlaceKind
         )
     }
-    val validAmountAndTitle = title.isNotBlank() && amountCents != null && amountCents > 0
-    val showAddFrequentPlace = contextMode == EntryContextMode.FREQUENT_PLACE &&
-        validAmountAndTitle &&
-        effectivePlace == null
     val quickEntries = remember(recentEntries, entryType, editing?.id) {
         recentEntries.asSequence()
             .filter { it.id != editing?.id && it.type == entryType && it.type != EntryType.NOTE }
@@ -430,20 +426,12 @@ fun EntryEditorSheet(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        effectivePlace?.let { "${it.kind.emoji} ${it.name}" }
-                                            ?: if (places.isEmpty()) "还没有常去地点" else "选择地点（可选）",
+                                        effectivePlace?.let { "${it.kind.emoji} ${it.name}" } ?: "选择地点",
                                         modifier = Modifier.weight(1f),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.outline)
                                 }
-                            }
-                            if (effectivePlace == null) {
-                                TextButton(
-                                    onClick = { newFrequentPlaceName = title.trim() },
-                                    enabled = showAddFrequentPlace,
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                ) { Text("添加到常去地点") }
                             }
                         } else if (contextMode == EntryContextMode.RAIL_ROUTE) {
                             Column(
@@ -579,6 +567,19 @@ fun EntryEditorSheet(
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } }
         )
     }
+    if (placePickerOpen) {
+        PlacePickerDialog(
+            places = places,
+            selected = effectivePlace,
+            onDismiss = { placePickerOpen = false },
+            onAddPlace = { newFrequentPlaceName = title.trim().take(40) },
+            onSelected = {
+                selectedPlace = it
+                selectedPlaceTitle = title
+                placePickerOpen = false
+            }
+        )
+    }
     newFrequentPlaceName?.let { name ->
         PlaceEditorDialog(
             editing = null,
@@ -590,19 +591,8 @@ fun EntryEditorSheet(
                 selectedPlace = onAddPlace(place)
                 selectedPlaceTitle = title
                 newFrequentPlaceName = null
-                Toast.makeText(context, "已添加到常去地点", Toast.LENGTH_SHORT).show()
-            }
-        )
-    }
-    if (placePickerOpen) {
-        PlacePickerDialog(
-            places = places,
-            selected = effectivePlace,
-            onDismiss = { placePickerOpen = false },
-            onSelected = {
-                selectedPlace = it
-                selectedPlaceTitle = title
                 placePickerOpen = false
+                Toast.makeText(context, "已添加到常去地点", Toast.LENGTH_SHORT).show()
             }
         )
     }

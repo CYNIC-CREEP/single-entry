@@ -7,6 +7,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
 import java.security.MessageDigest
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -22,7 +23,15 @@ internal data class AssistantChatDay(val day: String, val turns: List<AssistantC
             .filter { turn -> turn.followUp != null &&
                 (turn.contextKey == contextKey || (conversationKey != null && turn.conversationKey == conversationKey))
             }
-        val newest = compatible.firstOrNull() ?: return null
+        val latestChat = compatible.firstOrNull() ?: return null
+        val date = LocalDate.parse(day)
+        // An earlier version saved some missed date-only follow-ups as empty queries.
+        val newest = compatible.dropWhile { turn ->
+            val query = requireNotNull(turn.followUp)
+            turn.local && query.reusableScope == null && query.merchantName == null &&
+                query.scopeSummary.isBlank() && query.verifiedFacts.isBlank() &&
+                assistantDateFollowUpPeriods(turn.question, date) != null
+        }.firstOrNull() ?: latestChat
         val latest = requireNotNull(newest.followUp)
         val restoredFacts = if (newest.contextKey != contextKey) "" else if (latest.continuesQuery && latest.verifiedFacts.isBlank()) {
             compatible.filter { it.contextKey == contextKey }.mapNotNull { it.followUp }.firstOrNull {
@@ -50,7 +59,8 @@ internal data class AssistantChatTurn(
     val evidence: List<AssistantChatEvidence> = emptyList(),
     val followUp: AssistantQueryTurn? = null,
     val contextKey: String = "",
-    val conversationKey: String = ""
+    val conversationKey: String = "",
+    val actions: List<AssistantAppAction> = emptyList(),
 )
 
 /** Existing ledger rows are linked by ID and revision, with no duplicate copy of their details. */
@@ -112,6 +122,43 @@ private fun JSONArray.objects(): List<JSONObject> =
 private fun JSONObject.text(key: String): String? =
     (opt(key) as? String)?.takeIf(String::isNotBlank)
 
+private fun AssistantQueryScope.toSavedScope(): JSONObject {
+    fun encodeFilters(filters: List<AssistantQueryFilter>) = JSONArray(filters.map {
+        JSONObject().put("kind", it.kind.name).put("value", it.value).put("label", it.label)
+    })
+    return JSONObject().put("start", start?.toString() ?: JSONObject.NULL).put("end", end.toString())
+        .put("flow", flow.name).put("include", encodeFilters(include)).put("exclude", encodeFilters(exclude))
+        .put("matchAll", matchAll).put("weekdays", JSONArray(weekdays.map(DayOfWeek::name)))
+        .put("order", order.name).put("limit", limit).put("periodLabel", periodLabel)
+        .put("merchantDiningOnly", merchantDiningOnly)
+}
+
+private fun JSONObject.toReusableScope(): AssistantQueryScope? = runCatching {
+    fun decodeFilters(key: String): List<AssistantQueryFilter> {
+        val array = getJSONArray(key)
+        require(array.length() <= MAX_ASSISTANT_LEDGER_FILTERS)
+        return List(array.length()) { index ->
+            val filter = array.getJSONObject(index)
+            val kind = AssistantFilterKind.valueOf(filter.getString("kind"))
+            val value = filter.getString("value")
+            val label = filter.getString("label")
+            require(value.isNotBlank() && label.isNotBlank())
+            AssistantQueryFilter(kind, value, label)
+        }
+    }
+    val start = if (isNull("start")) null else LocalDate.parse(getString("start"))
+    val end = LocalDate.parse(getString("end"))
+    val days = getJSONArray("weekdays")
+    val limit = getInt("limit")
+    require((start == null || start <= end) && days.length() <= 7 && limit in 1..50)
+    AssistantQueryScope(
+        start, end, AssistantQueryFlow.valueOf(getString("flow")), decodeFilters("include"), decodeFilters("exclude"),
+        getBoolean("matchAll"), List(days.length()) { DayOfWeek.valueOf(days.getString(it)) }.toSet(),
+        AssistantQueryOrder.valueOf(getString("order")), limit,
+        periodLabel = text("periodLabel"), merchantDiningOnly = getBoolean("merchantDiningOnly")
+    )
+}.getOrNull()
+
 internal fun encodeAssistantChatDay(day: AssistantChatDay): String = JSONObject()
     .put("version", 1)
     .put("turns", JSONArray(day.turns.map { turn ->
@@ -123,11 +170,16 @@ internal fun encodeAssistantChatDay(day: AssistantChatDay): String = JSONObject(
             .put("local", turn.local)
             .put("context", turn.contextKey)
             .put("conversationKey", turn.conversationKey)
+            .apply {
+                if (turn.actions.isNotEmpty()) put("actions", JSONArray(turn.actions.map { it.encode() }))
+            }
             .put("followUp", turn.followUp?.let {
                 JSONObject().put("question", it.question).put("scope", it.scopeSummary).put("clarification", it.clarification)
                     .apply {
                         if (it.verifiedFacts.isNotBlank()) put("verifiedFacts", it.verifiedFacts)
                         if (it.continuesQuery) put("continuesQuery", true)
+                        it.merchantName?.let { name -> put("merchant", name) }
+                        it.reusableScope?.let { scope -> put("reusableScope", scope.toSavedScope()) }
                     }
             })
             .put("evidence", JSONArray(turn.evidence.map { scope ->
@@ -153,11 +205,14 @@ internal fun decodeAssistantChatDay(day: String, raw: String): AssistantChatDay 
             local = turn.optBoolean("local"),
             contextKey = turn.optString("context"),
             conversationKey = turn.optString("conversationKey"),
+            actions = turn.optJSONArray("actions")?.objects()?.mapNotNull(AssistantAppAction::decode).orEmpty(),
             followUp = turn.optJSONObject("followUp")?.let {
                 AssistantQueryTurn(
                     it.getString("question"), it.optString("scope"), it.optString("clarification"),
                     it.optString("verifiedFacts").takeIf { facts -> facts.length <= 20_000 }.orEmpty(),
-                    it.optBoolean("continuesQuery")
+                    it.optBoolean("continuesQuery"),
+                    merchantName = it.text("merchant"),
+                    reusableScope = it.optJSONObject("reusableScope")?.toReusableScope(),
                 )
             },
             evidence = turn.getJSONArray("evidence").objects().map { scope ->

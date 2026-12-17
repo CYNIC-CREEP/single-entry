@@ -17,4 +17,9 @@ class LedgerFontStyleTest {
         assertEquals(1, availableLedgerFontStyle(1))
         assertEquals(3, availableLedgerFontStyle(3))
     }
+
+    @Test
+    fun markerGothicRemainsSelectedAfterReload() {
+        assertEquals(4, availableLedgerFontStyle(AppPreferences(fontStyle = 4).fontStyle))
+    }
 }

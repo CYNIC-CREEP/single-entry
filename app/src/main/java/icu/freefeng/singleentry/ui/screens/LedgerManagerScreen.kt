@@ -84,6 +84,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import icu.freefeng.singleentry.ui.ledgerModuleShadow
 import icu.freefeng.singleentry.ui.ledgerPagePadding
@@ -342,7 +343,7 @@ fun LedgerManagerScreen(
                     selectedIds = if (ids.all(selectedIds::contains)) selectedIds - ids else selectedIds + ids
                 },
                 onLongClick = { longPressedEntries ->
-                    if (preferences.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     selectionMode = true
                     selectedIds = selectedIds + longPressedEntries.map { it.id }
                 },
@@ -417,7 +418,7 @@ fun LedgerManagerScreen(
             onSave = {
                 val savedId = onSave(it)
                 if (it.id == 0L && it.type != EntryType.NOTE) arrival.mark(savedId)
-                if (preferences.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 showEditor = false
                 editing = null
             },
@@ -516,6 +517,24 @@ fun RoundedDatePickerDialog(
     }
 }
 
+private val DayLedgerSpacing = 10.dp
+
+/** LazyColumn has already excluded the floating action and dock via its content padding. */
+internal object EmptyDayLedgerArrangement : Arrangement.Vertical {
+    override val spacing = DayLedgerSpacing
+
+    override fun Density.arrange(totalSize: Int, sizes: IntArray, outPositions: IntArray) {
+        val gap = spacing.roundToPx()
+        var top = 0
+        sizes.forEachIndexed { index, height ->
+            // Keep the day, optional week and ledger heading in place. Only the hint moves.
+            if (index == sizes.lastIndex) top += (totalSize - top - height).coerceAtLeast(0) / 2
+            outPositions[index] = top
+            top += height + gap
+        }
+    }
+}
+
 @Composable
 private fun DayLedgerPage(
     day: Long,
@@ -552,7 +571,7 @@ private fun DayLedgerPage(
         // scroll/jump at both the top and bottom edges.
         overscrollEffect = null,
         contentPadding = ledgerPagePadding(top = 4.dp, bottom = bottomClearance + 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = if (entries.isEmpty()) EmptyDayLedgerArrangement else Arrangement.spacedBy(DayLedgerSpacing)
     ) {
         item {
             DayTotalsCard(day, expense, income, onChooseDate)
@@ -572,9 +591,12 @@ private fun DayLedgerPage(
         }
         if (entries.isEmpty()) {
             item {
-                Box(Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
-                    Text("这一天没有记录喔(◦˙▽˙◦)", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                Text(
+                    "这一天没有记录喔(◦˙▽˙◦)",
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         } else {
             items(displayItems, key = { it.key }) { item ->

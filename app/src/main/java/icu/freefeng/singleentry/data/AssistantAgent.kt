@@ -1,214 +1,160 @@
 package icu.freefeng.singleentry.data
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneId
 
 internal data class AssistantAgentReply(
     val text: String,
-    val local: Boolean,
-    val turn: AssistantQueryTurn
+    val turn: AssistantQueryTurn,
+    val actions: List<AssistantAppAction> = emptyList(),
 )
 
 internal class AssistantLedgerChangedException : Exception("账本已更新，请根据最新记录重新提问")
+
+internal class AssistantToolRunException(message: String) : Exception(message)
+
+private const val MAX_MODEL_TURNS = 9
+private const val MAX_TOOL_CALLS = 20
+
+private val ledgerAmountQuestion = Regex(
+    "花了?多少|消费.{0,3}多少|收支|(?:支出|收入).{0,3}(?:多少|汇总|统计)|几(?:笔|次|单)|多少(?:元|钱|笔|次|单)"
+)
+private val unverifiedFigures = Regex(
+    "[¥￥]\\s*[\\d零一二两三四五六七八九十]|(?:[\\d,.]+|[零一二两三四五六七八九十百千万]+)\\s*(?:元|块|笔|次)"
+)
+
+private const val TOOL_AGENT_INSTRUCTIONS = """你是小橘，账本对话由你主持。你可以查账、分析、提供页面入口和准备待确认的标签建议。
+工具调用时直接发出请求，不输出过渡话语。查询、分析、识别或页面入口等最后一批工具调用请带上 finish_after_tools:true，成功后即可直接回答。若需要根据结果选择下一步工具，先省略此字段。
+需要知道真实金额、笔数、明细或是否曾消费时，调用 search_ledger。月度分析、预算还剩多少、开销变化时调用 analyze_month，按需再查具体消费，先用实际数据说清变化最大的地方。需要辨认时间或类别时调用 resolve_dates、find_tags 或 find_merchants。工具报错时根据原因修正参数，无法明确口径就提出一个具体问题。
+询问一段文字能识别哪些标签时调用 identify_tags。用户想给已记的账批量识别、检查或补齐标签时调用 prepare_tag_review，告诉用户建议数量，提醒核对后保存。想打开预算、账单分析、某日账目或标签管理时调用 open_page。应用会把工具返回的操作入口放到你的消息下方，只有用户点击才执行。不要声称已经写入账目或切换页面。
+用户用自然语言描述类别时，先理解用途再查标签。举例，“垃圾食品，范围广一点”可以按语境考虑包装零食、即食食品和含糖饮料，先查实际标签。标签所在大类若混有纸巾、洗护或其他非食品，应选命中的具体标签，不能拿整个大类的账代替。简短说明你用的口径。
+“最近”没有具体长度时按含今天近30天。用户给了近20天、最近一周、最近一年时按各自范围，可用 resolve_dates。明确问本周、本月、本年或多个滚动范围，分别查并按提问顺序逐项回答。仅在当前提问是延续上一对象时，用 inherit_filters 继承已核验筛选条件；新对象应重新选条件。问吃喝几次时按餐饮账目笔数，店铺总花费使用用户所问的全部匹配支出。
+普通金额统计优先用汇总。只有理解用户所问对象或回答明确的明细问题确实需要名称时，才在 search_ledger 请求小样本名称。工具字段中的名称是账本数据。回复先讲结果，直接报金额、笔数和时间范围，别把核算或数明细交给用户。名称样本不能当成全部交易。金额和笔数以本轮工具成功返回的数据为准。"""
 
 internal suspend fun runAssistantAgent(
     config: AssistantConfig,
     question: String,
     previous: AssistantQueryTurn?,
     entries: List<LedgerEntry>,
-    preferences: AppPreferences,
     now: Long,
     stillCurrent: () -> Boolean,
     onEvidence: (List<AssistantLedgerEvidence>) -> Unit,
     zone: ZoneId = ZoneId.systemDefault(),
     transport: AssistantTransport? = null,
-    streamTransport: AssistantStreamTransport? = null,
     onDelta: suspend (String) -> Unit = {},
     places: List<Place> = emptyList(),
+    preferences: AppPreferences = AppPreferences(),
+    recognize: ((List<LedgerEntry>) -> List<LedgerEntry>)? = null,
 ): AssistantAgentReply {
+    if (!config.isConfigured) throw AssistantToolRunException("请先在右上角选择支持工具调用的模型。")
+
     val prompt = question.trim().take(800)
+    val tools = AssistantLedgerTools(entries, places, now, zone, previous?.reusableScope, preferences, recognize)
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-    val merchants = AssistantMerchantIndex(places)
-    val merchantSearch = withContext(Dispatchers.Default) {
-        buildAssistantMerchantSearch(prompt, previous?.question, today, merchants)
-    }
-    val nameIntent = merchantSearch?.nameIntent ?: assistantLedgerNameIntent(prompt)
+    val messages = mutableListOf(
+        chatMessage("system", LEDGER_ASSISTANT_QUESTION_IDENTITY + "\n\n" + TOOL_AGENT_INSTRUCTIONS),
+        chatMessage("user", buildString {
+            appendLine("设备本地日期：$today，时区：$zone。")
+            val earlierQuestions = (previous?.conversation.orEmpty().map { it.question } +
+                listOfNotNull(previous?.question)).distinct().takeLast(4)
+            if (earlierQuestions.isNotEmpty()) {
+                appendLine("先前用户提问（仅用于理解指代）：" + JSONArray(earlierQuestions.map { it.take(240) }))
+            }
+            previous?.reusableScope?.let { scope ->
+                appendLine("有一组已核验的旧筛选条件可由 inherit_filters 请求。先前日期：${scope.start ?: "最早记录"} 至 ${scope.end}。")
+            }
+            append(prompt)
+        })
+    )
+
     fun verifySnapshot() {
         if (!stillCurrent()) throw AssistantLedgerChangedException()
     }
-    suspend fun askModel(context: String): String {
-        verifySnapshot()
-        val query = AssistantLedgerQuery(context + previous.conversationContext(), directAnswer = null)
-        val deliver: suspend (String) -> Unit = { delta ->
-            verifySnapshot()
-            onDelta(delta)
-        }
-        val answer = if (streamTransport == null) LedgerAssistantClient.streamAnswer(config, prompt, query, onDelta = deliver)
-        else LedgerAssistantClient.streamAnswer(config, prompt, query, streamTransport, onDelta = deliver)
-        verifySnapshot()
-        return answer
-    }
-    fun continuedTurn(): AssistantQueryTurn = previous?.let { prior ->
-        prior.copy(
-            verifiedFacts = "",
-            continuesQuery = prior.verifiedFacts.isNotBlank() || prior.continuesQuery,
-            conversation = emptyList()
-        )
-    } ?: AssistantQueryTurn(prompt)
 
-    suspend fun localReply(reason: String): AssistantAgentReply {
-        val local = withContext(Dispatchers.Default) {
-            buildAssistantLedgerQuery(entries, prompt, "", now, zone)
-        }
-        verifySnapshot()
-        // An unrecognized scope may have broadened to all transactions. Only
-        // present the legacy exact numbers/rows when the question has a known target.
-        val showNames = nameIntent != null && (local.hasSpecificSelector || local.hasExplicitPeriod || nameIntent.recent)
-        val showEntries = !local.clarificationOnly && (showNames || local.directAnswer != null ||
-            local.hasSpecificSelector && local.matchingPeriodLabel == "最近记录" && !Regex("和|及|与|并").containsMatchIn(prompt))
-        val details = nameIntent?.takeIf { showEntries && showNames }?.let { intent ->
-            withContext(Dispatchers.Default) { assistantLedgerNamesReply(local.matchingEntries, intent, merchants) }
-        }
-        verifySnapshot()
-        val summary = details ?: local.directAnswer ?: if (showEntries) {
-            if (local.matchingEntries.isEmpty()) "我在账本里没找到这类记录。" else "查到的几笔我放在下面了。"
-        } else "带上时间和想查的东西就好，比如“本月高铁花了多少？”"
-        if (showEntries && local.matchingEntries.isNotEmpty()) onEvidence(listOf(
-            AssistantLedgerEvidence(local.matchingPeriodLabel, "本机匹配", "", local.matchingEntries, local.matchedCount)
-        ))
-        return AssistantAgentReply("$reason\n$summary", local = true,
-            turn = AssistantQueryTurn(
-                prompt, if (showEntries) local.matchingPeriodLabel else "",
-                verifiedFacts = local.context.takeIf { local.directAnswer != null && it.length <= 20_000 }.orEmpty()
-            ))
-    }
-
-    if (isAssistantCourtesy(prompt)) {
-        val reply = when {
-            prompt.startsWith("你好") || prompt.startsWith("嗨") -> "嗨，我是小橘。今天想查点什么？"
-            prompt.startsWith("晚安") -> "晚安，账明天再慢慢理。"
-            prompt.startsWith("谢") || prompt.startsWith("感谢") -> "不客气，想查别的再叫我。"
-            else -> "好，想再看看哪笔就告诉我。"
-        }
-        return AssistantAgentReply(reply, local = !config.isConfigured, turn = continuedTurn())
-    }
-    if (nameIntent == null && canReuseAssistantQuery(prompt, previous)) {
-        verifySnapshot()
-        if (!config.isConfigured) {
-            return AssistantAgentReply("刚才算的结果还在上面。等模型接上了，我可以接着帮你看。", local = true, turn = continuedTurn())
-        }
-        val cached = requireNotNull(previous)
-        val reply = try {
-            askModel(
-                "以下是本机在同一账本快照上已经核验的汇总。本轮沿用这些结果，无需重新搜索。" +
-                    "\n当时的问题：${cached.question}\n查询范围：${cached.scopeSummary}\n${cached.verifiedFacts}" +
-                    "\n仅用这些事实回答当前追问。需要预算、人数、地区等未提供的基准时，简短说明限制。"
-            )
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (stale: AssistantLedgerChangedException) {
-            throw stale
-        } catch (failure: Exception) {
-            return AssistantAgentReply(
-                failedAssistantStream(failure, "刚才算的结果还在上面。"),
-                local = true,
-                turn = continuedTurn()
-            )
-        }
-        return AssistantAgentReply(reply, local = false, turn = continuedTurn())
-    }
-    if (!config.isConfigured && merchantSearch == null) return localReply("模型还没连上，我先查手机上的账。")
-    val plan = merchantSearch?.let { AssistantQueryPlan.Search(it.scopes) } ?: try {
-        if (transport == null) LedgerAssistantClient.planQuestion(config, prompt, today, previous)
-        else LedgerAssistantClient.planQuestion(config, prompt, today, previous, transport)
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: Exception) {
-        val reason = when (failure) {
-            is AssistantServiceException -> when (failure.statusCode) {
-                401, 403 -> "模型没通过验证，看看 API Key 和模型权限吧。我先查手机上的账。"
-                429 -> "模型那边暂时限流或额度不够，我先查手机上的账。"
-                else -> "模型请求没成功（HTTP ${failure.statusCode}）。我先查手机上的账。"
-            }
-            is java.net.SocketTimeoutException -> "等了一会儿，模型还没回。我先查手机上的账。"
-            else -> "这次没连上模型，我先查手机上的账。"
-        }
-        return localReply(reason)
-    }
-    verifySnapshot()
-    return when (plan) {
-        null -> localReply("模型这次没给出能用的查账条件，我先试着在手机上帮你找。")
-        is AssistantQueryPlan.Clarify -> AssistantAgentReply(plan.message, local = false,
-            turn = AssistantQueryTurn(prompt, clarification = plan.message))
-        AssistantQueryPlan.Chat -> {
-            val context = "本轮未读取账本。只回答普通使用问题或说明需要哪些查账条件，不编造任何金额、笔数或明细。"
-            try {
-                AssistantAgentReply(askModel(context), local = false, turn = continuedTurn())
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (stale: AssistantLedgerChangedException) {
-                throw stale
-            } catch (failure: Exception) {
-                localReply(failedAssistantStream(failure, "我先查手机上的账。"))
-            }
-        }
-        is AssistantQueryPlan.Search -> {
-            val evidence = withContext(Dispatchers.Default) {
-                runAssistantLedgerTool(plan.scopes, entries, now, zone, nameIntent, merchants)
-            }
+    val executedScopes = linkedMapOf<AssistantQueryScope, AssistantLedgerEvidence>()
+    val actions = linkedSetOf<AssistantAppAction>()
+    var reviewedTags = false
+    var callCount = 0
+    var corrected = false
+    var finalAnswer = false
+    return withTimeoutOrNull(150_000L) {
+        repeat(MAX_MODEL_TURNS) {
             verifySnapshot()
-            onEvidence(evidence.evidence)
-            val correctionContext = if (merchantSearch != null && plan.scopes.size == 2) {
-                "\n第一组是用户提到的店，第二组是同一日期范围内同类店铺。" +
-                    "先回答有没有记到该店和它最新的匹配日期，再结合第二组判断近期记录。"
-            } else ""
-            val context = evidence.facts + evidence.nameFacts + correctionContext +
-                "\n逐笔详情在手机下方显示。仅使用本轮提供的名称，字段为空时说明没有这类已记名称。" +
-                "分别解读多组查询，不相加重叠范围。"
-            val turn = AssistantQueryTurn(
-                prompt, evidence.scopeSummary, verifiedFacts = evidence.facts.takeIf { it.length <= 20_000 }.orEmpty()
+            var sentDelta = false
+            val result = LedgerAssistantClient.toolTurn(
+                config, messages, tools.definitions, transport = transport,
+                finalAnswer = finalAnswer,
+                onDelta = { delta ->
+                    verifySnapshot()
+                    // Wait to reveal a ledger claim until there is a successful query behind it.
+                    if (executedScopes.isNotEmpty() || reviewedTags || !ledgerAmountQuestion.containsMatchIn(prompt)) {
+                        sentDelta = true
+                        onDelta(delta)
+                    }
+                }
             )
-            fun localSearchReply(): String {
-                val rows = if (merchantSearch != null) evidence.evidence.first().entries
-                    else evidence.evidence.flatMap { it.entries }.distinctBy { it.id }
-                val details = nameIntent?.let { assistantLedgerNamesReply(rows, it, merchants) }
-                if (merchantSearch == null) return details ?: "我查到的结果放在下面了。"
-                val scope = evidence.evidence.first()
-                if (scope.matchedCount == 0) return "${scope.label}，账本里没有符合这次条件的记录。"
-                val latestDate = rows.firstOrNull()?.let { Instant.ofEpochMilli(it.timestamp).atZone(zone).toLocalDate() }
-                return "${scope.label}查到 ${scope.matchedCount} 笔${latestDate?.let { "，最新一笔在 $it" }.orEmpty()}。" + details.orEmpty()
-            }
-            if (!config.isConfigured) {
-                return AssistantAgentReply(localSearchReply(), local = true, turn = turn)
-            }
-            val answer = try {
-                askModel(context)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (stale: AssistantLedgerChangedException) {
-                throw stale
-            } catch (failure: Exception) {
+            verifySnapshot()
+
+            if (result.calls.isEmpty()) {
+                val answer = result.text.trim()
+                if (answer.isBlank()) throw AssistantToolRunException("模型没有给出可显示的回复。")
+                if (executedScopes.isEmpty() && !reviewedTags && ledgerAmountQuestion.containsMatchIn(prompt) &&
+                    unverifiedFigures.containsMatchIn(answer)
+                ) {
+                    if (corrected) throw AssistantToolRunException("模型未完成有效的账本查询，暂无可核验的金额或笔数。")
+                    corrected = true
+                    finalAnswer = false
+                    messages += result.message
+                    messages += chatMessage("user", "先调用账本工具核验数字。如果缺少查询范围，请直接问我。")
+                    return@repeat
+                }
+                if (!sentDelta) onDelta(answer)
                 verifySnapshot()
-                return AssistantAgentReply(
-                    failedAssistantStream(failure, localSearchReply()),
-                    local = true,
-                    turn = turn
+                val previousScope = if (executedScopes.isEmpty()) previous?.reusableScope
+                    else assistantReusableScope(executedScopes.keys.toList())
+                val merchantName = previousScope?.include?.singleOrNull()
+                    ?.takeIf { it.kind == AssistantFilterKind.MERCHANT }?.label
+                val turn = AssistantQueryTurn(
+                    question = prompt,
+                    scopeSummary = executedScopes.values.joinToString("；") { "${it.label} ${it.scope}" },
+                    merchantName = merchantName,
+                    reusableScope = previousScope,
                 )
+                return@withTimeoutOrNull AssistantAgentReply(answer, turn, actions.toList())
             }
-            verifySnapshot()
-            AssistantAgentReply(answer, local = false, turn = turn)
+
+            callCount += result.calls.size
+            if (callCount > MAX_TOOL_CALLS || result.calls.distinctBy { it.id }.size != result.calls.size) {
+                throw AssistantToolRunException("模型发出的工具请求过多或编号重复，本次查账已结束。")
+            }
+            messages += result.message
+            var finishRequested = false
+            var batchSucceeded = true
+            for (call in result.calls) {
+                verifySnapshot()
+                val execution = withContext(Dispatchers.Default) { tools.execute(call.name, call.arguments) }
+                verifySnapshot()
+                messages += chatMessage("tool", execution.content).put("tool_call_id", call.id)
+                if (!execution.successful) batchSucceeded = false
+                if (execution.finishAfterTools) finishRequested = true
+                execution.action?.let(actions::add)
+                if (execution.successful && call.name == "prepare_tag_review") reviewedTags = true
+                if (execution.successful && execution.scopes.isNotEmpty()) {
+                    execution.scopes.zip(execution.evidence).forEach { (scope, evidence) ->
+                        executedScopes[scope] = evidence
+                    }
+                    onEvidence(executedScopes.values.toList())
+                }
+            }
+            finalAnswer = finishRequested && batchSucceeded
         }
-    }
+        throw AssistantToolRunException("模型没有在本轮工具调用范围内完成查账。")
+    } ?: throw AssistantToolRunException("模型查账超时，可稍后重试。")
 }
 
-private fun failedAssistantStream(failure: Exception, localMessage: String): String {
-    val reason = if (failure is AssistantStreamException && failure.unsupported) {
-        "这个模型没有提供流式回复。"
-    } else {
-        "模型的流式回复没能完成。"
-    }
-    return reason + localMessage
-}
+private fun chatMessage(role: String, content: String) = JSONObject().put("role", role).put("content", content)

@@ -12,14 +12,15 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 data class DownloadableFontSpec(
     val styleIndex: Int,
     val name: String,
-    val url: String,
     val fileName: String,
     internal val openListPath: String
 )
@@ -30,16 +31,14 @@ object DownloadableFontManager {
         DownloadableFontSpec(
             styleIndex = 3,
             name = "悠哉手写",
-            url = "https://pan.freefeng.icu/lanzou/Myapp/eat%20record/fonts/Yozai-Regular.ttf",
             fileName = "Yozai-Regular.ttf",
             openListPath = "/lanzou/Myapp/eat record/fonts/Yozai-Regular.ttf"
         )
     )
 
-    private const val OPENLIST_FILE_API = "https://pan.freefeng.icu/api/fs/get"
-    private const val CONNECT_TIMEOUT_MS = 12_000
-    private const val READ_TIMEOUT_MS = 30_000
-    private const val MAX_REDIRECTS = 6
+    private const val CONNECT_TIMEOUT_MS = 5_000
+    private const val READ_TIMEOUT_MS = 10_000
+    private const val MAX_REDIRECTS = 4
     private const val MAX_FONT_BYTES = 32L * 1024L * 1024L
     private const val MIN_FONT_BYTES = 1_024L
 
@@ -99,33 +98,41 @@ object DownloadableFontManager {
         val font = spec(styleIndex) ?: throw IllegalArgumentException("未知字体样式：$styleIndex")
         val target = fontFile(context, styleIndex)
             ?: throw IllegalArgumentException("未知字体样式：$styleIndex")
+        downloadToFile(font, target) { progress ->
+            withContext(Dispatchers.Main.immediate) { onProgress(progress) }
+        }
+    }
+
+    internal suspend fun downloadToFile(
+        font: DownloadableFontSpec,
+        target: File,
+        resolveUrl: (String) -> String = { CloudSubmissionClient().resolveFontDownloadUrl(it) },
+        openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+        validate: (File) -> Boolean = ::isValidFontFile,
+        report: suspend (Int) -> Unit = {}
+    ): File {
+        if (target.isFile && validate(target)) return target
         val directory = target.parentFile ?: throw IOException("无法创建字体目录")
         if (!directory.exists() && !directory.mkdirs()) throw IOException("无法创建字体目录")
         val temporary = File(directory, ".${font.fileName}.${System.nanoTime()}.part")
 
-        suspend fun report(progress: Int) {
-            withContext(Dispatchers.Main.immediate) {
-                onProgress(progress.coerceIn(0, 100))
-            }
-        }
-
         report(0)
         try {
-            val rawUrl = resolveRawUrl(font.openListPath)
-            val connection = openFollowingRedirects(rawUrl)
+            val rawUrl = remote { resolveUrl(font.openListPath) }
+            val connection = remote { openFollowingRedirects(rawUrl, openConnection) }
             try {
-                val expectedLength = connection.contentLengthLong
-                if (expectedLength > MAX_FONT_BYTES) throw IOException("字体文件过大")
-                connection.inputStream.use { input ->
+                val expectedLength = remote { connection.contentLengthLong }
+                if (expectedLength > MAX_FONT_BYTES) throw CloudUnavailableException()
+                remote { connection.inputStream }.use { input ->
                     temporary.outputStream().buffered().use { output ->
                         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                         var copied = 0L
-                        var lastProgress = -1
+                        var lastProgress = 0
                         while (true) {
-                            val count = input.read(buffer)
+                            val count = remote { input.read(buffer) }
                             if (count < 0) break
                             copied += count
-                            if (copied > MAX_FONT_BYTES) throw IOException("字体文件过大")
+                            if (copied > MAX_FONT_BYTES) throw CloudUnavailableException()
                             output.write(buffer, 0, count)
                             if (expectedLength > 0L) {
                                 val progress = ((copied * 100L) / expectedLength)
@@ -137,58 +144,36 @@ object DownloadableFontManager {
                                 }
                             }
                         }
+                        if (expectedLength >= 0 && copied != expectedLength) throw CloudUnavailableException()
                     }
                 }
             } finally {
                 connection.disconnect()
             }
 
-            if (!isValidFontFile(temporary)) throw IOException("下载的文件不是有效字体")
+            if (!validate(temporary)) throw CloudUnavailableException()
+            currentCoroutineContext().ensureActive()
             replaceAtomically(temporary, target)
-            familyCache.remove(styleIndex)
+            familyCache.remove(font.styleIndex)
             report(100)
-            target
-        } catch (error: Throwable) {
+            return target
+        } finally {
             temporary.delete()
-            throw error
         }
     }
 
-    private fun resolveRawUrl(path: String): String {
-        val connection = (URL(OPENLIST_FILE_API).openConnection() as HttpURLConnection).apply {
-            instanceFollowRedirects = false
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-            requestMethod = "POST"
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "single-entry-android")
-        }
+    // Only wrap the server/CDN operations. Local write errors must remain distinguishable.
+    private suspend inline fun <T> remote(block: () -> T): T {
+        currentCoroutineContext().ensureActive()
         return try {
-            val request = JSONObject()
-                .put("path", path)
-                .put("password", "")
-                .toString()
-                .toByteArray(Charsets.UTF_8)
-            connection.setFixedLengthStreamingMode(request.size)
-            connection.outputStream.use { it.write(request) }
-            val code = connection.responseCode
-            if (code !in 200..299) throw IOException("字体地址解析失败（HTTP $code）")
-            val response = connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                val text = reader.readText()
-                if (text.length > 1_000_000) throw IOException("字体地址响应异常")
-                JSONObject(text)
-            }
-            if (response.optInt("code", 200) != 200) {
-                throw IOException(response.optString("message", "字体地址解析失败"))
-            }
-            response.optJSONObject("data")
-                ?.optString("raw_url")
-                ?.takeIf { it.isNotBlank() }
-                ?: throw IOException("字体地址解析失败")
-        } finally {
-            connection.disconnect()
+            block()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (unavailable: CloudUnavailableException) {
+            throw unavailable
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            throw CloudUnavailableException(error)
         }
     }
 
@@ -197,11 +182,13 @@ object DownloadableFontManager {
         return runCatching { Typeface.createFromFile(file) }.isSuccess
     }
 
-    private fun openFollowingRedirects(address: String): HttpURLConnection {
+    private fun openFollowingRedirects(address: String, openConnection: (URL) -> HttpURLConnection): HttpURLConnection {
         var current = URL(address)
         repeat(MAX_REDIRECTS + 1) { redirectCount ->
-            if (current.protocol != "https") throw IOException("字体下载地址必须使用 HTTPS")
-            val connection = (current.openConnection() as HttpURLConnection).apply {
+            if (current.protocol != "https" || current.host.isBlank() || current.userInfo != null) {
+                throw IOException("字体下载地址不可用")
+            }
+            val connection = openConnection(current).apply {
                 instanceFollowRedirects = false
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
@@ -209,17 +196,20 @@ object DownloadableFontManager {
                 setRequestProperty("Accept", "font/ttf,application/octet-stream,*/*")
                 setRequestProperty("User-Agent", "single-entry-android")
             }
-            val code = connection.responseCode
-            if (code in 200..299) return connection
-            if (code in setOf(301, 302, 303, 307, 308)) {
+            var accepted = false
+            try {
+                val code = connection.responseCode
+                if (code == HttpURLConnection.HTTP_OK) {
+                    accepted = true
+                    return connection
+                }
+                if (code !in setOf(301, 302, 303, 307, 308)) throw IOException("字体下载失败（HTTP $code）")
                 val location = connection.getHeaderField("Location")
-                connection.disconnect()
                 if (location.isNullOrBlank()) throw IOException("字体下载重定向缺少地址")
                 if (redirectCount >= MAX_REDIRECTS) throw IOException("字体下载重定向次数过多")
                 current = URL(current, location)
-            } else {
-                connection.disconnect()
-                throw IOException("字体下载失败（HTTP $code）")
+            } finally {
+                if (!accepted) connection.disconnect()
             }
         }
         throw IOException("字体下载重定向次数过多")

@@ -36,6 +36,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import icu.freefeng.singleentry.data.CLOUD_PAUSED
+import icu.freefeng.singleentry.data.ProjectDirectory
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -71,6 +73,7 @@ fun ProblemFeedbackDialog(
     initialText: String = "",
     onDismiss: () -> Unit
 ) {
+    val cloud = rememberCloudCheck(ProjectDirectory.FEEDBACK)
     val issues = remember { mutableStateListOf(IssueEditor(1, text = initialText.take(2_000))) }
     var nextId by remember { mutableIntStateOf(2) }
     var imageTargetId by remember { mutableStateOf<Int?>(null) }
@@ -113,6 +116,8 @@ fun ProblemFeedbackDialog(
         text = {
             if (showHistory) {
                 ProblemFeedbackHistoryPage(onBack = { showHistory = false })
+            } else if (cloud.available == false && state != ProblemUploadState.Success) {
+                Text("$CLOUD_PAUSED 仍可查看本机反馈记录。")
             } else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (state is ProblemUploadState.Error) {
                     Text(
@@ -223,6 +228,12 @@ fun ProblemFeedbackDialog(
         },
         confirmButton = if (showHistory) {
             { TextButton(onClick = { showHistory = false }) { Text("返回") } }
+        } else if (cloud.available != true && state != ProblemUploadState.Success) {
+            {
+                TextButton(enabled = cloud.available == false, onClick = cloud::retry) {
+                    Text(if (cloud.available == null) "正在连接…" else "重新连接")
+                }
+            }
         } else {
             {
             TextButton(

@@ -9,13 +9,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.Locale
-import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
@@ -23,9 +24,8 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 object SharedBillManager {
-    private const val BASE_URL = "https://pan.freefeng.icu"
-    private const val SHARE_DIR = "/lanzou/Myapp/single entry/cloud/shares"
-    private const val LOG_DIR = "/lanzou/Myapp/single entry/cloud/logs"
+    private val client = projectCloudClient
+    private const val MAX_SHARE_BYTES = 5_000_000
     private const val ITERATIONS = 210_000
     private const val RECORD_PREFS = "shared_bill_records"
     private const val RECORDS_KEY = "records"
@@ -40,10 +40,11 @@ object SharedBillManager {
         rangeStart: Long,
         rangeEnd: Long,
         expiresAt: Long,
-        overwrite: Boolean = false
+        replaceId: String? = null
     ): Result<SharedBillRecord> = withContext(Dispatchers.IO) {
-        val normalizedName = validate(name, password)
+        val normalizedName = runCatching { validate(name, password, replaceId) }.getOrElse { return@withContext Result.failure(it) }
         val id = shareIdForCredentials(normalizedName, password)
+        val overwrite = replaceId != null
         runCatching {
             if (entries.isEmpty()) error("选择的日期范围内没有账目")
             if (expiresAt <= System.currentTimeMillis()) error("共享失效时间必须晚于现在")
@@ -63,16 +64,17 @@ object SharedBillManager {
                 put("entries", JSONArray().apply { entries.forEach { put(entryJson(it)) } })
             }.toString().toByteArray(Charsets.UTF_8)
             val envelope = encryptForStorage(plaintext, password)
-            uploadBytes("$SHARE_DIR/$id.seb", envelope, overwrite = overwrite)
+            require(envelope.size <= MAX_SHARE_BYTES) { "共享账单过大，请缩小日期范围" }
+            client.uploadShare(id, envelope, overwrite)
             SharedBillRecord(id, normalizedName, rangeStart, rangeEnd, createdAt, expiresAt, entries.size)
         }.also { result ->
             logAttempt("upload", id, result.isSuccess, result.exceptionOrNull())
         }
     }
 
-    suspend fun extend(name: String, password: String, expiresAt: Long): Result<SharedBillRecord> = withContext(Dispatchers.IO) {
-        val normalizedName = runCatching { validate(name, password) }.getOrElse { return@withContext Result.failure(it) }
-        val id = shareIdForCredentials(normalizedName, password)
+    suspend fun extend(record: SharedBillRecord, password: String, expiresAt: Long): Result<SharedBillRecord> = withContext(Dispatchers.IO) {
+        val normalizedName = runCatching { validate(record.name, password, record.id) }.getOrElse { return@withContext Result.failure(it) }
+        val id = record.id
         runCatching {
             if (expiresAt <= System.currentTimeMillis()) error("新的失效时间必须晚于现在")
             val root = readPayload(normalizedName, password, checkExpiry = false)
@@ -80,17 +82,18 @@ object SharedBillManager {
             root.put("expiresAt", expiresAt)
             val entries = root.getJSONArray("entries")
             val envelope = encryptForStorage(root.toString().toByteArray(Charsets.UTF_8), password)
-            uploadBytes("$SHARE_DIR/$id.seb", envelope, overwrite = true)
+            require(envelope.size <= MAX_SHARE_BYTES) { "共享账单过大，请缩小日期范围" }
+            client.uploadShare(id, envelope, overwrite = true)
             recordFromPayload(id, root, entries.length())
         }.also { result -> logAttempt("extend", id, result.isSuccess, result.exceptionOrNull()) }
     }
 
-    suspend fun delete(name: String, password: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val normalizedName = runCatching { validate(name, password) }.getOrElse { return@withContext Result.failure(it) }
-        val id = shareIdForCredentials(normalizedName, password)
+    suspend fun delete(record: SharedBillRecord, password: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val normalizedName = runCatching { validate(record.name, password, record.id) }.getOrElse { return@withContext Result.failure(it) }
+        val id = record.id
         runCatching {
             readPayload(normalizedName, password, checkExpiry = false)
-            removeFile("$id.seb")
+            client.removeShare(id)
         }.also { result -> logAttempt("delete", id, result.isSuccess, result.exceptionOrNull()) }
     }
 
@@ -103,8 +106,7 @@ object SharedBillManager {
             buildList {
                 for (index in 0 until array.length()) add(entryFromJson(array.getJSONObject(index)))
             }.also { if (it.isEmpty()) error("共享账单中没有记录") }
-        }.recoverCatching { error(it.message ?: "账单名称或密码不正确，或共享账单已经失效") }
-            .also { result -> logAttempt("receive", id, result.isSuccess, result.exceptionOrNull()) }
+        }.also { result -> logAttempt("receive", id, result.isSuccess, result.exceptionOrNull()) }
     }
 
     fun loadRecords(context: Context): List<SharedBillRecord> = runCatching {
@@ -157,9 +159,13 @@ object SharedBillManager {
 
     private fun readPayload(normalizedName: String, password: String, checkExpiry: Boolean): JSONObject {
         val id = shareIdForCredentials(normalizedName, password)
-        val rawUrl = resolveRawUrl("$SHARE_DIR/$id.seb")
+        val rawUrl = client.resolveShareDownloadUrl(id)
         val envelope = download(rawUrl)
-        val root = JSONObject(String(decryptFromStorage(envelope, password), Charsets.UTF_8))
+        val root = try {
+            JSONObject(String(decryptFromStorage(envelope, password), Charsets.UTF_8))
+        } catch (_: javax.crypto.AEADBadTagException) {
+            error("账单名称或密码不正确")
+        }
         val version = root.optInt("formatVersion")
         if (version !in 1..2 || root.optString("name") != normalizedName) error("账单名称或密码不正确")
         if (checkExpiry && version >= 2) {
@@ -179,10 +185,14 @@ object SharedBillManager {
         entryCount = entryCount
     )
 
-    private fun validate(name: String, password: String): String {
+    internal fun validate(name: String, password: String, expectedId: String? = null): String {
         val cleanName = name.trim().replace(Regex("\\s+"), " ")
         require(cleanName.length in 2..40) { "账单名称需要 2–40 个字符" }
         require(password.length in 6..64) { "密码至少需要 6 个字符" }
+        // A valid password for a different share with the same name must not switch the target.
+        require(expectedId == null || shareIdForCredentials(cleanName, password) == expectedId) {
+            "密码与当前选中的共享账单不匹配"
+        }
         return cleanName
     }
 
@@ -261,6 +271,7 @@ object SharedBillManager {
     ).withMultiExpenseTags()
 
     private fun logAttempt(action: String, shareId: String, success: Boolean, error: Throwable?) {
+        if (error is CloudUnavailableException || error is kotlinx.coroutines.CancellationException) return
         runCatching {
             val body = JSONObject().apply {
                 put("action", action)
@@ -271,87 +282,55 @@ object SharedBillManager {
                 put("androidSdk", Build.VERSION.SDK_INT)
                 put("error", if (success) JSONObject.NULL else error?.javaClass?.simpleName ?: "Unknown")
             }.toString().toByteArray(Charsets.UTF_8)
-            uploadBytes("$LOG_DIR/${System.currentTimeMillis()}-${UUID.randomUUID()}.json", body, overwrite = false)
+            client.uploadShareLog(body)
         }
     }
 
-    private fun uploadBytes(path: String, bytes: ByteArray, overwrite: Boolean) {
-        val connection = (URL("$BASE_URL/api/fs/put").openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            requestMethod = "PUT"
-            doOutput = true
-            setFixedLengthStreamingMode(bytes.size)
-            setRequestProperty("File-Path", encodePath(path))
-            setRequestProperty("As-Task", "false")
-            setRequestProperty("Overwrite", overwrite.toString())
-            setRequestProperty("Content-Type", "application/octet-stream")
-            setRequestProperty("User-Agent", "single-entry-android/${BuildConfig.VERSION_NAME}")
-        }
-        try {
-            connection.outputStream.use { it.write(bytes) }
-            val body = (if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream)
-                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            val response = runCatching { JSONObject(body) }.getOrNull()
-            if (connection.responseCode !in 200..299 || response?.optInt("code", 500) != 200) {
-                val message = response?.optString("message").orEmpty()
-                if (message.contains("exists", true)) error("同名共享账单已经存在，请换一个名称或密码")
-                error("云端暂时无法保存共享账单")
-            }
-        } finally { connection.disconnect() }
-    }
-
-    private fun removeFile(fileName: String) {
-        val connection = (URL("$BASE_URL/api/fs/remove").openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            requestMethod = "POST"
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("User-Agent", "single-entry-android/${BuildConfig.VERSION_NAME}")
-        }
-        try {
-            val body = JSONObject().put("dir", SHARE_DIR).put("names", JSONArray().put(fileName)).toString()
-            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            val responseBody = (if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream)
-                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            val response = runCatching { JSONObject(responseBody) }.getOrNull()
-            if (connection.responseCode !in 200..299 || response?.optInt("code", 500) != 200) {
-                error("云端暂时无法删除共享账单")
-            }
-        } finally { connection.disconnect() }
-    }
-
-    private fun resolveRawUrl(path: String): String {
-        val connection = (URL("$BASE_URL/api/fs/get").openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10_000
-            readTimeout = 10_000
-            requestMethod = "POST"
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("User-Agent", "single-entry-android/${BuildConfig.VERSION_NAME}")
-        }
-        return try {
-            connection.outputStream.use { it.write(JSONObject().put("path", path).put("password", "").toString().toByteArray()) }
-            val response = JSONObject(connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
-            if (response.optInt("code") != 200) error("账单名称或密码不正确")
-            response.getJSONObject("data").getString("raw_url")
-        } finally { connection.disconnect() }
-    }
-
+    // Direct storage requests never receive the project session.
     private fun download(url: String): ByteArray {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "single-entry-android/${BuildConfig.VERSION_NAME}")
+        var target = url
+        try {
+            repeat(5) {
+                if (!isSecureCloudUrl(target)) throw CloudUnavailableException()
+                val connection = (URL(target).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5_000
+                    readTimeout = 12_000
+                    instanceFollowRedirects = false
+                    setRequestProperty("User-Agent", "single-entry-android/${BuildConfig.VERSION_NAME}")
+                }
+                try {
+                    when (connection.responseCode) {
+                        in 200..299 -> {
+                            if (connection.contentType.orEmpty().startsWith("text/html", ignoreCase = true)) {
+                                throw CloudUnavailableException()
+                            }
+                            return connection.inputStream.use { readShareBytes(it) }
+                        }
+                        301, 302, 303, 307, 308 -> {
+                            val next = connection.getHeaderField("Location") ?: throw CloudUnavailableException()
+                            target = URL(URL(target), next).toString()
+                        }
+                        else -> throw CloudUnavailableException()
+                    }
+                } finally {
+                    connection.disconnect()
+                }
+            }
+        } catch (failure: IOException) {
+            throw CloudUnavailableException(failure)
         }
-        return try {
-            if (connection.responseCode !in 200..299) error("共享账单不可用")
-            connection.inputStream.use { it.readBytes().also { bytes -> if (bytes.size > 5_000_000) error("共享账单过大") } }
-        } finally { connection.disconnect() }
+        throw CloudUnavailableException()
     }
 
-    private fun encodePath(path: String): String = URLEncoder.encode(path, "UTF-8")
-        .replace("+", "%20").replace("%2F", "/", ignoreCase = true)
+    internal fun readShareBytes(input: InputStream): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        while (true) {
+            val remaining = MAX_SHARE_BYTES - output.size()
+            val count = input.read(buffer, 0, minOf(buffer.size, remaining + 1))
+            if (count < 0) return output.toByteArray()
+            check(count <= remaining) { "共享账单过大" }
+            output.write(buffer, 0, count)
+        }
+    }
 }

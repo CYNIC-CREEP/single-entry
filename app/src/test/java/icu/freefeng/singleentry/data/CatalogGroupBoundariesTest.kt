@@ -73,7 +73,7 @@ class CatalogGroupBoundariesTest {
         assertEquals(listOf("multi:misc:快递保管"), classifyMultiExpenseLeaves("丰巢快递保管费"))
         assertEquals(listOf("multi:misc:快递运费"), classifyMultiExpenseLeaves("丰巢寄件运费"))
         assertEquals(18, defaultMultiExpenseGroups.size)
-        assertEquals(746, allMultiExpenseItems.size)
+        assertEquals(755, allMultiExpenseItems.size)
         assertTrue(allMultiExpenseItems.none { it.id == oldPrimary })
     }
 }

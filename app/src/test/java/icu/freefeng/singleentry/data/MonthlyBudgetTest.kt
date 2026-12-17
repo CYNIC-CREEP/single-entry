@@ -6,6 +6,37 @@ import org.junit.Test
 
 class MonthlyBudgetTest {
     @Test
+    fun decimalBudgetsRoundToCentsWithoutTruncatingTheLastCent() {
+        assertEquals(29L, 0.29.toBudgetCents())
+        assertEquals(101L, 1.005.toBudgetCents())
+        assertEquals(123_456_789L, 1_234_567.89.toBudgetCents())
+        assertEquals(9_999_999_999L, 99_999_999.99.toBudgetCents())
+        listOf(-12.34, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY).forEach {
+            assertEquals(0L, it.toBudgetCents())
+        }
+        assertEquals(Long.MAX_VALUE, Double.MAX_VALUE.toBudgetCents())
+    }
+
+    @Test
+    fun storedCentsPreserveLargeAmountsAndExplicitZeroOverLegacyFloatValues() {
+        val amount = 1_234_567.89
+        assertEquals(amount, decodeBudgetAmount(amount.toBudgetCents(), amount.toFloat()), 0.0)
+        assertEquals(0.0, decodeBudgetAmount(0L, 3000f), 0.0)
+        assertEquals(3000.01, decodeBudgetAmount(-1L, 3000.01f), 0.0)
+        assertEquals(0.29, decodeBudgetAmount(-1L, 0.29f), 0.0)
+        assertEquals(0.0, decodeBudgetAmount(-1L, Float.NaN), 0.0)
+    }
+
+    @Test
+    fun annualTotalUsesTheSameRoundedAmountsAsEachIndividualMonth() {
+        val preferences = AppPreferences(
+            monthlyBudget = 0.29,
+            monthlyBudgetByMonth = mapOf("2026-01" to 1.005, "2026-02" to 0.0)
+        )
+        assertEquals(391L, preferences.expenseBudgetForYear(2026).toBudgetCents())
+    }
+
+    @Test
     fun `month uses its explicit expense and income values`() {
         val preferences = AppPreferences(
             monthlyBudget = 3000.0,

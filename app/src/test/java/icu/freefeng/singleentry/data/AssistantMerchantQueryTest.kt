@@ -1,10 +1,12 @@
 package icu.freefeng.singleentry.data
 
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 import java.time.ZoneId
@@ -57,6 +59,34 @@ class AssistantMerchantQueryTest {
         assertEquals(AssistantFilterKind.MERCHANT, specificListing?.scopes?.single()?.include?.single()?.kind)
         assertNull(buildAssistantMerchantSearch("对比老乡鸡和绿茶餐厅花了多少钱", null, today, merchants))
         assertNull(buildAssistantMerchantSearch("老乡鸡是不是安徽品牌", null, today, merchants))
+        assertNull(buildAssistantMerchantSearch("最近吃了几次老乡鸡的香菇鸡汤", null, today, merchants))
+    }
+
+    @Test
+    fun merchantDiningCountsMealsWhileShopSpendingAlsoIncludesMembership() {
+        val merchants = AssistantMerchantIndex(listOf(Place(7, "老乡鸡", PlaceKind.RESTAURANT)))
+        val rows = listOf(
+            LedgerEntry(id = 1, title = "家常餐", amountCents = 51920, category = "multi:meals:家常餐", placeId = 7, timestamp = now),
+            LedgerEntry(id = 2, title = "老乡鸡会员", amountCents = 2100, category = "multi:subscriptions:其他会员", timestamp = now),
+            LedgerEntry(id = 3, title = "线下刷卡", amountCents = 1200, category = "other", placeId = 7, timestamp = now),
+        )
+        val meals = requireNotNull(buildAssistantMerchantSearch("最近吃了几次老乡鸡呀", null, today, merchants))
+        assertTrue(meals.scopes.single().merchantDiningOnly)
+        val mealResult = runAssistantLedgerTool(meals.scopes, rows, now, zone, merchants = merchants)
+        assertEquals(listOf(3L, 1L), mealResult.evidence.single().entries.map { it.id })
+        assertEquals("支出 ¥531.20（2 笔）", mealResult.evidence.single().summary)
+        assertTrue("老乡鸡" in mealResult.totalsReply)
+        assertTrue("2 笔餐饮" in mealResult.modelTotalsReply)
+        assertFalse("老乡鸡" in mealResult.modelTotalsReply)
+        val mealFacts = JSONObject(mealResult.facts.substringAfterLast('\n')).getJSONArray("结果").getJSONObject(0)
+        assertEquals("近30天", mealFacts.getString("时段"))
+        assertTrue("餐饮" in mealFacts.getString("筛选范围"))
+        assertFalse("老乡鸡" in mealFacts.getString("筛选范围"))
+
+        val spending = requireNotNull(buildAssistantMerchantSearch("最近在老乡鸡花了多少钱", null, today, merchants))
+        assertFalse(spending.scopes.single().merchantDiningOnly)
+        val spendingResult = runAssistantLedgerTool(spending.scopes, rows, now, zone, merchants = merchants)
+        assertEquals("支出 ¥552.20（3 笔）", spendingResult.evidence.single().summary)
     }
 
     @Test

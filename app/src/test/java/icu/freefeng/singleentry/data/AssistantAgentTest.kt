@@ -42,19 +42,6 @@ class AssistantAgentTest {
     private fun row(id: Long, day: String, cents: Long, category: String, title: String) =
         LedgerEntry(id = id, title = title, amountCents = cents, category = category, timestamp = millis(day))
 
-    private fun response(content: String) = 200 to JSONObject().put("choices",
-        JSONArray().put(JSONObject().put("message", JSONObject().put("content", content)))).toString()
-
-    private fun streamWith(transport: AssistantTransport) = AssistantStreamTransport { connection, address, body, onDelta ->
-        assertTrue(JSONObject(body.toString(Charsets.UTF_8)).getBoolean("stream"))
-        val (status, raw) = transport.execute(connection, "POST", address, body)
-        if (status !in 200..299) throw AssistantServiceException(status)
-        val reply = JSONObject(raw).getJSONArray("choices").getJSONObject(0)
-            .getJSONObject("message").getString("content")
-        onDelta(reply)
-        reply
-    }
-
     @Test
     fun onlyValidReadPlansWithUserProvidedNamesAreAccepted() {
         assertNull(parseAssistantQueryPlan("""{"action":"write","query":"anything"}""", today, "修改账单"))
@@ -110,251 +97,234 @@ class AssistantAgentTest {
         assertFalse(result.facts.contains("动车票"))
     }
 
-    @Test
-    fun workflowPlansWithFollowUpContextAndOnlySendsAggregatedResults() = runBlocking {
-        val previous = AssistantQueryTurn("这月高铁花了多少？", "2026-11-01 至 2026-11-23 支出 · 标签「高铁」",
-            verifiedFacts = "之前的统计：220.00")
-        val rows = listOf(row(1, "2026-10-07", 12000, "multi:travel:高铁", "PRIVATE_TICKET")
-            .copy(note = "PRIVATE_NOTE", placeName = "PRIVATE_PLACE"))
-        var calls = 0
-        var shown = emptyList<AssistantLedgerEvidence>()
-        val transport = AssistantTransport { _, _, _, payload ->
-                calls++
-                val messages = JSONObject(requireNotNull(payload).toString(Charsets.UTF_8)).getJSONArray("messages")
-                val input = messages.getJSONObject(1).getString("content")
-                assertFalse(input.contains("PRIVATE_"))
-                assertTrue(input.contains("那上个月花了多少钱"))
-                if (calls == 1) {
-                    assertTrue(input.contains(previous.scopeSummary))
-                    assertFalse(input.contains("120.00"))
-                    assertFalse(input.contains(previous.verifiedFacts))
-                    response(plan(scope(start = "2026-10-01", end = "2026-10-31", include = listOf("tag" to "高铁"))))
-                } else {
-                    assertEquals(listOf(1L), shown.single().entries.map { it.id })
-                    assertTrue(input.contains("120.00"))
-                    assertTrue(input.contains("2026-10-01 至 2026-10-31"))
-                    response("上个月高铁支出 ¥120.00，共一笔。")
-                }
-        }
-        val answer = runAssistantAgent(config, "那上个月花了多少钱？", previous, rows, AppPreferences(), now,
-            stillCurrent = { true }, onEvidence = { shown = it }, zone = zone,
-            transport = transport, streamTransport = streamWith(transport))
-        assertEquals(2, calls)
-        assertFalse(answer.local)
-        assertEquals("上个月高铁支出 ¥120.00，共一笔。", answer.text)
-        assertTrue(answer.turn.scopeSummary.contains("高铁"))
-    }
 
-    @Test
-    fun groundedFollowUpBypassesPlannerAndDoesNotLookUpLedgerRowsAgain() = runBlocking {
-        val previous = AssistantQueryTurn(
-            "本月餐饮花了多少？", "2026-11-01 至 2026-11-23 · 餐饮",
-            verifiedFacts = """{"结果":[{"支出":"5407.70","支出笔数":350}]}""",
-            conversation = listOf(AssistantConversationPair("本月餐饮花了多少？", "一共 5407.70 元。"))
-        )
-        val ledger = object : AbstractList<LedgerEntry>() {
-            override val size: Int get() = error("Follow-up must not read the ledger")
-            override fun get(index: Int): LedgerEntry = error("Follow-up must not read a row")
-        }
-        var requests = 0
-        val transport = AssistantTransport { _, _, _, body ->
-                requests++
-                val messages = JSONObject(requireNotNull(body).toString(Charsets.UTF_8)).getJSONArray("messages")
-                assertEquals(LEDGER_ASSISTANT_QUESTION_IDENTITY, messages.getJSONObject(0).getString("content"))
-                val input = messages.getJSONObject(1).getString("content")
-                assertTrue(input.contains("5407.70"))
-                assertTrue(input.contains("近期同日对话"))
-                assertTrue(input.contains("是不是花的有点多了"))
-                response("没有预算就还不好判断，可以先设一个上限 🍊")
-        }
-        val answer = runAssistantAgent(config, "是不是花的有点多了？", previous, ledger, AppPreferences(), now,
-            stillCurrent = { true }, onEvidence = { fail("Follow-up must not repeat the evidence") }, zone = zone,
-            transport = transport, streamTransport = streamWith(transport))
-        assertEquals(1, requests)
-        assertTrue(answer.turn.continuesQuery)
-        assertTrue(answer.turn.verifiedFacts.isEmpty())
-        assertFalse(answer.local)
-    }
+    private fun call(id: String, name: String, args: JSONObject) = JSONObject().put("id", id).put("type", "function")
+        .put("function", JSONObject().put("name", name).put("arguments", args.toString()))
 
-    @Test
-    fun explicitScopeChangesAndStaleFactsCannotUseTheFollowUpShortcut() {
-        val cached = AssistantQueryTurn("本月餐饮花了多少？", verifiedFacts = "120.00")
-        listOf("那上个月呢？", "那交通是不是也太高了", "如果不算咖啡呢", "只看工作日怎么样").forEach {
-            assertFalse(it, canReuseAssistantQuery(it, cached))
-        }
-        assertFalse(canReuseAssistantQuery("是不是有点多了？", cached.copy(verifiedFacts = "")))
-    }
+    private fun calls(vararg calls: JSONObject) = JSONObject()
+        .put("content", JSONObject.NULL).put("tool_calls", JSONArray(calls.toList()))
+        .put("reasoning_content", "tool-turn continuation")
 
-    @Test
-    fun recentRestaurantQuestionAndCorrectionShareVerifiedDatesAndMerchantEvidence() = runBlocking {
-        val savedRestaurant = Place(9, "青石小馆", PlaceKind.RESTAURANT, aliases = listOf("PRIVATE_ALIAS"))
-        val rows = listOf(
-            row(1, "2026-11-22", 1850, "other", "老乡鸡香菇鸡汤")
-                .copy(note = "PRIVATE_NOTE", routeOrigin = "PRIVATE_ROUTE"),
-            row(2, "2026-11-21", 2300, "other", "到店用餐").copy(placeId = savedRestaurant.id),
-            row(3, "2026-11-20", 3600, "meal", "午饭").copy(placeName = "绿茶餐厅"),
-            row(4, "2026-10-01", 4500, "meal", "老乡鸡"),
-            row(5, "2026-11-19", 1000, "other", "纸巾").copy(note = "老乡鸡"),
-            row(6, "2026-11-18", 450, "meal", "米饭")
-        )
-        val listQuestion = "看看我最近吃过哪些餐厅的饭"
-        val correction = "你是不是看错了，我最近吃的不是老乡鸡吗"
-        val range = "2026-10-25 至 2026-11-23"
+    private fun answer(text: String) = JSONObject().put("content", text)
 
-        for (connection in listOf(AssistantConfig(), config)) {
-            var shown = emptyList<AssistantLedgerEvidence>()
-            var streams = 0
-            val stream = AssistantStreamTransport { _, _, body, onDelta ->
-                streams++
-                val messages = JSONObject(body.toString(Charsets.UTF_8)).getJSONArray("messages")
-                val context = messages.getJSONObject(1).getString("content")
-                assertTrue(context.contains(range))
-                assertTrue(context.contains("老乡鸡"))
-                assertFalse(context.contains("PRIVATE_"))
-                val reply = if (streams == 1) "最近记到老乡鸡、青石小馆和绿茶餐厅。" else "有的，11 月 22 日有一笔老乡鸡。"
-                onDelta(reply)
-                reply
+    private fun model(vararg responses: JSONObject, check: (Int, JSONArray) -> Unit = { _, _ -> }): AssistantTransport {
+        var index = 0
+        return AssistantTransport { selected, _, _, body ->
+            assertEquals(config, selected)
+            val request = JSONObject(requireNotNull(body).toString(Charsets.UTF_8))
+            assertEquals("model", request.getString("model"))
+            val names = request.getJSONArray("tools").let { definitions ->
+                List(definitions.length()) { definitions.getJSONObject(it).getJSONObject("function").getString("name") }
             }
-            suspend fun ask(text: String, previous: AssistantQueryTurn?) = runAssistantAgent(
-                connection, text, previous, rows, AppPreferences(), now,
-                stillCurrent = { true }, onEvidence = { shown = it }, zone = zone,
-                transport = AssistantTransport { _, _, _, _ -> error("A clear merchant query should run on device") },
-                streamTransport = stream, places = listOf(savedRestaurant)
-            )
-
-            val list = ask(listQuestion, null)
-            assertTrue(list.text.contains("老乡鸡"))
-            assertTrue(list.text.contains("青石小馆"))
-            assertEquals(listOf(1L, 2L, 3L, 6L), shown.single().entries.map { it.id })
-            assertEquals(range, shown.single().label)
-            assertEquals(4, shown.single().matchedCount)
-
-            val confirmed = ask(correction, list.turn)
-            assertTrue(confirmed.text.contains("老乡鸡"))
-            assertEquals(listOf(1L), shown.first().entries.map { it.id })
-            assertEquals(1, shown.first().matchedCount)
-            assertEquals(range, shown.first().label)
-            assertEquals(if (connection.isConfigured) 2 else 0, streams)
+            assertEquals(setOf("resolve_dates", "find_tags", "find_merchants", "search_ledger",
+                "analyze_month", "identify_tags", "prepare_tag_review", "open_page"), names.toSet())
+            check(index, request.getJSONArray("messages"))
+            val reply = responses[index++].put("role", "assistant")
+            val choice = JSONObject().put("message", reply)
+                .put("finish_reason", if (reply.has("tool_calls")) "tool_calls" else "stop")
+            200 to JSONObject().put("choices", JSONArray().put(choice)).toString()
         }
     }
 
-    @Test
-    fun disconnectedModelRetainsSafeLocalResultsAndDoesNotGuessUnknownTargets() = runBlocking {
-        val rows = listOf(row(1, "2026-11-07", 12000, "multi:travel:高铁", "高铁票"))
-        val transport = AssistantTransport { _, _, _, _ -> 401 to "secret upstream response" }
-        val settings = AppPreferences()
-        val match = runAssistantAgent(config, "本月高铁花了多少？", null, rows, settings, now,
-            stillCurrent = { true }, onEvidence = { assertEquals(1, it.single().matchedCount) }, zone = zone, transport = transport)
-        val unknown = runAssistantAgent(config, "本月红伞花了多少？", null, rows, settings, now,
-            stillCurrent = { true }, onEvidence = { fail("Unknown item broadened to all entries") }, zone = zone, transport = transport)
-        assertTrue(match.local)
-        assertTrue(match.text.contains("120.00"))
-        assertFalse(match.text.contains("secret upstream"))
-        assertFalse(unknown.text.contains("120.00"))
-    }
+    private fun search(vararg scopes: JSONObject) = JSONObject().put("scopes", JSONArray(scopes.toList()))
 
     @Test
-    fun localRepliesUseTheNamedSubjectAndKeepTheRollingDateAndAmount() = runBlocking {
-        val rows = listOf(
-            row(1, "2026-10-02", 1250, "multi:drinks:奶茶", "奶茶"),
-            row(2, "2026-11-01", 1350, "multi:drinks:奶茶", "奶茶"),
-            row(3, "2026-11-07", 18600, "multi:travel:高铁", "高铁票"),
-            row(4, "2026-10-20", 8500, "multi:travel:高铁", "高铁票")
+    fun modelRequestsAStreamingAnswerOnlyAfterASuccessfulToolBatch() = runBlocking {
+        val rows = listOf(row(1, "2026-11-05", 1200, "meal", "午饭"))
+        val request = search(scope(end = "2026-11-23")).put("finish_after_tools", true)
+        val first = calls(
+            call("sum", "search_ledger", request),
+            call("invalid", "find_tags", JSONObject().put("queries", "invalid"))
         )
-        val settings = AppPreferences()
-        val tea = runAssistantAgent(AssistantConfig(), "最近三个月奶茶花了多少钱", null, rows, settings, now,
-            stillCurrent = { true }, onEvidence = { assertEquals(2, it.single().matchedCount) }, zone = zone,
-            transport = AssistantTransport { _, _, _, _ -> error("Offline query should not contact a model") })
-        assertTrue(tea.local)
-        assertTrue(tea.text.contains("近90天（含今天），奶茶一共花了 ¥26.00，共 2 笔"))
-        assertTrue(tea.text.contains("2026-08-26 到 2026-11-23"))
-        val train = runAssistantAgent(config, "最近一个月高铁花了多少钱", null, rows, settings, now,
-            stillCurrent = { true }, onEvidence = { assertEquals(1, it.single().matchedCount) }, zone = zone,
-            transport = AssistantTransport { _, _, _, _ -> 503 to "Unavailable" })
-        assertTrue(train.local)
-        assertTrue(train.text.contains("近30天（含今天），高铁一共花了 ¥186.00，共 1 笔"))
-        assertTrue(train.text.contains("2026-10-25 到 2026-11-23"))
-        assertFalse(tea.text.contains("问题指定的分类/标签"))
-        assertFalse(train.text.contains("问题指定的分类/标签"))
+        val second = calls(call("sum-again", "search_ledger", request))
+        val responses = listOf(first, second, answer("本月花了 ¥12。"))
+        var count = 0
+        val transport = AssistantTransport { _, _, _, bytes ->
+            val payload = JSONObject(requireNotNull(bytes).toString(Charsets.UTF_8))
+            assertEquals(count == 2, payload.has("tool_choice"))
+            if (count == 2) assertEquals("none", payload.getString("tool_choice"))
+            val choice = JSONObject().put("message", responses[count++].put("role", "assistant"))
+            200 to JSONObject().put("choices", JSONArray().put(choice)).toString()
+        }
+        val reply = runAssistantAgent(config, "本月花了多少？", null, rows, now,
+            stillCurrent = { true }, onEvidence = {}, zone = zone, transport = transport)
+        assertEquals("本月花了 ¥12。", reply.text)
+        assertEquals(3, count)
+    }
+
+    private fun resultFor(messages: JSONArray, id: String): JSONObject {
+        val result = (0 until messages.length()).map(messages::getJSONObject).single {
+            it.optString("role") == "tool" && it.optString("tool_call_id") == id
+        }
+        return JSONObject(result.getString("content"))
     }
 
     @Test
-    fun answerFailureKeepsEvidenceAndStaleSnapshotDoesNotPublishIt() = runBlocking {
-        val rows = listOf(row(1, "2026-11-07", 300, "meal", "午餐"))
-        var shown = false
-        var calls = 0
-        val showPlan = AssistantTransport { _, _, _, _ ->
-            if (++calls == 1) response(plan(scope())) else 503 to "unavailable"
+    fun modelPreparesScopedReviewAndNavigationWithoutWritingAnyLedgerData() = runBlocking {
+        val rows = listOf(
+            row(1, "2026-11-07", 200, "other", "PRIVATE_鸡蛋"),
+            row(2, "2026-10-07", 400, "other", "PRIVATE_土豆")
+        )
+        val transport = model(
+            calls(call("review", "prepare_tag_review", JSONObject().put("start", "2026-11-01").put("end", JSONObject.NULL)),
+                call("page", "open_page", JSONObject().put("page", "tags"))),
+            answer("有1笔标签建议，你可以核对后保存。")
+        ) { step, messages ->
+            if (step == 1) {
+                assertEquals(1, resultFor(messages, "review").getInt("suggestions"))
+                assertTrue(resultFor(messages, "page").getBoolean("ok"))
+                assertFalse("PRIVATE_" in messages.toString())
+            }
         }
-        val reply = runAssistantAgent(config, "本月花了多少？", null, rows, AppPreferences(), now,
-            stillCurrent = { true }, onEvidence = { shown = it.single().summary.contains("3.00") }, zone = zone,
-            transport = showPlan, streamTransport = streamWith(showPlan))
-        assertTrue(reply.local)
-        assertTrue(shown)
-        val stale = runCatching {
-            runAssistantAgent(config, "本月花了多少？", null, rows, AppPreferences(), now,
-                stillCurrent = { false }, onEvidence = { fail("Stale evidence exposed") }, zone = zone,
-                transport = AssistantTransport { _, _, _, _ -> response(plan(scope())) })
-        }.exceptionOrNull()
-        assertTrue(stale is AssistantLedgerChangedException)
+        val reply = runAssistantAgent(
+            config, "检查本月的标签，再打开标签管理", null, rows, now,
+            stillCurrent = { true }, onEvidence = { fail("Previewing tag candidates is not an amount query") },
+            zone = zone, transport = transport,
+            recognize = { candidates ->
+                assertEquals(listOf(1L), candidates.map { it.id })
+                candidates.map { it.copy(category = "multi:fresh:鸡蛋") }
+            }
+        )
+        assertEquals(listOf(AssistantPage.REVIEW_TAGS, AssistantPage.TAGS), reply.actions.map { it.page })
+        assertEquals("other", rows.first().category)
+        val chat = AssistantChatDay(today.toString(), listOf(
+            AssistantChatTurn("preview", "检查本月的标签", answer = reply.text, actions = reply.actions)
+        ))
+        assertEquals(chat, decodeAssistantChatDay(chat.day, encodeAssistantChatDay(chat)))
     }
+
     @Test
-    fun staleStreamRejectsLaterDeltasAndKeepsSnapshotsOutOfSuccessfulHistory() = runBlocking {
-        val rows = listOf(row(1, "2026-11-07", 300, "meal", "午餐"))
-        var current = true
-        val visible = mutableListOf<String>()
+    fun modelDiscoversFoodTagsAndSumsOnlyItsSelectedTags() = runBlocking {
+        val rows = listOf(
+            row(1, "2026-11-16", 1500, "multi:groceries:薯片", "PRIVATE_CHIPS"),
+            row(2, "2026-11-17", 600, "multi:drinks:碳酸饮料", "PRIVATE_SODA"),
+            row(3, "2026-11-17", 2500, "multi:groceries:纸巾", "PRIVATE_TISSUE"),
+            row(4, "2026-10-10", 9999, "multi:groceries:薯片", "PRIVATE_OLD")
+        )
+        val request = search(scope(start = "2026-10-25", end = "2026-11-23",
+            include = listOf("tag" to "multi:groceries:薯片", "tag" to "multi:drinks:碳酸饮料")))
+        var evidence = emptyList<AssistantLedgerEvidence>()
+        val deltas = mutableListOf<String>()
+        val finalText = "这30天按薯片和含糖汽水统计，记了2笔，共 ¥21.00。"
+        val transport = model(
+            calls(call("dates", "resolve_dates", JSONObject().put("periods", JSONArray(listOf("最近")))),
+                call("tags", "find_tags", JSONObject().put("queries", JSONArray(listOf("垃圾食品", "薯片", "碳酸饮料"))))),
+            calls(call("sum", "search_ledger", request)),
+            answer(finalText)
+        ) { step, messages ->
+            assertFalse(messages.toString().contains("PRIVATE_"))
+            when (step) {
+                0 -> assertFalse(messages.toString().contains("\"role\":\"tool\""))
+                1 -> {
+                    assertTrue(resultFor(messages, "dates").getBoolean("ok"))
+                    assertTrue(resultFor(messages, "tags").toString().contains("multi:groceries:薯片"))
+                    assertTrue(messages.toString().contains("tool-turn continuation"))
+                }
+                2 -> {
+                    val summary = resultFor(messages, "sum").getJSONObject("data").getJSONArray("结果").getJSONObject(0)
+                    assertEquals("21.00", summary.getString("支出"))
+                    assertEquals(2, summary.getInt("支出笔数"))
+                }
+            }
+        }
+        val reply = runAssistantAgent(config, "最近买垃圾食品花了多少钱，范围可以广泛一点", null, rows, now,
+            stillCurrent = { true }, onEvidence = { evidence = it }, zone = zone, transport = transport,
+            onDelta = { deltas += it })
+        assertEquals(finalText, reply.text)
+        assertEquals(finalText, deltas.joinToString(""))
+        assertEquals(setOf(1L, 2L), evidence.single().entries.map { it.id }.toSet())
+    }
+
+    @Test
+    fun invalidCallReturnsAnErrorToModelBeforeTheCorrectedToolRuns() = runBlocking {
+        val rows = listOf(row(1, "2026-11-05", 1200, "meal", "午饭"))
+        val transport = model(
+            calls(call("bad", "search_ledger", search(scope(start = "2026-20-05")))),
+            calls(call("good", "search_ledger", search(scope(end = "2026-11-23")))),
+            answer("本月一共记了1笔，花了 ¥12.00。")
+        ) { index, messages ->
+            if (index == 1) assertFalse(resultFor(messages, "bad").getBoolean("ok"))
+            if (index == 2) assertTrue(resultFor(messages, "good").getBoolean("ok"))
+        }
+        var executions = 0
+        val reply = runAssistantAgent(config, "本月花了多少？", null, rows, now,
+            stillCurrent = { true }, onEvidence = { executions++; assertEquals(1, it.single().matchedCount) },
+            zone = zone, transport = transport)
+        assertEquals(1, executions)
+        assertTrue("12.00" in reply.text)
+    }
+
+    @Test
+    fun modelChangesTheRollingDatesAndExplicitlyInheritsDiningFilters() = runBlocking {
+        val reference = parsed(plan(scope(include = listOf("merchant" to "老乡鸡"))), "本月老乡鸡")
+            .single().copy(merchantDiningOnly = true)
+        val previous = AssistantQueryTurn("最近吃了几次老乡鸡", reusableScope = reference)
+        val rows = listOf(
+            row(1, "2026-11-18", 600, "meal", "老乡鸡"),
+            row(2, "2026-10-07", 1200, "meal", "老乡鸡"),
+            row(3, "2026-11-20", 2100, "multi:subscriptions:其他会员", "老乡鸡会员"),
+            row(4, "2026-11-20", 6500, "meal", "其他店")
+        )
+        fun inherited(start: String) = JSONObject().put("start", start).put("end", "2026-11-23")
+            .put("inherit_filters", true)
+        val transport = model(
+            calls(call("windows", "resolve_dates", JSONObject().put("periods", JSONArray(listOf("最近一周", "最近一年"))))),
+            calls(call("inherited", "search_ledger", search(inherited("2026-11-17"), inherited("2025-11-24")))),
+            answer("最近一周1笔 ¥6.00，最近一年2笔 ¥18.00。")
+        ) { index, messages ->
+            if (index == 0) assertTrue("有一组已核验的旧筛选条件" in messages.toString())
+            if (index == 2) {
+                val result = resultFor(messages, "inherited").getJSONObject("data").getJSONArray("结果")
+                assertEquals("6.00", result.getJSONObject(0).getString("支出"))
+                assertEquals("18.00", result.getJSONObject(1).getString("支出"))
+            }
+        }
+        val reply = runAssistantAgent(config, "那最近一周呢，最近一年呢", previous, rows, now,
+            stillCurrent = { true }, onEvidence = { evidence -> assertEquals(listOf(1, 2), evidence.map { it.matchedCount }) },
+            zone = zone, transport = transport)
+        val inheritedScope = requireNotNull(reply.turn.reusableScope)
+        assertTrue(inheritedScope.merchantDiningOnly)
+        assertEquals("老乡鸡", inheritedScope.include.single().value)
+    }
+
+    @Test
+    fun ungroundedModelAmountsAreNotShownOrReplacedByLocalSearch() = runBlocking {
+        val rows = object : AbstractList<LedgerEntry>() {
+            override val size: Int get() = error("Ledger must not be inspected without a search call")
+            override fun get(index: Int): LedgerEntry = error("Ledger must not be inspected without a search call")
+        }
+        val calls = mutableListOf<Int>()
+        val transport = model(answer("你最近花了 ¥200。"), answer("你最近花了200元。")) { index, _ -> calls += index }
         val failure = runCatching {
-            runAssistantAgent(config, "本月花了多少？", null, rows, AppPreferences(), now,
-                stillCurrent = { current }, onEvidence = {}, zone = zone,
-                transport = AssistantTransport { _, _, _, _ -> response(plan(scope())) },
-                streamTransport = AssistantStreamTransport { _, _, _, emit ->
-                    emit("花了")
-                    current = false
-                    emit("¥3.00")
-                    "花了¥3.00"
-                }, onDelta = { visible += it })
+            runAssistantAgent(config, "最近花了多少钱？", null, rows, now,
+                stillCurrent = { true }, onEvidence = { fail("No tool was called") },
+                zone = zone, transport = transport, onDelta = { fail("An unverified number reached the chat") })
         }.exceptionOrNull()
-        assertEquals(listOf("花了"), visible)
+        assertTrue(failure is AssistantToolRunException)
+        assertEquals(listOf(0, 1), calls)
+    }
+
+    @Test
+    fun noSelectedModelDoesNotExecuteAnySearch() = runBlocking {
+        val failure = runCatching {
+            runAssistantAgent(AssistantConfig(), "最近花了多少钱？", null, emptyList(), now,
+                stillCurrent = { true }, onEvidence = { fail("No model triggered search") }, zone = zone,
+                transport = AssistantTransport { _, _, _, _ -> error("No selected model") })
+        }.exceptionOrNull()
+        assertTrue(failure is AssistantToolRunException)
+    }
+
+    @Test
+    fun staleSnapshotStopsExecutionBeforeAnyEvidenceOrDeltas() = runBlocking {
+        var current = true
+        val transport = model(calls(call("sum", "search_ledger", search(scope(end = "2026-11-23"))))) { _, _ ->
+            current = false
+        }
+        val failure = runCatching {
+            runAssistantAgent(config, "这个月多少钱", null, listOf(row(1, "2026-11-05", 1200, "meal", "午饭")), now,
+                stillCurrent = { current }, onEvidence = { fail("Stale evidence reached the chat") },
+                zone = zone, transport = transport, onDelta = { fail("Stale text reached the chat") })
+        }.exceptionOrNull()
         assertTrue(failure is AssistantLedgerChangedException)
     }
-
-    @Test
-    fun unsupportedStreamingHasAnExplicitLocalExplanation() = runBlocking {
-        val rows = listOf(row(1, "2026-11-07", 300, "meal", "午餐"))
-        val reply = runAssistantAgent(config, "本月花了多少？", null, rows, AppPreferences(), now,
-            stillCurrent = { true }, onEvidence = {}, zone = zone,
-            transport = AssistantTransport { _, _, _, _ -> response(plan(scope())) },
-            streamTransport = AssistantStreamTransport { _, _, _, _ ->
-                throw AssistantStreamException(unsupported = true)
-            })
-        assertTrue(reply.local)
-        assertTrue(reply.text.contains("没有提供流式回复"))
-    }
-
-    @Test
-    fun requestedShopNamesAreStreamedForThisTurnOnly() = runBlocking {
-        val row = row(1, "2026-11-07", 300, "meal", "DO_NOT_SEND_TITLE")
-            .copy(placeName = "青山书店", note = "DO_NOT_SEND_NOTE")
-        val reply = runAssistantAgent(config, "本月去过哪些店？", null, listOf(row), AppPreferences(), now,
-            stillCurrent = { true }, onEvidence = {}, zone = zone,
-            transport = AssistantTransport { _, _, _, body ->
-                val request = JSONObject(requireNotNull(body).toString(Charsets.UTF_8))
-                assertFalse(request.getBoolean("stream"))
-                assertFalse(request.toString().contains("青山书店"))
-                response(plan(scope()))
-            },
-            streamTransport = AssistantStreamTransport { _, _, body, emit ->
-                val request = JSONObject(body.toString(Charsets.UTF_8))
-                assertTrue(request.getBoolean("stream"))
-                val userMessage = request.getJSONArray("messages").getJSONObject(1).getString("content")
-                assertTrue(userMessage.contains("青山书店"))
-                assertFalse(userMessage.contains("DO_NOT_SEND_"))
-                emit("青山书店。")
-                "青山书店。"
-            })
-        assertFalse(reply.local)
-        assertEquals("青山书店。", reply.text)
-        assertFalse(reply.turn.verifiedFacts.contains("青山书店"))
-    }
-
 }

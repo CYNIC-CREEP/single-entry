@@ -18,11 +18,50 @@ internal suspend fun readAssistantResponseStream(
     source: Reader,
     onDelta: suspend (String) -> Unit
 ): String {
+    val answer = StringBuilder()
+    var finishReason: String? = null
+    val done = readAssistantSse(source) { json ->
+        val choice = json.optJSONArray("choices")?.optJSONObject(0)
+        val reason = choice?.opt("finish_reason") as? String
+        if (!reason.isNullOrEmpty()) {
+            if (reason != "stop" && reason != "length") throw AssistantStreamException()
+            finishReason = reason
+        }
+        val delta = choice?.optJSONObject("delta")?.opt("content") as? String
+        if (!delta.isNullOrEmpty()) {
+            if (answer.length + delta.length > MAX_ANSWER_CHARS) throw AssistantStreamException()
+            answer.append(delta)
+            onDelta(delta)
+        }
+    }
+    val text = answer.toString().trim()
+    if ((!done && finishReason == null) || text.isBlank()) throw AssistantStreamException()
+    return if (finishReason == "length") {
+        "$text\n\n（回复达到输出上限，可缩小问题后重试。）"
+    } else text
+}
+
+/** Only a request with tool_choice=none may publish text before the stream finishes. */
+internal suspend fun readAssistantNativeStream(
+    source: Reader,
+    onAnswerDelta: (suspend (String) -> Unit)? = null,
+): AssistantNativeTurn {
+    val chunks = AssistantNativeChunks()
+    val done = readAssistantSse(source, nativeToolStream = true) { frame ->
+        val text = chunks.add(frame, allowCalls = onAnswerDelta == null)
+        if (!text.isNullOrEmpty()) onAnswerDelta?.invoke(text)
+    }
+    return chunks.complete(done)
+}
+
+private suspend fun readAssistantSse(
+    source: Reader,
+    nativeToolStream: Boolean = false,
+    onEvent: suspend (JSONObject) -> Unit,
+): Boolean {
     val lines = AssistantEventLines(source.buffered())
     val eventData = StringBuilder()
-    val answer = StringBuilder()
     var eventType = ""
-    var finishReason: String? = null
     var done = false
     var firstLine = true
     while (true) {
@@ -32,7 +71,12 @@ internal suspend fun readAssistantResponseStream(
         } ?: break
         firstLine = false
         if (line.isEmpty()) {
-            if (eventType == "error") throw AssistantStreamException()
+            if (eventType == "error") {
+                if (nativeToolStream) {
+                    assistantToolCapabilityFailure(eventData.toString(), streaming = true)?.let { throw it }
+                }
+                throw AssistantStreamException()
+            }
             if (eventData.isNotEmpty()) {
                 val data = eventData.toString()
                 if (data.trim() == "[DONE]") {
@@ -44,19 +88,13 @@ internal suspend fun readAssistantResponseStream(
                 } catch (_: JSONException) {
                     throw AssistantStreamException()
                 }
-                if (!json.isNull("error")) throw AssistantStreamException()
-                val choice = json.optJSONArray("choices")?.optJSONObject(0)
-                val reason = choice?.opt("finish_reason") as? String
-                if (!reason.isNullOrEmpty()) {
-                    if (reason != "stop" && reason != "length") throw AssistantStreamException()
-                    finishReason = reason
+                if (!json.isNull("error")) {
+                    if (nativeToolStream) {
+                        assistantToolCapabilityFailure(data, streaming = true)?.let { throw it }
+                    }
+                    throw AssistantStreamException()
                 }
-                val delta = choice?.optJSONObject("delta")?.opt("content") as? String
-                if (!delta.isNullOrEmpty()) {
-                    if (answer.length + delta.length > MAX_ANSWER_CHARS) throw AssistantStreamException()
-                    answer.append(delta)
-                    onDelta(delta)
-                }
+                onEvent(json)
                 eventData.setLength(0)
             }
             eventType = ""
@@ -73,11 +111,7 @@ internal suspend fun readAssistantResponseStream(
         }
     }
     currentCoroutineContext().ensureActive()
-    val text = answer.toString().trim()
-    if ((!done && finishReason == null) || text.isBlank()) throw AssistantStreamException()
-    return if (finishReason == "length") {
-        "$text\n\n（回复达到输出上限，可缩小问题后重试。）"
-    } else text
+    return done
 }
 
 /** Caps both a single line and the whole stream, including comments and usage frames. */

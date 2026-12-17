@@ -29,7 +29,15 @@ class FreshProduceRecognitionTest {
             "鳄梨" to "牛油果",
             "椰青" to "椰子",
             "樱桃番茄" to "番茄",
-            "菠萝蜜" to "菠萝蜜"
+            "菠萝蜜" to "菠萝蜜",
+            "黑珍珠莲雾" to "莲雾",
+            "买两盒洋蒲桃" to "莲雾",
+            "新鲜芭乐" to "番石榴",
+            "阳桃" to "杨桃",
+            "泰国红毛丹" to "红毛丹",
+            "毛荔枝" to "红毛丹",
+            "释迦果" to "番荔枝",
+            "番荔枝" to "番荔枝"
         )
         samples.forEach { (name, expected) ->
             assertEquals(name, listOf("multi:fresh:$expected"), classifyMultiExpenseLeaves(name))
@@ -49,6 +57,8 @@ class FreshProduceRecognitionTest {
             "蒜蓉西兰花" to "multi:meals:其他餐食",
             "黄瓜味薯片" to "multi:groceries:薯片",
             "蓝莓干" to "multi:groceries:果干",
+            "莲雾果汁" to "multi:drinks:果汁",
+            "芭乐汁" to "multi:drinks:果汁",
             "玉米油" to "multi:groceries:玉米油",
             "苹果手机" to "multi:digital:手机",
             "椰子水" to "multi:drinks:椰子水"
@@ -59,6 +69,8 @@ class FreshProduceRecognitionTest {
         assertEquals("meal", EntryClassifier.classifyExpense("酸辣土豆丝"))
         assertEquals("snack", EntryClassifier.classifyExpense("黄瓜味薯片"))
         assertEquals("digital", EntryClassifier.classifyExpense("苹果手机"))
+        assertEquals("drink", EntryClassifier.classifyExpense("芭乐汁"))
+        assertEquals("drink", EntryClassifier.classifyExpense("莲雾果汁"))
         assertEquals(
             setOf("multi:fresh:黄瓜", "multi:groceries:薯片"),
             classifyMultiExpenseLeaves("黄瓜味薯片和新鲜黄瓜").toSet()

@@ -3,16 +3,24 @@ package icu.freefeng.singleentry.data
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
-import org.w3c.dom.Element
-import java.io.ByteArrayInputStream
+import org.xml.sax.Attributes
+import org.xml.sax.ext.DefaultHandler2
+import java.io.File
+import java.io.InputStream
+import java.io.InputStreamReader
+import java.io.OutputStream
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.nio.charset.Charset
+import java.nio.charset.CharacterCodingException
+import java.time.DateTimeException
 import java.time.LocalDate
+import java.time.MonthDay
 import java.time.ZoneId
 import java.util.Locale
-import java.util.zip.ZipInputStream
-import javax.xml.parsers.DocumentBuilderFactory
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import javax.xml.parsers.SAXParserFactory
 
 data class BillImportPreview(
     val entries: List<LedgerEntry>,
@@ -23,32 +31,108 @@ data class BillImportPreview(
 )
 
 object BillImportManager {
-    private val datePattern = Regex("(?:(\\d{4})\\s*[年/-])?\\s*(\\d{1,2})\\s*[月/-]\\s*(\\d{1,2})\\s*日?")
+    private const val MAX_FILE_BYTES = 20_000_000
+    private const val MAX_XML_BYTES = 32_000_000
+    private val datePattern = Regex("""(?<![\d.])(?:(\d{4})\s*[年/-]\s*)?(\d{1,2})\s*([月/-])\s*(\d{1,2})(?!\d)(?:\s*日)?""")
+    private val ambiguousDate = Regex("""^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}(?!\d)""")
+    private val dateSuffix = Regex("""(?:[T ]?\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?|[（(]?(?:星期|周)[一二三四五六日天][)）]?)?""")
+    private val worksheetPath = Regex("""xl/worksheets/sheet\d+\.xml""")
+    private val expenseHeaders = setOf("支出", "消费", "支出金额", "消费金额", "实付", "实付金额", "付款金额", "expense")
+    private val incomeHeaders = setOf("收入", "入账", "收入金额", "入账金额", "收款金额", "income")
+    private val amountHeaders = expenseHeaders + incomeHeaders + setOf("金额", "收支", "amount")
+    private val titleHeaders = listOf("项目", "明细", "名称", "title", "商品", "备注")
+    private val directionHeaders = setOf("收支类型", "收支方向", "收支", "收入/支出", "支出/收入", "收/支")
+    // XLSX stores sparse rows. Keep real column numbers without allocating all the
+    // empty cells between the first column and e.g. XFD (column 16,384).
+    private data class InputRow(val number: Int, val cells: List<String>, val columns: IntArray? = null) {
+        fun columnAt(index: Int) = columns?.getOrNull(index) ?: index
+        fun valueAt(column: Int): String {
+            if (column < 0) return ""
+            return cells.getOrNull(columns?.indexOf(column) ?: column).orEmpty()
+        }
+    }
     private val amountAtEnd = Regex("([+＋-]?\\d+(?:\\.\\d+)?(?:\\s*[+＋*/×-]\\s*\\d+(?:\\.\\d+)?)*(?:\\s*=\\s*[+＋-]?\\d+(?:\\.\\d+)?)?)\\s*(?:元)?$")
 
-    fun readFile(context: Context, uri: Uri): BillImportPreview {
+    fun readFile(context: Context, uri: Uri, allowMultiple: Boolean = true): BillImportPreview {
         val name = queryName(context, uri)
-        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
-            input.readBytes().also { if (it.size > 20_000_000) error("文件过大，请选择 20MB 以内的账单") }
+        return context.contentResolver.openInputStream(uri)?.use { input ->
+            readStream(input, name, context.cacheDir, allowMultiple = allowMultiple)
         } ?: error("无法读取选择的文件")
-        val rows = when (name.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
-            "xlsx" -> readXlsx(bytes)
-            "docx" -> readDocx(bytes)
-            "csv" -> decodeText(bytes).lineSequence().map { parseDelimited(it, ',') }.toList()
-            "tsv" -> decodeText(bytes).lineSequence().map { parseDelimited(it, '\t') }.toList()
-            else -> decodeText(bytes).lineSequence().map(::listOf).toList()
+    }
+
+    internal fun readStream(
+        input: InputStream,
+        name: String,
+        cacheDir: File,
+        today: LocalDate = LocalDate.now(),
+        allowMultiple: Boolean = true,
+    ): BillImportPreview {
+        val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        // A bounded private spool also lets text files retry GB18030 without retaining two decodings.
+        val file = File.createTempFile("bill-", ".tmp", cacheDir)
+        val rows = try {
+            file.outputStream().use { copyBill(input, it) }
+            when (extension) {
+                "xlsx" -> ZipFile(file).use(::readXlsx)
+                "docx" -> ZipFile(file).use(::readDocx)
+                else -> try {
+                    file.inputStream().use { stream ->
+                        InputStreamReader(stream, Charsets.UTF_8.newDecoder()).useLines { textRows(it, name) }
+                    }
+                } catch (_: CharacterCodingException) {
+                    file.useLines(Charset.forName("GB18030")) { textRows(it, name) }
+                }
+            }
+        } finally {
+            file.delete()
         }
-        return parseRows(rows, name, LocalDate.now())
+        return parseRows(rows, name, today).withTagPreference(allowMultiple)
+    }
+
+    private fun copyBill(input: InputStream, target: OutputStream) {
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var remaining = MAX_FILE_BYTES
+        while (true) {
+            val read = input.read(buffer, 0, minOf(buffer.size, remaining + 1))
+            if (read < 0) return
+            check(read <= remaining) { "文件过大，请选择 20MB 以内的账单" }
+            target.write(buffer, 0, read)
+            remaining -= read
+        }
     }
 
     fun parseText(
         text: String,
         sourceName: String = "粘贴板",
-        today: LocalDate = LocalDate.now()
-    ): BillImportPreview = parseRows(text.lineSequence().map(::listOf).toList(), sourceName, today)
+        today: LocalDate = LocalDate.now(),
+        allowMultiple: Boolean = true,
+    ): BillImportPreview = parseRows(textRows(text.lineSequence(), sourceName), sourceName, today)
+        .withTagPreference(allowMultiple)
 
-    private fun parseRows(rows: List<List<String>>, sourceName: String, today: LocalDate): BillImportPreview {
-        val cleaned = rows.filter { row -> row.any { it.isNotBlank() } }
+    private fun textRows(lines: Sequence<String>, sourceName: String): List<InputRow> {
+        val delimiter = when (sourceName.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
+            "csv" -> ','
+            "tsv" -> '\t'
+            else -> null
+        }
+        return lines.mapIndexedNotNull { index, line ->
+            if (line.isBlank()) null
+            else InputRow(index + 1, if (delimiter == null) listOf(line) else parseDelimited(line, delimiter))
+        }.toList()
+    }
+
+    /** Pick once for the preview. Confirming or changing the import date uses that same selection. */
+    private fun BillImportPreview.withTagPreference(allowMultiple: Boolean): BillImportPreview {
+        if (allowMultiple) return this
+        return copy(entries = entries.map { entry ->
+            if (entry.type == EntryType.EXPENSE && entry.multiLevelCategories.size > 1) {
+                entry.withExpenseTags(selectExpenseTags(entry.multiLevelCategories, allowMultiple = false))
+            } else entry
+        })
+    }
+
+    private fun parseRows(rows: List<InputRow>, sourceName: String, today: LocalDate): BillImportPreview {
+        val cleaned = rows.filter { row -> row.cells.any { it.isNotBlank() } }
         val structured = parseStructuredTable(cleaned, today)
         if (structured.entries.isNotEmpty()) {
             return BillImportPreview(
@@ -59,8 +143,7 @@ object BillImportManager {
                 inferredPreviousYearDates = structured.inferredPreviousYearDates
             )
         }
-        val lines = cleaned.map { row -> row.filter { it.isNotBlank() }.joinToString(" ") }
-        val result = parseLooseLines(lines, today)
+        val result = parseLooseLines(cleaned, today)
         if (result.entries.isEmpty()) error("没有识别到可导入的账目，请确认每一行包含项目和金额")
         return BillImportPreview(
             result.entries,
@@ -84,29 +167,46 @@ object BillImportManager {
     )
     private data class ResolvedDate(val date: LocalDate, val inferredPreviousYear: Boolean = false)
 
-    private fun parseLooseLines(lines: List<String>, today: LocalDate): ParseResult {
+    /** An undated batch can use the date picker. A later date cannot date the earlier rows. */
+    private class ImportDates(private val today: LocalDate) {
+        private var current: LocalDate? = null
+        private var firstUndatedRow: Int? = null
+        private val inferred = sortedSetOf<LocalDate>()
+        val hasDate get() = current != null
+        val previousYears get() = inferred.toList()
+
+        fun advance(resolved: ResolvedDate) {
+            firstUndatedRow?.let { error("第 $it 行账目缺少日期，请先标注日期再重新识别。") }
+            current = resolved.date
+            if (resolved.inferredPreviousYear) inferred += resolved.date
+        }
+
+        fun forEntry(row: Int): LocalDate {
+            current?.let { return it }
+            if (firstUndatedRow == null) firstUndatedRow = row
+            return today
+        }
+    }
+
+    private fun parseLooseLines(lines: List<InputRow>, today: LocalDate): ParseResult {
         val entries = mutableListOf<LedgerEntry>()
-        val inferredPreviousYearDates = linkedSetOf<LocalDate>()
-        var activeDate = today
+        val dates = ImportDates(today)
         var ignored = 0
-        var hasDate = false
-        lines.forEachIndexed { index, raw ->
-            val line = cleanMarkup(raw)
+        lines.forEachIndexed { index, row ->
+            val line = cleanMarkup(row.cells.filter(String::isNotBlank).joinToString(" "))
             if (line.isBlank()) return@forEachIndexed
-            val dateMatch = datePattern.find(line)
-            val lineWithoutDate = dateMatch?.let { line.removeRange(it.range).trim(' ', '：', ':', '-', '—') } ?: line
-            if (dateMatch != null && (lineWithoutDate.isBlank() || lineWithoutDate.matches(Regex("^[（(]?(?:周|星期).{1,3}[)）]?$")))) {
-                val resolved = dateFrom(dateMatch, today)
-                activeDate = resolved.date
-                if (resolved.inferredPreviousYear) inferredPreviousYearDates += resolved.date
-                hasDate = true
-                return@forEachIndexed
+            ambiguousDate.find(line)?.let { invalidDate(row.number, it.value) }
+            val dateMatch = datePattern.find(line)?.takeUnless { match ->
+                // In a trailing price expression, 20-3=17 and 24/2=12 are not dates.
+                match.groupValues[1].isEmpty() && match.groupValues[3] != "月" &&
+                    match.range.first > 0 && amountAtEnd.find(line)?.let { it.range.first <= match.range.first } == true
             }
+            val lineWithoutDate = dateMatch?.let { line.removeRange(it.range).trim(' ', '：', ':', '-', '—') } ?: line
             if (dateMatch != null) {
-                val resolved = dateFrom(dateMatch, today)
-                activeDate = resolved.date
-                if (resolved.inferredPreviousYear) inferredPreviousYearDates += resolved.date
-                hasDate = true
+                dates.advance(dateFrom(dateMatch, today, row.number))
+                if (lineWithoutDate.isBlank() || lineWithoutDate.matches(Regex("^[（(]?(?:周|星期).{1,3}[)）]?$"))) {
+                    return@forEachIndexed
+                }
             }
             if (lineWithoutDate.matches(Regex("^(收入|支出|收款|入账)\\s*[:：]?$", RegexOption.IGNORE_CASE)) ||
                 lineWithoutDate.contains(Regex("当日(结余|合计)|本日(结余|合计)|日合计|总计|合计金额|期末余额"))
@@ -121,7 +221,7 @@ object BillImportManager {
                     val cents = evaluateAmount(match.value) ?: return@mapIndexedNotNull null
                     val title = detail.removeRange(match.range).trim(' ', '+', '＋', '-', '—')
                     if (title.isBlank() || cents <= 0) return@mapIndexedNotNull null
-                    importedEntry(title, cents, EntryType.INCOME, activeDate, index * 7 + detailIndex)
+                    importedEntry(title, cents, EntryType.INCOME, dates.forEntry(row.number), index * 7 + detailIndex)
                 }
                 if (detailEntries.isNotEmpty()) {
                     entries += detailEntries
@@ -142,64 +242,64 @@ object BillImportManager {
                 return@forEachIndexed
             }
             val type = if (incomePrefix || amountText.trim().startsWith('+') || amountText.trim().startsWith('＋')) EntryType.INCOME else EntryType.EXPENSE
-            entries += importedEntry(title, cents, type, activeDate, index)
+            entries += importedEntry(title, cents, type, dates.forEntry(row.number), index)
         }
-        return ParseResult(entries, ignored, hasDate, inferredPreviousYearDates.sorted())
+        return ParseResult(entries, ignored, dates.hasDate, dates.previousYears)
     }
 
-    private fun importedEntry(title: String, cents: Long, type: EntryType, date: LocalDate, order: Int) = LedgerEntry(
-        title = title.take(80),
-        amountCents = cents,
-        type = type,
-        category = if (type == EntryType.INCOME) "income" else classifyMultiExpense(title) ?: multiExpenseGroupCategory("misc"),
-        incomeSource = if (type == EntryType.INCOME) EntryClassifier.classifyIncome(title) else null,
-        timestamp = date.atTime(12, 0, (order % 59)).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-    ).withMultiExpenseTags()
+    private fun importedEntry(title: String, cents: Long, type: EntryType, date: LocalDate, order: Int): LedgerEntry {
+        val entry = LedgerEntry(
+            title = title.take(80),
+            amountCents = cents,
+            type = type,
+            category = if (type == EntryType.INCOME) "income" else multiExpenseGroupCategory("misc"),
+            incomeSource = if (type == EntryType.INCOME) EntryClassifier.classifyIncome(title) else null,
+            timestamp = date.atTime(12, 0, (order % 59)).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        )
+        if (type != EntryType.EXPENSE) return entry
+        val tags = matchingExpenseLeaves(entry.title).ifEmpty { listOf(classifyMultiExpense(entry.title) ?: entry.category) }
+        return entry.withExpenseTags(tags)
+    }
 
-    private fun parseStructuredTable(rows: List<List<String>>, today: LocalDate): StructuredResult {
+    private fun parseStructuredTable(rows: List<InputRow>, today: LocalDate): StructuredResult {
         val headerIndex = rows.indexOfFirst { row ->
-            val joined = row.joinToString(" ").lowercase()
-            ("金额" in joined || "amount" in joined || "支出" in joined || "收入" in joined) &&
-                ("项目" in joined || "明细" in joined || "名称" in joined || "title" in joined || "备注" in joined)
+            row.cells.size > 1 && row.cells.any { cell -> amountHeaders.any { cell.contains(it, ignoreCase = true) } } &&
+                row.cells.any { cell -> titleHeaders.any { cell.contains(it, ignoreCase = true) } }
         }
         if (headerIndex < 0) return StructuredResult(emptyList(), false)
-        val header = rows[headerIndex].map { it.trim().lowercase() }
-        fun findColumn(vararg words: String) = header.indexOfFirst { cell -> words.any(cell::contains) }
+        val header = rows[headerIndex].cells.map { it.substringBefore('（').substringBefore('(').trim().lowercase() }
+        fun column(matches: (String) -> Boolean) = rows[headerIndex].columnAt(header.indexOfFirst(matches))
+        fun findColumn(vararg words: String) = column { cell -> words.any(cell::contains) }
         val dateColumn = findColumn("日期", "时间", "date")
-        val titleColumn = findColumn("项目", "明细", "名称", "title", "备注", "商品")
-        val amountColumn = findColumn("金额", "amount", "收支")
-        val expenseColumn = findColumn("支出", "消费")
-        val incomeColumn = findColumn("收入", "入账")
-        val typeColumn = findColumn("类型", "类别", "收入/支出", "收支类型", "type")
+        val titleColumn = findColumn("项目", "明细", "名称", "title", "商品")
+            .takeIf { it >= 0 } ?: findColumn("备注")
+        // Match value columns independently. “消费时间” and “收入/支出” do not contain prices.
+        val expenseColumn = column { it in expenseHeaders }
+        val incomeColumn = column { it in incomeHeaders }
+        val amountColumn = column { it !in expenseHeaders && it !in incomeHeaders && ("金额" in it || "amount" in it) }
+            .takeIf { it >= 0 } ?: column { it == "收支" }
+        val typeColumn = column { it in directionHeaders }.takeIf { it >= 0 } ?: findColumn("类型", "类别", "type")
         if (titleColumn < 0 || (amountColumn < 0 && expenseColumn < 0 && incomeColumn < 0)) return StructuredResult(emptyList(), false)
-        var activeDate = today
-        var hasDate = false
-        val inferredPreviousYearDates = linkedSetOf<LocalDate>()
-        val entries = rows.drop(headerIndex + 1).mapIndexedNotNull { index, row ->
-            fun cell(column: Int) = row.getOrNull(column).orEmpty().trim()
-            if (dateColumn >= 0) parseDate(cell(dateColumn), today)?.let { resolved ->
-                activeDate = resolved.date
-                if (resolved.inferredPreviousYear) inferredPreviousYearDates += resolved.date
-                hasDate = true
-            }
+        val dates = ImportDates(today)
+        val entries = rows.asSequence().drop(headerIndex + 1).mapIndexedNotNull { index, row ->
+            fun cell(column: Int) = row.valueAt(column).trim()
             val title = cleanMarkup(cell(titleColumn)).trim()
             if (title.contains(Regex("当日(结余|合计)|日合计|总计|期末余额"))) return@mapIndexedNotNull null
-            val incomeAmount = if (incomeColumn >= 0) cell(incomeColumn) else ""
-            val expenseAmount = if (expenseColumn >= 0) cell(expenseColumn) else ""
-            val amountRaw = when {
-                incomeAmount.isNotBlank() -> incomeAmount
-                expenseAmount.isNotBlank() -> expenseAmount
-                else -> cell(amountColumn)
-            }.replace(",", "").replace("¥", "").replace("￥", "")
-            val cents = evaluateAmount(amountRaw) ?: return@mapIndexedNotNull null
-            if (title.isBlank() || cents <= 0) return@mapIndexedNotNull null
-            val typeText = if (typeColumn >= 0) cell(typeColumn) else if (amountColumn >= 0) cell(amountColumn) else ""
-            val type = if (incomeAmount.isNotBlank() || typeText.contains("收入") || typeText.contains("income", true) || amountRaw.trim().startsWith("+")) {
+            if (dateColumn >= 0) parseDate(cell(dateColumn), today, row.number)?.let(dates::advance)
+            if (title.isBlank()) return@mapIndexedNotNull null
+            fun amount(column: Int) = if (column < 0) null else
+                evaluateAmount(cell(column).replace(",", ""))?.takeIf { it > 0 }
+            val income = amount(incomeColumn)
+            val expense = amount(expenseColumn)
+            val cents = amount(amountColumn) ?: income ?: expense ?: return@mapIndexedNotNull null
+            val typeText = cell(typeColumn)
+            val type = if (income != null || typeText.contains("收入") || typeText.contains("income", true) ||
+                typeText == "收" || typeText == "入账" || cell(amountColumn).startsWith("+")) {
                 EntryType.INCOME
             } else EntryType.EXPENSE
-            importedEntry(title, cents, type, activeDate, index)
-        }
-        return StructuredResult(entries, hasDate, inferredPreviousYearDates.sorted())
+            importedEntry(title, cents, type, dates.forEntry(row.number), index)
+        }.toList()
+        return StructuredResult(entries, dates.hasDate, dates.previousYears)
     }
 
     private fun cleanMarkup(value: String): String = value
@@ -209,26 +309,36 @@ object BillImportManager {
         .replace(Regex("^(?:[-–—•·*]|\\d+[.)、])\\s*"), "")
         .trim()
 
-    private fun dateFrom(match: MatchResult, today: LocalDate): ResolvedDate {
+    private fun invalidDate(row: Int, raw: String): Nothing =
+        error("第 $row 行日期「${raw.take(32)}」无效，请更正后重新识别。")
+
+    private fun dateFrom(match: MatchResult, today: LocalDate, row: Int): ResolvedDate {
         val explicitYear = match.groupValues[1].toIntOrNull()
-        val year = explicitYear ?: today.year
         val month = match.groupValues[2].toInt()
-        val day = match.groupValues[3].toInt()
-        val candidate = runCatching { LocalDate.of(year, month, day) }.getOrElse { return ResolvedDate(today) }
-        return if (explicitYear == null && candidate.isAfter(today)) {
-            ResolvedDate(candidate.minusYears(1), inferredPreviousYear = true)
-        } else {
-            ResolvedDate(candidate)
+        val day = match.groupValues[4].toInt()
+        if (explicitYear == 0) invalidDate(row, match.value)
+        return try {
+            val previous = explicitYear == null && MonthDay.of(month, day) > MonthDay.from(today)
+            val year = explicitYear ?: if (previous) today.year - 1 else today.year
+            ResolvedDate(LocalDate.of(year, month, day), inferredPreviousYear = previous)
+        } catch (_: DateTimeException) {
+            invalidDate(row, match.value)
         }
     }
 
-    private fun parseDate(text: String, today: LocalDate): ResolvedDate? {
+    private fun parseDate(text: String, today: LocalDate, row: Int): ResolvedDate? {
         val normalized = text.trim()
-        datePattern.find(normalized)?.let { return dateFrom(it, today) }
+        if (normalized.isEmpty()) return null
+        datePattern.find(normalized)?.let {
+            if (it.range.first != 0 || !dateSuffix.matches(normalized.substring(it.range.last + 1).trim())) {
+                invalidDate(row, normalized)
+            }
+            return dateFrom(it, today, row)
+        }
         normalized.toDoubleOrNull()?.takeIf { it in 20_000.0..80_000.0 }?.let {
             return ResolvedDate(LocalDate.of(1899, 12, 30).plusDays(it.toLong()))
         }
-        return runCatching { ResolvedDate(LocalDate.parse(normalized.take(10))) }.getOrNull()
+        invalidDate(row, normalized)
     }
 
     private fun evaluateAmount(text: String): Long? {
@@ -254,11 +364,6 @@ object BillImportManager {
         return uri.lastPathSegment ?: "账单文件"
     }
 
-    private fun decodeText(bytes: ByteArray): String {
-        val utf8 = bytes.toString(Charsets.UTF_8)
-        return if ('\uFFFD' in utf8) bytes.toString(Charset.forName("GB18030")) else utf8
-    }
-
     private fun parseDelimited(line: String, delimiter: Char): List<String> {
         val values = mutableListOf<String>()
         val current = StringBuilder()
@@ -271,7 +376,11 @@ object BillImportManager {
                     current.append('"'); index++
                 }
                 char == '"' -> quoted = !quoted
-                char == delimiter && !quoted -> { values += current.toString(); current.clear() }
+                char == delimiter && !quoted -> {
+                    check(values.size < 16_383) { "账单列数过多，请只保留需要导入的列。" }
+                    values += current.toString()
+                    current.clear()
+                }
                 else -> current.append(char)
             }
             index++
@@ -280,89 +389,178 @@ object BillImportManager {
         return values
     }
 
-    private fun readDocx(bytes: ByteArray): List<List<String>> {
-        val files = unzip(bytes)
-        val xml = files["word/document.xml"] ?: error("不是有效的 Word 文档")
-        val document = parseXml(xml)
-        val tableRows = document.getElementsByTagNameNS("*", "tr")
-        if (tableRows.length > 0) {
-            return buildList {
-                for (rowIndex in 0 until tableRows.length) {
-                    val cells = (tableRows.item(rowIndex) as Element).getElementsByTagNameNS("*", "tc")
-                    add(buildList {
-                        for (cellIndex in 0 until cells.length) {
-                            val texts = (cells.item(cellIndex) as Element).getElementsByTagNameNS("*", "t")
-                            add(buildString { for (textIndex in 0 until texts.length) append(texts.item(textIndex).textContent) })
-                        }
-                    })
+    private fun readDocx(zip: ZipFile): List<InputRow> {
+        val xml = zip.getEntry("word/document.xml") ?: error("不是有效的 Word 文档")
+        val rows = mutableListOf<InputRow>()
+        val handler = object : OfficeXmlHandler() {
+            var hasTable = false
+            var cells = mutableListOf<String>()
+            var cell: StringBuilder? = null
+            var paragraph: StringBuilder? = null
+            var inText = false
+
+            override fun startElement(uri: String, localName: String, qName: String, attributes: Attributes) {
+                when (localName) {
+                    "tr" -> {
+                        // Table data takes precedence over unstructured paragraphs, as in the existing importer.
+                        if (!hasTable) rows.clear()
+                        hasTable = true
+                        cells = mutableListOf()
+                    }
+                    "tc" -> cell = StringBuilder()
+                    "p" -> if (!hasTable) paragraph = StringBuilder()
+                    "t" -> inText = true
+                }
+            }
+
+            override fun characters(chars: CharArray, start: Int, length: Int) {
+                if (inText) (cell ?: paragraph)?.append(chars, start, length)
+            }
+
+            override fun endElement(uri: String, localName: String, qName: String) {
+                when (localName) {
+                    "t" -> inText = false
+                    "tc" -> {
+                        cells.add(cell.toString())
+                        cell = null
+                    }
+                    "tr" -> rows.add(InputRow(rows.size + 1, cells))
+                    "p" -> if (!hasTable) {
+                        rows.add(InputRow(rows.size + 1, listOf(paragraph.toString())))
+                        paragraph = null
+                    }
                 }
             }
         }
-        val paragraphs = document.getElementsByTagNameNS("*", "p")
-        return buildList {
-            for (index in 0 until paragraphs.length) {
-                val paragraph = paragraphs.item(index) as Element
-                val texts = paragraph.getElementsByTagNameNS("*", "t")
-                val line = buildString { for (textIndex in 0 until texts.length) append(texts.item(textIndex).textContent) }
-                if (line.isNotBlank()) add(listOf(line))
-            }
-        }
+        readOfficeXml(zip, xml, handler, MAX_XML_BYTES)
+        return rows
     }
 
-    private fun readXlsx(bytes: ByteArray): List<List<String>> {
-        val files = unzip(bytes)
-        val sharedStrings = files["xl/sharedStrings.xml"]?.let { xml ->
-            val document = parseXml(xml)
-            val items = document.getElementsByTagNameNS("*", "si")
-            buildList {
-                for (index in 0 until items.length) {
-                    val texts = (items.item(index) as Element).getElementsByTagNameNS("*", "t")
-                    add(buildString { for (textIndex in 0 until texts.length) append(texts.item(textIndex).textContent) })
+    private fun readXlsx(zip: ZipFile): List<InputRow> {
+        val sheet = zip.entries().asSequence().firstOrNull { worksheetPath.matches(it.name) }
+            ?: error("Excel 中没有可读取的工作表")
+        val shared = mutableListOf<String>()
+        var remaining = MAX_XML_BYTES
+        zip.getEntry("xl/sharedStrings.xml")?.let { strings ->
+            val handler = object : OfficeXmlHandler() {
+                val text = StringBuilder()
+                var inText = false
+
+                override fun startElement(uri: String, localName: String, qName: String, attributes: Attributes) {
+                    when (localName) {
+                        "si" -> text.clear()
+                        "t" -> inText = true
+                    }
+                }
+
+                override fun characters(chars: CharArray, start: Int, length: Int) {
+                    if (inText) text.append(chars, start, length)
+                }
+
+                override fun endElement(uri: String, localName: String, qName: String) {
+                    when (localName) {
+                        "t" -> inText = false
+                        "si" -> shared += text.toString()
+                    }
                 }
             }
-        }.orEmpty()
-        val sheetXml = files.entries.firstOrNull { it.key.matches(Regex("xl/worksheets/sheet\\d+\\.xml")) }?.value
-            ?: error("Excel 中没有可读取的工作表")
-        val document = parseXml(sheetXml)
-        val rowNodes = document.getElementsByTagNameNS("*", "row")
-        return buildList {
-            for (rowIndex in 0 until rowNodes.length) {
-                val cells = (rowNodes.item(rowIndex) as Element).getElementsByTagNameNS("*", "c")
-                val values = mutableListOf<String>()
-                for (cellIndex in 0 until cells.length) {
-                    val cell = cells.item(cellIndex) as Element
-                    val column = columnIndex(cell.getAttribute("r"))
-                    while (values.size <= column) values += ""
-                    val type = cell.getAttribute("t")
-                    val raw = cell.getElementsByTagNameNS("*", "v").item(0)?.textContent
-                        ?: cell.getElementsByTagNameNS("*", "t").item(0)?.textContent.orEmpty()
-                    values[column] = if (type == "s") sharedStrings.getOrNull(raw.toIntOrNull() ?: -1).orEmpty() else raw
+            remaining = readOfficeXml(zip, strings, handler, remaining)
+        }
+
+        val rows = mutableListOf<InputRow>()
+        val handler = object : OfficeXmlHandler() {
+            var cells = mutableListOf<String>()
+            val columns = mutableListOf<Int>()
+            var rowNumber = 0
+            var column = -1
+            var sharedIndex = false
+            var inValue = false
+            // Shared string references can represent far more text than the ZIP entries contain.
+            var remainingCharacters = MAX_XML_BYTES
+            val text = StringBuilder()
+
+            override fun startElement(uri: String, localName: String, qName: String, attributes: Attributes) {
+                when (localName) {
+                    "row" -> {
+                        rowNumber = attributes.getValue("r")?.toIntOrNull() ?: (rowNumber + 1)
+                        cells = mutableListOf()
+                        columns.clear()
+                        column = -1
+                    }
+                    "c" -> {
+                        column = attributes.getValue("r")?.let(::columnIndex) ?: (column + 1)
+                        require(column in 0 until 16_384) { "Excel 第 $rowNumber 行的列号无效。" }
+                        sharedIndex = attributes.getValue("t") == "s"
+                        text.clear()
+                    }
+                    "v", "t" -> inValue = true
                 }
-                add(values)
+            }
+
+            override fun characters(chars: CharArray, start: Int, length: Int) {
+                if (inValue) text.append(chars, start, length)
+            }
+
+            override fun endElement(uri: String, localName: String, qName: String) {
+                when (localName) {
+                    "v", "t" -> inValue = false
+                    "c" -> {
+                        if (text.isEmpty()) return
+                        val raw = text.toString()
+                        val value = if (sharedIndex) {
+                            shared.getOrNull(raw.toIntOrNull() ?: -1) ?: error("Excel 第 $rowNumber 行的共享文本无效。")
+                        } else raw
+                        remainingCharacters -= value.length
+                        check(remainingCharacters >= 0) { "Excel 单元格文本过多，请拆分后导入。" }
+                        columns += column
+                        cells += value
+                    }
+                    "row" -> if (cells.isNotEmpty()) rows.add(InputRow(rowNumber, cells, columns.toIntArray()))
+                }
             }
         }
+        readOfficeXml(zip, sheet, handler, remaining)
+        return rows
     }
 
     private fun columnIndex(reference: String): Int {
         val letters = reference.takeWhile(Char::isLetter).uppercase()
+        require(letters.length in 1..3 && letters.all { it in 'A'..'Z' }) { "Excel 列号无效。" }
         return letters.fold(0) { total, char -> total * 26 + (char - 'A' + 1) } - 1
     }
 
-    private fun unzip(bytes: ByteArray): Map<String, ByteArray> = buildMap {
-        ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null) {
-                if (!entry.isDirectory) put(entry.name, zip.readBytes())
-                zip.closeEntry()
-                entry = zip.nextEntry
-            }
+    private abstract class OfficeXmlHandler : DefaultHandler2() {
+        override fun startDTD(name: String?, publicId: String?, systemId: String?) {
+            error("不支持包含外部文档定义的 Office 文件。")
         }
     }
 
-    private fun parseXml(bytes: ByteArray) = DocumentBuilderFactory.newInstance().apply {
-        isNamespaceAware = true
-        setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-        setFeature("http://xml.org/sax/features/external-general-entities", false)
-        setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-    }.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
+    /** Check both the directory's size hint and the actual decoded bytes before building rows. */
+    private fun readOfficeXml(zip: ZipFile, part: ZipEntry, handler: OfficeXmlHandler, budget: Int): Int {
+        val message = "账单内容解压后超过 32MB，请拆分后导入。"
+        check(part.size <= budget) { message }
+        var remaining = budget
+        zip.getInputStream(part).use { source ->
+            val bounded = object : InputStream() {
+                override fun read(): Int {
+                    val byte = source.read()
+                    if (byte >= 0) check(--remaining >= 0) { message }
+                    return byte
+                }
+
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    val count = source.read(buffer, offset, minOf(length, remaining + 1))
+                    if (count > 0) {
+                        check(count <= remaining) { message }
+                        remaining -= count
+                    }
+                    return count
+                }
+            }
+            val parser = SAXParserFactory.newInstance().apply { isNamespaceAware = true }.newSAXParser()
+            parser.setProperty("http://xml.org/sax/properties/lexical-handler", handler)
+            parser.parse(bounded, handler)
+        }
+        return remaining
+    }
 }

@@ -6,7 +6,7 @@ import java.util.Base64
 
 /** Uses the project-scoped OpenList session for the community catalog. */
 object PlaceCloudCatalogManager {
-    private val client = CloudSubmissionClient()
+    private val client = projectCloudClient
 
     fun publish(place: Place, knownExistingKeys: Set<String>? = null): Result<Unit> = runCatching {
         val catalogPlace = shareableCatalogPlace(place) ?: return@runCatching

@@ -29,6 +29,9 @@ class Beta7CategoryAndCommunityTest {
             assertEquals(query, "multi:$category", classifyMultiExpense(query))
         }
         assertEquals(listOf("multi:subscriptions:API调用"), classifyMultiExpenseLeaves("ChatGPT API Token支出"))
+        assertEquals(listOf("multi:subscriptions:API调用"), classifyMultiExpenseLeaves("chatgpt中转站api"))
+        assertEquals(setOf("multi:subscriptions:AI订阅", "multi:subscriptions:API调用"),
+            matchingExpenseLeaves("ChatGPT Plus续费、ChatGPT 中转站 API").toSet())
         assertEquals(listOf("multi:entertainment:买断游戏"), classifyMultiExpenseLeaves("Steam买断版游戏"))
         assertEquals(listOf("multi:entertainment:手工"), classifyMultiExpenseLeaves("DIY拼豆套装"))
         assertEquals("fun", EntryClassifier.classifyExpense("DIY拼豆套装"))

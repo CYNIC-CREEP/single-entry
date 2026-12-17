@@ -1,9 +1,10 @@
 package icu.freefeng.singleentry.data
 
-// Shared by the fallback medical classifier and the medication tag.
+// Keep both under medical in single-level mode, but separate them for multi-tag matching.
+internal val eyeDropExpenseKeywords = listOf("眼药水", "滴眼液", "滴眼剂", "眼药液", "人工泪液", "润眼液")
 internal val medicineExpenseKeywords = listOf(
     "药物", "药品", "药膏", "买药", "开药", "处方药", "非处方药", "中成药", "中药",
-    "感冒药", "胃药", "退烧药", "退热药", "止咳药", "止咳糖浆", "眼药水", "滴眼液", "眼药膏",
+    "感冒药", "胃药", "退烧药", "退热药", "止咳药", "止咳糖浆", "眼药膏",
     "止痛药", "止疼药", "抗过敏药", "消炎药", "抗生素", "药片",
     "布洛芬", "对乙酰氨基酚", "阿司匹林", "阿莫西林", "奥美拉唑", "蒙脱石散",
     "感冒灵", "氯雷他定", "西替利嗪", "红霉素软膏"
@@ -13,7 +14,7 @@ private val bareMedicinePurchase = Regex("""^药(?:\s*[一二两三四五六七�
 internal fun isBareMedicinePurchase(text: String): Boolean = bareMedicinePurchase.matches(text.trim())
 
 object EntryClassifier {
-    private val convenienceSnackNames = listOf("泡面", "方便面", "方便粉丝", "无骨鸡爪", "瓦味鸡爪", "即食鸡爪", "魔芋爽") +
+    private val convenienceSnackNames = listOf("泡面", "方便面", "方便粉丝", "无骨鸡爪", "即食鸡爪", "魔芋爽") +
         spicyWheatSnackAliases
 
     private val expenseRules = linkedMapOf(
@@ -26,10 +27,10 @@ object EntryClassifier {
             "面条", "挂面", "麦片", "燕麦", "燕麦片", "燕麦米"
         ),
         "drink" to listOf(
-            "奶茶", "果茶", "咖啡", "拿铁", "美式", "瑞幸", "星巴克", "甜啦啦", "蜜雪冰城",
+            "奶茶", "果茶", "果汁", "咖啡", "拿铁", "美式", "瑞幸", "星巴克", "甜啦啦", "蜜雪冰城",
             "霸王茶姬", "古茗", "茶百道", "沪上阿姨", "益禾堂", "一点点", "饮料", "可乐", "雪碧",
             "气泡水", "豆浆", "酸奶", "牛奶", "鲜奶", "豆奶", "乳饮料", "啤酒", "瓶装茶", "冰淇淋", "雪糕"
-        ),
+        ) + specialtyFruitJuiceAliases,
         "fruit" to listOf(
             "买菜", "生鲜", "水果", "西瓜", "苹果", "香蕉", "橙", "柚", "草莓", "芒果", "葡萄", "提子", "青提", "红提",
             "菠萝", "凤梨", "菠萝蜜", "波罗蜜", "哈密瓜", "榴莲", "荔枝",
@@ -80,7 +81,7 @@ object EntryClassifier {
         "r18" to listOf("r18", "杜蕾斯", "冈本", "安全套", "避孕套", "避孕药", "润滑液", "成人用品", "情趣用品"),
         "health_supplement" to listOf("保健品", "维生素", "复合维生素", "钙片", "鱼油", "叶黄素", "辅酶q10", "益生菌", "蛋白粉", "营养补充剂"),
         "medical" to (listOf("医院", "挂号", "诊所", "体检", "牙科", "眼科", "药店", "药房", "碘伏", "棉签",
-            "创可贴", "绷带", "纱布", "口罩", "体温计", "血压计", "医用", "医疗用品") + medicineExpenseKeywords),
+            "创可贴", "绷带", "纱布", "口罩", "体温计", "血压计", "医用", "医疗用品") + medicineExpenseKeywords + eyeDropExpenseKeywords),
         "makeup" to listOf("化妆品", "化妆", "口红", "粉底", "粉饼", "眼影", "睫毛膏", "腮红", "眉笔", "遮瑕", "卸妆"),
         "skincare" to listOf("护肤", "面膜", "精华", "爽肤水", "乳液", "面霜", "防晒", "洁面", "洗面奶", "眼霜", "化妆水"),
         "haircut" to listOf("理发", "剪发", "烫发", "染发", "洗剪吹", "发型设计"),
@@ -141,6 +142,8 @@ object EntryClassifier {
         if (normalized.isTeacherExamStagePayment() || examFeeNames.any(normalized::contains)) return "exam_registration"
         normalized.recognizeServiceExpenseCategory()?.let { return it }
         if (frozenDumplingNames.any(normalized::contains)) return "shopping"
+        if (normalized.withoutPackagedChickenWings() != normalized) return "snack"
+        if (normalized.hasSnackChickenClaws() && convenienceSnackNames.none(normalized::contains)) return "snack"
         if (normalized.looksLikePreparedAuditMeat()) return "meal"
         if (normalized.looksLikeRawAuditMeat()) return "fruit"
         if (looksLikePreparedDish(normalized) || normalized.looksLikePreparedProduce() || dumplingNames.any(normalized::contains) ||
@@ -151,6 +154,7 @@ object EntryClassifier {
         if (isPackagedSnack(normalized)) return "snack"
         if (normalized.isStandaloneFoodName("茶") || coverageAliases.getValue("drinks:茶").any(normalized::contains)) return "drink"
         if (coverageAliases.getValue("appliances:净水器").any(normalized::contains)) return "appliance"
+        if (electricBlanketNames.any(normalized::contains)) return "appliance"
         if (coverageAliases.getValue("health:医疗器械").any(normalized::contains)) return "medical"
         if (petBoardingNames.any(normalized::contains)) return "pet"
         if (isBareMedicinePurchase(normalized)) return "medical"
@@ -158,6 +162,9 @@ object EntryClassifier {
             vehicleChargingNames.any(normalized.withoutNonVehicleCharging()::contains)
         ) return "transport"
         if (normalized.isBarePotPurchase()) return "kitchenware"
+        if (normalized.containsStandaloneSalt() || "食盐" in normalized || cookingSaltNames.any(normalized::contains)) {
+            return "seasoning"
+        }
         if (normalized.matchesGoods("groceries:其他调料")) return "seasoning"
         if (normalized.matchesGoods("fashion:衣物洗护")) return "laundry"
         if (normalized.matchesGoods("home_daily:纸尿裤", "home_daily:牙线", "home_daily:洗衣粉")) return "daily"

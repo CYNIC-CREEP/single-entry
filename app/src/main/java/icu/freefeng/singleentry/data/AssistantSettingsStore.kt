@@ -88,7 +88,7 @@ internal class AssistantSettingsStore(context: Context) {
                 val key = decrypt(item.getString("cipher"), item.getString("iv"), binding(id, endpoint, model))
                 val config = assistantPersistableSettings(AssistantConfig(endpoint, model, key, false, thinking))
                 require(config.isConfigured)
-                AssistantStoredModel(id, config)
+                AssistantStoredModel(id, config, item.opt("reportedName") as? String)
             }
             val selection = objectValue.optString("selected").takeIf { id -> models.any { it.id == id } }
             return LoadedAssistantModels(AssistantModelLibrary(models, selection), null)
@@ -115,6 +115,7 @@ internal class AssistantSettingsStore(context: Context) {
             }
             val encrypted = cipher.doFinal(config.apiKey.toByteArray(Charsets.UTF_8))
             encoded.put(JSONObject().put("id", id).put("endpoint", config.endpoint).put("model", config.model)
+                .put("reportedName", entry.reportedName)
                 .put("thinking", config.thinking.name)
                 .put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
                 .put("cipher", Base64.encodeToString(encrypted, Base64.NO_WRAP)))

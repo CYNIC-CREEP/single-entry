@@ -72,4 +72,16 @@ class AssistantQueryPeriodTest {
         assertNotNull(assistantQueryPeriod("2026-01-01与2026-03-01分别花多少", today).error)
         assertRange("2026年1月至3月", "2026-01-01", "2026-03-31")
     }
+
+    @Test fun twoCalendarPeriodsWithTheSameDatesStillNeedTwoScopes() {
+        val january = LocalDate.of(2026, 1, 2)
+        val periods = assistantCalendarPeriods("本月和本年分别花了多少", january)
+        val scope = AssistantQueryScope(
+            january.withDayOfMonth(1), january, AssistantQueryFlow.EXPENSE, emptyList(), emptyList(),
+            false, emptySet(), AssistantQueryOrder.RECENT, 20
+        )
+        assertNull(alignAssistantCalendarScopes(listOf(scope), periods))
+        val aligned = requireNotNull(alignAssistantCalendarScopes(listOf(scope, scope), periods))
+        assertEquals(listOf("本月", "本年"), aligned.map { it.periodLabel })
+    }
 }

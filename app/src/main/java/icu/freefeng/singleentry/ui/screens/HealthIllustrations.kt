@@ -73,6 +73,16 @@ private val healthMarkers = mapOf(
         colorShape(Coral, "M10.7 16 L12.4 14.3 L17 18.3 L14.7 20.1 Q12.8 21.8 10.85 19.7 Q8.9 17.6 10.7 16 Z"),
         detail("M12.4 14.2 L17.3 18.7", 1.05f),
     ),
+    "眼药水" to health(
+        "eye",
+        objectShape(Porcelain, "M4.2 11 Q4.2 8.5 7.4 7 V5.8 H12.5 V7 Q15.7 8.5 15.7 11 V19 Q15.7 21 13.7 21 H6.2 Q4.2 21 4.2 19 Z"),
+        objectShape(Jade, "M6.7 6.5 L7.7 2.6 H12.2 L13.2 6.5 Z"),
+        colorShape(Blue, "M4.9 10.8 H15 V18.4 H4.9 Z"),
+        objectShape(Porcelain, "M5.9 14.6 Q10 9.2 14 14.6 Q10 20 5.9 14.6 Z"),
+        colorShape(Denim, "M8.4 14.6 A1.55 1.55 0 1 1 11.5 14.6 A1.55 1.55 0 1 1 8.4 14.6 Z"),
+        objectShape(Blue, "M19.6 5.3 Q22 9.2 22 10.5 A2.4 2.4 0 0 1 17.2 10.5 Q17.2 9.2 19.6 5.3 Z"),
+        colorShape(Porcelain, "M18.3 10 Q18.5 11.2 19.8 11.9 Q17.8 12 18.3 10 Z"),
+    ),
     "创可贴" to health(
         "bandage",
         objectShape(Coral, "M2.9 14.3 L14.3 2.9 Q16.3 1 18.25 2.95 L21.05 5.75 Q23 7.7 21.1 9.7 L9.7 21.1 Q7.7 23 5.75 21.05 L2.95 18.25 Q1 16.3 2.9 14.3 Z"),

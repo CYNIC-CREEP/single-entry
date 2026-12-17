@@ -16,7 +16,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -37,17 +36,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PinDrop
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -73,7 +67,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -83,7 +76,6 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.ui.LedgerPanelCorner
-import icu.freefeng.singleentry.ui.GlassAlertDialog
 import icu.freefeng.singleentry.ui.DialogSectionSpacing
 import icu.freefeng.singleentry.ui.GlassDialogWindowEffect
 import icu.freefeng.singleentry.ui.glassDialogContainerColor
@@ -110,8 +102,6 @@ import icu.freefeng.singleentry.ui.SubpageTransitionHost
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.ui.subpageOrigin
 import icu.freefeng.singleentry.ui.glassDialogFieldColors
-import icu.freefeng.singleentry.ui.softCardShadow
-import icu.freefeng.singleentry.ui.ledgerModuleShadow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -169,7 +159,6 @@ fun ProfileScreen(
     onDismissSharedMessage: () -> Unit,
     onRestoreRecycleBinEntry: (Long) -> Unit,
     onClearRecycleBin: () -> Unit,
-    onClearEntries: () -> Unit,
     onDismissDataMessage: () -> Unit,
     moreFeatureState: MoreFeatureState,
     onPreviewMoreFeature: (MoreFeatureAction) -> Unit,
@@ -224,7 +213,7 @@ fun ProfileScreen(
                 onSave = onSavePlace,
                 onDelete = onDeletePlace
             )
-            ProfilePage.BUDGET -> BudgetManagementScreen(entries, preferences, backHome, onPreferencesChanged)
+            ProfilePage.BUDGET -> BudgetManagementScreen(entries, preferences, backHome, onPreferencesChanged, bottomClearance = 120.dp)
             ProfilePage.PERSONALIZATION -> PersonalizationScreen(preferences, backHome, onPreferencesChanged)
             ProfilePage.MORE -> MoreFeaturesScreen(
                 preferences = preferences,
@@ -266,7 +255,6 @@ fun ProfileScreen(
                 recycleBinOrigin = Modifier.subpageOrigin(
                     ProfilePage.RECYCLE_BIN, MaterialTheme.colorScheme.surface, LedgerPanelCorner
                 ),
-                onClearEntries = onClearEntries,
                 onDismissMessage = onDismissDataMessage
             )
             ProfilePage.RECYCLE_BIN -> RecycleBinScreen(
@@ -333,101 +321,80 @@ private fun ProfileHome(
             storedUri?.let { onPreferencesChanged(preferences.copy(profileImageUri = it)) }
         }
     }
-    icu.freefeng.singleentry.ui.ScrollEdgeLayout(Modifier.fillMaxSize().statusBarsPadding(), topBar = {
-        Text(
-            text = "我",
-            modifier = Modifier.padding(
-                start = pageGutter,
-                top = 16.dp * scale,
-                end = pageGutter,
-                bottom = 10.dp * scale
-            ),
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.ExtraBold
-        )
-    }) { topInset ->
+    icu.freefeng.singleentry.ui.ScrollEdgeLayout(
+        Modifier.fillMaxSize().statusBarsPadding(),
+        topBar = {
+            Text(
+                text = "我",
+                modifier = Modifier.padding(
+                    start = pageGutter, top = 16.dp * scale, end = pageGutter, bottom = 10.dp * scale
+                ),
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
+    ) { topInset ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(maxTravel = 56.dp),
-            contentPadding = PaddingValues(pageGutter, topInset + 2.dp * scale, pageGutter, 120.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp * scale)
+            contentPadding = PaddingValues(pageGutter, topInset, pageGutter, 120.dp),
+            verticalArrangement = Arrangement.spacedBy(SettingsGroupGap * scale)
         ) {
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth().ledgerModuleShadow(MaterialTheme.shapes.large)
-                    .clickable { editProfile = true },
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-            ) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 16.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        ProfileAvatar(
-                            imageUri = preferences.profileImageUri,
-                            avatarIndex = preferences.profileAvatar,
-                            modifier = Modifier.clickable {
-                                avatarLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            item {
+                SettingsCard(color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Column(
+                        Modifier.fillMaxWidth().clickable { editProfile = true }
+                            .padding(horizontal = 14.dp, vertical = 16.dp)
+                    ) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            ProfileAvatar(
+                                imageUri = preferences.profileImageUri,
+                                avatarIndex = preferences.profileAvatar,
+                                modifier = Modifier.clickable {
+                                    avatarLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                }
+                            )
+                            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                Text(
+                                    preferences.profileName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    financeQuote,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.68f)
                                 )
                             }
-                        )
-                        Column(
-                            Modifier.weight(1f).padding(start = 12.dp).clickable { editProfile = true }
-                        ) {
-                            Text(preferences.profileName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-                            Text(
-                                financeQuote,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.68f)
-                            )
                         }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 7.dp, top = 14.dp, end = 7.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("累计笔数 ${entries.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f))
-                        Text("常去地点 ${places.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = 7.dp, top = 14.dp, end = 7.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            val statColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f)
+                            Text("累计笔数 ${entries.size}", style = MaterialTheme.typography.labelMedium, color = statColor)
+                            Text("常去地点 ${places.size}", style = MaterialTheme.typography.labelMedium, color = statColor)
+                        }
                     }
                 }
             }
-        }
-        item { SectionTitle("账本") }
-        item {
-            SettingsCard {
-                SettingsSubpageRow(ProfilePage.PLACES, Icons.Rounded.PinDrop, "常去地点", onClick = onOpenPlaces)
-                SettingsDivider()
-                SettingsSubpageRow(
-                    ProfilePage.BUDGET,
-                    Icons.Rounded.AccountBalanceWallet,
-                    "每月预算",
-                    onClick = onOpenBudget
-                )
-                SettingsDivider()
-                SettingsSubpageRow(ProfilePage.PERSONALIZATION, Icons.Rounded.Style, "个性化", onClick = onOpenPersonalization)
+            item {
+                SettingsCard {
+                    SettingsSubpageRow(ProfilePage.PLACES, Icons.Rounded.PinDrop, "常去地点", onClick = onOpenPlaces)
+                    SettingsDivider()
+                    SettingsSubpageRow(ProfilePage.BUDGET, Icons.Rounded.AccountBalanceWallet, "每月预算", onClick = onOpenBudget)
+                    SettingsDivider()
+                    SettingsSubpageRow(ProfilePage.PERSONALIZATION, Icons.Rounded.Style, "个性化", onClick = onOpenPersonalization)
+                }
             }
-        }
-        item { SectionTitle("应用") }
-        item {
-            SettingsCard {
-                SettingsSubpageRow(ProfilePage.DATA, Icons.Rounded.CloudSync, "软件数据", onClick = onOpenData)
-                SettingsDivider()
-                SettingsSubpageRow(ProfilePage.MORE, Icons.Rounded.Star, "更多功能", onClick = onOpenMore)
+            item {
+                SettingsCard {
+                    SettingsSubpageRow(ProfilePage.DATA, Icons.Rounded.CloudSync, "软件数据", onClick = onOpenData)
+                    SettingsDivider()
+                    SettingsSubpageRow(ProfilePage.MORE, Icons.Rounded.Star, "更多功能", onClick = onOpenMore)
+                    SettingsDivider()
+                    SettingsSubpageRow(ProfilePage.ABOUT, Icons.Rounded.Info, "关于 single entry", onClick = onOpenAbout)
+                }
             }
-        }
-        item { SectionTitle("关于") }
-        item {
-            SettingsCard {
-                SettingsSubpageRow(ProfilePage.ABOUT, Icons.Rounded.Info, "关于 single entry", onClick = onOpenAbout)
-            }
-        }
-        item {
-            Text(
-                "single entry · 让每一笔都有温度",
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                color = MaterialTheme.colorScheme.outline,
-                style = MaterialTheme.typography.bodySmall,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-            )
-        }
         }
     }
 
@@ -457,7 +424,6 @@ private fun ProfileAvatar(imageUri: String, avatarIndex: Int, modifier: Modifier
         modifier = modifier.size(58.dp),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-        shadowElevation = 3.dp
     ) {
         if (bitmap != null) {
             Image(
@@ -576,7 +542,6 @@ private fun ProfileEditorDialog(
                 shape = MaterialTheme.shapes.extraLarge,
                 color = glassDialogContainerColor(),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.13f)),
-                shadowElevation = 10.dp,
             ) {
                 Column(
                     modifier = Modifier.graphicsLayer { alpha = progress }
@@ -620,7 +585,6 @@ private fun ProfileEditorDialog(
                                             if (selected) MaterialTheme.colorScheme.primary
                                             else MaterialTheme.colorScheme.outline.copy(alpha = 0.16f),
                                         ),
-                                        shadowElevation = if (selected) 2.dp else 0.dp,
                                     ) {
                                         Image(
                                             painter = painterResource(drawable),
@@ -653,7 +617,7 @@ private fun ProfileEditorDialog(
                         val saveEnabled = name.isNotBlank() && !closing
                         val colors = MaterialTheme.colorScheme
                         Surface(
-                            modifier = if (saveEnabled) Modifier.softCardShadow(LedgerControlShape) else Modifier,
+                            modifier = Modifier,
                             shape = LedgerControlShape,
                             color = if (saveEnabled) colors.primaryContainer
                                 else colors.surfaceVariant.copy(alpha = 0.55f),
@@ -685,78 +649,4 @@ private fun ProfileEditorDialog(
 @Composable
 fun SectionTitle(text: String) {
     Text(text, modifier = Modifier.padding(start = 4.dp, top = 3.dp), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-@Composable
-fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().ledgerModuleShadow(MaterialTheme.shapes.large),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) { Column(content = content) }
-}
-
-@Composable
-fun SettingsDivider() {
-    androidx.compose.foundation.layout.Spacer(Modifier.height(3.dp))
-}
-
-@Composable
-fun SettingsIcon(icon: ImageVector, danger: Boolean = false) {
-    Surface(
-        modifier = Modifier.size(42.dp),
-        shape = MaterialTheme.shapes.small,
-        color = if (danger) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.40f)
-        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                icon,
-                null,
-                modifier = Modifier.size(22.dp),
-                tint = if (danger) MaterialTheme.colorScheme.error.copy(alpha = 0.58f)
-                else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
-fun SettingsRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) =
-    SettingsRowContent(icon, title, subtitle, Modifier, onClick)
-
-@Composable
-internal fun SettingsSubpageRow(
-    destination: Any,
-    icon: ImageVector,
-    title: String,
-    subtitle: String = "",
-    radius: androidx.compose.ui.unit.Dp = 0.dp,
-    onClick: () -> Unit
-) = SettingsRowContent(
-    icon, title, subtitle,
-    Modifier.subpageOrigin(destination, MaterialTheme.colorScheme.surface, radius),
-    onClick
-)
-
-@Composable
-private fun SettingsRowContent(icon: ImageVector, title: String, subtitle: String, modifier: Modifier, onClick: () -> Unit) {
-    Row(
-        modifier = modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 15.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        SettingsIcon(icon)
-        Column(Modifier.weight(1f).padding(horizontal = 11.dp)) {
-            Text(title, fontWeight = FontWeight.SemiBold)
-            if (subtitle.isNotBlank()) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        Icon(
-            Icons.Rounded.ChevronRight,
-            null,
-            modifier = Modifier.size(21.dp),
-            tint = MaterialTheme.colorScheme.outline.copy(alpha = 0.48f)
-        )
-    }
 }

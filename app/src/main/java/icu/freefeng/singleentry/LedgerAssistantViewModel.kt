@@ -81,7 +81,7 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
         private set
     var settingsMessage by mutableStateOf("")
         private set
-    var models by mutableStateOf<List<String>>(emptyList())
+    var models by mutableStateOf<List<AssistantCatalogModel>>(emptyList())
         private set
     var modelsRevision by mutableIntStateOf(0)
         private set
@@ -250,6 +250,13 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
         clearSettingsFeedback()
     }
 
+    fun prepareActiveModelDiscovery() {
+        val active = library.active ?: return
+        clearModelList()
+        // Use the selected profile, even when another saved service has the same provider type.
+        modelDrafts[AssistantProvider.forEndpoint(active.endpoint)] = active
+    }
+
     private fun validateModelDraft(config: AssistantConfig): AssistantConfig {
         val provider = AssistantProvider.forEndpoint(config.endpoint)
         return assistantPersistableSettings(assistantSettingsDraft(config, modelDraft(provider)))
@@ -270,16 +277,13 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
         if (modelLoadFailed) throw ModelStorageException()
         val revision = modelRequestRevision
         val connection = validateModelDraft(config)
-        LedgerAssistantClient.complete(
-            connection.withThinking(AssistantThinking.OFF),
-            "这是一次不包含账单数据的连接测试，请只回答：连接成功。",
-            mode = AssistantResponseMode.QUESTION
-        )
+        LedgerAssistantClient.testToolConnection(connection.withThinking(AssistantThinking.OFF))
         if (revision != modelRequestRevision) return@launchOperation
-        storeModels(library.saveTested(connection))
+        val reportedName = models.firstOrNull { it.id == connection.model }?.name
+        storeModels(library.saveTested(connection, reportedName))
         val provider = AssistantProvider.forEndpoint(connection.endpoint)
         library.active?.let { modelDrafts[provider] = it }
-        settingsMessage = "连接成功，模型已保存"
+        settingsMessage = "工具调用和结果回传测试通过，模型已保存"
         profileRevision++
     }
 
@@ -314,8 +318,9 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
         facts: LedgerAssistantFacts,
         question: String,
         entries: List<LedgerEntry>,
+        places: List<Place>,
         preferences: AppPreferences,
-        places: List<Place>
+        recognize: (List<LedgerEntry>) -> List<LedgerEntry>,
     ): Boolean {
         val text = question.trim().take(800)
         if (busy || !initialized || text.isBlank()) return false
@@ -343,7 +348,7 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
             fun stillActive() = activeChatTurnId == pending.id
             fun stillCurrent() = stillActive() && ledgerContext == boundQuestionContext && settingsRevision == configRevision
             try {
-                val result = runAssistantAgent(config, text, previous, entries, preferences, requestedAt,
+                val result = runAssistantAgent(config, text, previous, entries, requestedAt,
                     stillCurrent = ::stillCurrent,
                     onEvidence = { evidence ->
                         if (stillCurrent()) {
@@ -356,9 +361,9 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
                         reply.append(delta)
                         streamingReply = reply.toString()
                     },
-                    places = places)
+                    places = places, preferences = preferences, recognize = recognize)
                 if (!stillCurrent()) throw AssistantLedgerChangedException()
-                saveChatTurn(day, draft.copy(answer = result.text, local = result.local, followUp = result.turn))
+                saveChatTurn(day, draft.copy(answer = result.text, followUp = result.turn, actions = result.actions))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -458,6 +463,11 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
     private fun friendlyError(failure: Exception): String = when (failure) {
         is ModelStorageException -> "暂时无法写入本机模型配置"
         is AssistantLedgerChangedException -> "账本已更新，请根据最新记录重新提问"
+        is AssistantToolRunException -> failure.message.orEmpty()
+        is AssistantStreamException -> failure.message.orEmpty()
+        is AssistantToolProtocolException -> if (failure.unsupported) {
+            "当前模型接口不支持工具调用。请在右上角选择支持工具调用的模型。"
+        } else "模型没有返回有效的工具调用或回复，可稍后重试。"
         is AssistantReportFormatException -> "模型回复未完整生成，请刷新或更换模型"
         is AssistantServiceException -> when (failure.statusCode) {
             401, 403 -> "接口认证失败，请检查 API Key 和模型权限"

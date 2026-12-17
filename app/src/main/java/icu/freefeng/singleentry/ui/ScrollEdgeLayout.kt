@@ -12,6 +12,8 @@ import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+private val ScrollEdgeFadeHeight = 18.dp
+
 /** Scroll content under theme-tinted chrome, with a soft fading edge rather than an opaque strip. */
 @Composable
 internal fun ScrollEdgeLayout(
@@ -27,10 +29,11 @@ internal fun ScrollEdgeLayout(
         val header = subcompose("header") { Box(Modifier.fillMaxWidth()) { topBar() } }
             .single().measure(constraints.copy(minHeight = 0))
         val inset = header.height.toDp()
-        val body = subcompose("body") { content(inset) }.map { it.measure(constraints) }
+        // The first card starts below the gradient at rest. Scrolling still moves it under the header.
+        val body = subcompose("body") { content(inset + ScrollEdgeFadeHeight) }.map { it.measure(constraints) }
         val (backplate, fade) = subcompose("chrome") {
             Box(Modifier.fillMaxWidth().height(inset).background(background))
-            Box(Modifier.fillMaxWidth().height(18.dp).background(
+            Box(Modifier.fillMaxWidth().height(ScrollEdgeFadeHeight).background(
                 Brush.verticalGradient(listOf(background, background.copy(alpha = 0f)))
             ))
         }.map { it.measure(constraints.copy(minHeight = 0)) }

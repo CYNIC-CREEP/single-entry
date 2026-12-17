@@ -14,7 +14,12 @@ internal val additionalFruitAliases = linkedMapOf(
     "山竹" to listOf("山竹果"),
     "百香果" to listOf("西番莲", "黄金百香果"),
     "枇杷" to listOf("白沙枇杷", "大五星枇杷"),
-    "椰子" to listOf("鲜椰", "椰青", "毛椰", "老椰")
+    "椰子" to listOf("鲜椰", "椰青", "毛椰", "老椰"),
+    "莲雾" to listOf("蓮霧", "琏雾", "洋蒲桃", "爪哇蒲桃"),
+    "番石榴" to listOf("芭乐", "芭樂"),
+    "杨桃" to listOf("阳桃", "洋桃"),
+    "番荔枝" to listOf("释迦果", "释迦", "佛头果"),
+    "红毛丹" to listOf("毛荔枝", "红毛果")
 )
 
 internal val additionalVegetableAliases = linkedMapOf(
@@ -50,6 +55,7 @@ private val produceAliases = additionalFruitAliases + additionalVegetableAliases
 
 internal val freshProduceAliases = produceAliases.mapKeys { (label, _) -> "fresh:$label" }
 internal val freshProduceTerms = produceAliases.flatMap { (label, names) -> listOf(label) + names }
+internal val specialtyFruitJuiceAliases = listOf("莲雾汁", "芭乐汁", "番石榴汁")
 
 internal val freshProduceLabels = produceAliases.keys + setOf(
     "苹果", "香蕉", "西瓜", "葡萄", "提子", "菠萝", "芒果", "草莓", "柠檬", "榴莲", "哈密瓜", "菠萝蜜",
@@ -64,6 +70,7 @@ internal val freshProduceShadowing = mapOf(
     "multi:fresh:葡萄" to listOf("葡萄柚"),
     "multi:fresh:菠萝" to listOf("菠萝蜜", "木菠萝"),
     "multi:fresh:樱桃" to listOf("樱桃番茄"),
+    "multi:fresh:荔枝" to listOf("番荔枝", "毛荔枝"),
     "multi:fresh:石榴" to listOf("番石榴"),
     "multi:fresh:花菜" to listOf("青花菜", "绿花椰菜", "黄花菜"),
     "multi:fresh:椰子" to listOf("椰子水", "椰青水")
@@ -80,7 +87,7 @@ internal fun String.looksLikePreparedProduce(): Boolean =
 
 private val packagedProducePrefixes = listOf("冻干", "脱水", "罐装")
 private val packagedProduceSuffixes = listOf(
-    "味", "汁", "茶", "果茶", "奶茶", "奶昔", "牛奶", "鲜奶", "酸奶", "沙冰", "冰激凌", "冰淇淋", "汽水", "饮料",
+    "味", "汁", "果汁", "茶", "果茶", "奶茶", "奶昔", "牛奶", "鲜奶", "酸奶", "沙冰", "冰激凌", "冰淇淋", "汽水", "饮料",
     "果冻", "布丁", "软糖", "蛋糕", "面包", "罐头", "果脯", "干", "脆片", "薯片", "粉", "汁液", "面",
     "油", "酱", "酒", "片零食", "种子", "香肠", "火腿肠", "手机", "色"
 )

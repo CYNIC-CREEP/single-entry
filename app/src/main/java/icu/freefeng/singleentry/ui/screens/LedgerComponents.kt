@@ -66,11 +66,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.DialogProperties
 import icu.freefeng.singleentry.ui.LedgerControlShape
 import icu.freefeng.singleentry.ui.HomePageSettleSpec
 import icu.freefeng.singleentry.data.EntryType
 import icu.freefeng.singleentry.data.LedgerEntry
 import icu.freefeng.singleentry.data.AppPreferences
+import icu.freefeng.singleentry.data.ExpenseTagSearch
 import icu.freefeng.singleentry.data.markerLabelOf
 import icu.freefeng.singleentry.data.canonicalIncomeSource
 import icu.freefeng.singleentry.data.defaultIncomeSources
@@ -408,7 +410,11 @@ fun CategoryPickerDialog(
     val categoryEntry = entry.withMultiExpenseTags()
     val selectedItem = icu.freefeng.singleentry.data.multiExpenseItemOf(categoryEntry.category)
     val selectedGroupId = icu.freefeng.singleentry.data.multiExpenseGroupIdOfCategory(categoryEntry.category)
-    var groupId by remember(entry.id, categoryEntry.category) { mutableStateOf(selectedItem?.groupId ?: selectedGroupId) }
+    var browseGroupId by remember(entry.id, categoryEntry.category) { mutableStateOf(selectedItem?.groupId ?: selectedGroupId) }
+    var searchQuery by remember(entry.id) { mutableStateOf<String?>(null) }
+    var searchGroupId by remember(entry.id) { mutableStateOf<String?>(null) }
+    val searching = searchQuery != null && searchGroupId == null
+    val groupId = searchGroupId ?: browseGroupId
     var pendingGroupId by remember(entry.id, categoryEntry.category) { mutableStateOf<String?>(null) }
     var selectedLeafIds by remember(entry.id, categoryEntry.category, categoryEntry.multiLevelCategories) {
         mutableStateOf(
@@ -418,39 +424,75 @@ fun CategoryPickerDialog(
                 .ifEmpty { selectedItem?.let { listOf(it.id) }.orEmpty() }
         )
     }
-    val groups = orderedMultiExpenseGroups(preferences).filter {
-        it.id !in preferences.hiddenMultiExpenseGroups || it.id == selectedGroupId
+    fun chooseLeaf(id: String) {
+        if (preferences.multiTagSelectionEnabled) {
+            selectedLeafIds = if (id in selectedLeafIds) selectedLeafIds - id else selectedLeafIds + id
+            pendingGroupId = null
+        } else {
+            onSelected(id, listOf(id))
+            onDismiss()
+        }
+    }
+
+    fun backFromSearch() {
+        if (searchGroupId != null) {
+            searchGroupId = null
+            pendingGroupId = null
+        } else {
+            searchQuery = null
+        }
     }
     GlassAlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (searchQuery != null) backFromSearch() else onDismiss() },
+        properties = DialogProperties(decorFitsSystemWindows = false),
         title = {
-            Column {
-                Text(groupId?.let { icu.freefeng.singleentry.data.multiExpenseGroupOf(it)?.label } ?: "请选择标签")
-                Text(
-                    if (groupId == null) "先选择大类，再选择具体的标签" else "选择后账单会显示这个标签",
-                    modifier = Modifier.padding(top = 3.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            if (searching) {
+                TagSearchField(searchQuery.orEmpty()) { searchQuery = it }
+            } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(groupId?.let { icu.freefeng.singleentry.data.multiExpenseGroupOf(it)?.label } ?: "请选择标签")
+                    Text(
+                        if (groupId == null) "先选择大类，再选择具体的标签" else "选择后账单会显示这个标签",
+                        modifier = Modifier.padding(top = 3.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                TagSearchButton {
+                    if (searchGroupId != null) backFromSearch() else searchQuery = ""
+                }
             }
         },
         text = {
-            Column(
+            if (searching) {
+                val catalog = remember(preferences) { ExpenseTagSearch(preferences) }
+                TagSearchResults(catalog, searchQuery.orEmpty(), selectedLeafIds) { option ->
+                    if (option.item == null) {
+                        searchGroupId = option.group.id
+                        pendingGroupId = option.group.id
+                    } else {
+                        chooseLeaf(option.id)
+                    }
+                }
+            } else Column(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 430.dp)
                     .elasticVerticalOverscroll(maxTravel = 30.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val options = if (groupId == null) {
-                    groups.map { Triple(it.id, it.label, "group:${it.id}") }
+                    orderedMultiExpenseGroups(preferences)
+                        .filter { it.id !in preferences.hiddenMultiExpenseGroups || it.id == selectedGroupId }
+                        .map { Triple(it.id, it.label, "group:${it.id}") }
                 } else {
-                    val group = groups.firstOrNull { it.id == groupId }
-                        ?: icu.freefeng.singleentry.data.multiExpenseGroupOf(groupId!!)
-                    group?.let { target ->
+                    icu.freefeng.singleentry.data.multiExpenseGroupOf(groupId)?.let { target ->
                         orderedMultiExpenseItems(target, preferences)
                             .filter { it.id !in preferences.hiddenMultiExpenseItems || it.id in selectedLeafIds }
                             .map { Triple(it.id, it.label, it.id) }
                     }.orEmpty()
+                }
+                if (options.isEmpty()) {
+                    Text("没有可见的标签，可用右上角搜索。", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 options.chunked(3).forEach { row ->
                     Row(
@@ -469,20 +511,10 @@ fun CategoryPickerDialog(
                             Surface(
                                 modifier = Modifier.weight(1f).clickable {
                                     if (groupId == null) {
-                                        groupId = option.first
+                                        browseGroupId = option.first
                                         pendingGroupId = option.first
                                     } else {
-                                        if (preferences.multiTagSelectionEnabled) {
-                                            selectedLeafIds = if (option.first in selectedLeafIds) {
-                                                selectedLeafIds - option.first
-                                            } else {
-                                                selectedLeafIds + option.first
-                                            }
-                                            pendingGroupId = null
-                                        } else {
-                                            onSelected(option.first, listOf(option.first))
-                                            onDismiss()
-                                        }
+                                        chooseLeaf(option.first)
                                     }
                                 },
                                 shape = LedgerControlShape,
@@ -507,15 +539,17 @@ fun CategoryPickerDialog(
             }
         },
         dismissButton = {
-            if (groupId != null) {
-                TextButton(onClick = { groupId = null; pendingGroupId = null }) { Text("返回上一级") }
+            if (searchQuery != null) {
+                TextButton(onClick = ::backFromSearch) { Text(if (searching) "退出搜索" else "返回搜索") }
+            } else if (groupId != null) {
+                TextButton(onClick = { browseGroupId = null; pendingGroupId = null }) { Text("返回上一级") }
             } else {
                 TextButton(onClick = onDismiss) { Text("取消") }
             }
         },
         confirmButton = {
             TextButton(
-                enabled = pendingGroupId != null ||
+                enabled = (!searching && pendingGroupId != null) ||
                     (preferences.multiTagSelectionEnabled && selectedLeafIds.isNotEmpty()),
                 onClick = {
                     if (preferences.multiTagSelectionEnabled && selectedLeafIds.isNotEmpty()) {

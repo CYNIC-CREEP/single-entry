@@ -54,6 +54,10 @@ class MealVehicleCookwareRecognitionTest {
             "买锅" to "multi:home_daily:锅",
             "平底锅" to "multi:home_daily:锅",
             "砂锅" to "multi:home_daily:锅",
+            "铁锅" to "multi:home_daily:锅",
+            "炒菜熟铁锅" to "multi:home_daily:锅",
+            "不锈钢锅" to "multi:home_daily:锅",
+            "陶瓷锅" to "multi:home_daily:锅",
             "炒锅" to "multi:home_daily:炒锅",
             "汤锅" to "multi:home_daily:汤锅",
             "锅铲套装" to "multi:home_daily:锅具",
@@ -63,8 +67,23 @@ class MealVehicleCookwareRecognitionTest {
         ).forEach { (title, expected) ->
             assertEquals(title, expected, classifyMultiExpense(title))
         }
-        listOf("砂锅米线", "砂锅米粉", "火锅", "自热锅").forEach { title ->
+        listOf("砂锅米线", "砂锅米粉", "火锅", "自热锅", "东北铁锅炖", "铁锅焖饭", "铁锅盖").forEach { title ->
             assertFalse(title, "multi:home_daily:锅" in classifyMultiExpenseLeaves(title))
+        }
+        assertEquals("kitchenware", EntryClassifier.classifyExpense("买铁锅"))
+        assertEquals("meal", EntryClassifier.classifyExpense("东北铁锅炖"))
+    }
+
+    @Test
+    fun cookingSaltIncludesPlainAndSeasoningNamesWithoutCatchingUnrelatedWords() {
+        for (title in listOf("盐", "食盐", "买盐", "一包盐", "食用盐", "碘盐", "低钠盐", "海盐", "无碘盐", "精制盐")) {
+            assertEquals(title, listOf("multi:groceries:食盐"), classifyMultiExpenseLeaves(title))
+            assertEquals(title, "seasoning", EntryClassifier.classifyExpense(title))
+        }
+        assertEquals(setOf("multi:groceries:食盐", "multi:groceries:白糖"), classifyMultiExpenseLeaves("盐，白糖").toSet())
+        for (title in listOf("生理盐水", "盐焗鸡", "海盐拿铁", "洗碗机专用盐", "椒盐排骨")) {
+            assertFalse(title, "multi:groceries:食盐" in classifyMultiExpenseLeaves(title))
+            assertFalse(title, EntryClassifier.classifyExpense(title) == "seasoning")
         }
     }
 }

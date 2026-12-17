@@ -25,22 +25,19 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,8 +47,6 @@ import icu.freefeng.singleentry.ui.SettingsScaffold as Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,11 +59,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import icu.freefeng.singleentry.data.AppPreferences
@@ -82,16 +80,15 @@ import icu.freefeng.singleentry.data.PlaceNameConflictType
 import icu.freefeng.singleentry.data.canonicalPlaceKey
 import icu.freefeng.singleentry.data.findPlaceNameConflict
 import icu.freefeng.singleentry.ui.GlassAlertDialog
+import icu.freefeng.singleentry.ui.LocalPageBackgroundColor
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.ui.glassDialogFieldColors
-import icu.freefeng.singleentry.ui.ledgerModuleShadow
 import icu.freefeng.singleentry.ui.ledgerPageGutter
 import icu.freefeng.singleentry.ui.ledgerPagePadding
 import java.text.Collator
 import java.util.Locale
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaceManagerScreen(
     entries: List<LedgerEntry>,
@@ -177,12 +174,19 @@ fun PlaceManagerScreen(
     }
 
     LedgerActionViewport(action = {
-        LedgerFloatingAction(description = "添加地点", onClick = {
-            editing = null
-            newPlaceKind = visibleKinds[pagerState.currentPage]
-            showEditor = true
-        }) {
-            Icon(Icons.Rounded.Add, contentDescription = null)
+        Surface(
+            modifier = Modifier.size(48.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = CircleShape,
+            onClick = {
+                editing = null
+                newPlaceKind = visibleKinds[pagerState.currentPage]
+                showEditor = true
+            }
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Add, contentDescription = "添加地点")
+            }
         }
     }) { viewport, bottomClearance ->
         val navigationBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -190,25 +194,17 @@ fun PlaceManagerScreen(
             modifier = viewport,
             containerColor = Color.Transparent,
             topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        if (alphabeticalOrder) "常去地点" else "常见地点",
-                        modifier = Modifier.clickable { alphabeticalOrder = !alphabeticalOrder }.padding(vertical = 6.dp),
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
-                actions = {
-                    IconButton(onClick = { showCatalog = true }) {
+                SettingsTopBar(
+                    title = if (alphabeticalOrder) "常去地点" else "常见地点",
+                    onBack = onBack,
+                    onTitleClick = { alphabeticalOrder = !alphabeticalOrder }
+                ) {
+                    IconButton(
+                        onClick = { showCatalog = true }
+                    ) {
                         Icon(Icons.Rounded.NearMe, "发现常见餐厅、茶饮和超市")
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.background
-                )
-            )
+                }
             }
         ) { padding ->
             Column(modifier = Modifier.fillMaxSize().padding(padding)) {
@@ -218,10 +214,7 @@ fun PlaceManagerScreen(
                     currentPage = pagerState.currentPage,
                     onSelect = { index -> scope.launch { pagerState.animateScrollToPage(index) } }
                 )
-                // The list has a small elastic edge translation. Clip its viewport so
-                // an upward pull cannot paint the first row (or its shadow) across the
-                // fixed place-type cards above it. The alphabet rail remains anchored
-                // in this viewport and therefore does not move with the list content.
+                // Keep the elastic rows below the pinned filters and the alphabet rail stationary.
                 Box(modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
                     HorizontalPager(
                         state = pagerState,
@@ -247,27 +240,22 @@ fun PlaceManagerScreen(
                                 ?: return
                             scope.launch { listState.scrollToItem(target) }
                         }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                        ) {
-                            Box(Modifier.fillMaxWidth().weight(1f)) {
+                        val bottomPadding = bottomClearance - navigationBottom
+                        Box(Modifier.fillMaxSize()) {
                             LazyColumn(
                                 state = listState,
                                 modifier = Modifier
                                     .fillMaxSize()
+                                    .placeListEdges(listState, bottomPadding)
                                     .elasticVerticalOverscroll(),
-                                contentPadding = ledgerPagePadding(bottom = bottomClearance - navigationBottom),
-                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                                contentPadding = ledgerPagePadding(
+                                    top = PlaceListTopPadding,
+                                    bottom = bottomPadding
+                                )
                             ) {
                                 if (group.isEmpty()) {
                                     item {
-                                        val shape = RoundedCornerShape(24.dp)
-                                        Card(
-                                            modifier = Modifier.fillMaxWidth().ledgerModuleShadow(shape),
-                                            shape = shape,
-                                            colors = CardDefaults.cardColors(containerColor = placeCardColor(0.18f))
-                                        ) {
+                                        SettingsCard {
                                             Column(
                                                 Modifier.fillMaxWidth().padding(vertical = 32.dp, horizontal = 18.dp),
                                                 horizontalAlignment = Alignment.CenterHorizontally
@@ -281,10 +269,11 @@ fun PlaceManagerScreen(
                                         }
                                     }
                                 } else {
-                                    items(group, key = { it.id }) { place ->
+                                    itemsIndexed(group, key = { _, place -> place.id }) { index, place ->
                                         PlaceSwipeRow(
                                             place = place,
-                                            containerColor = placeCardColor(),
+                                            index = index,
+                                            count = group.size,
                                             active = page == pagerState.currentPage && activePlaceSwipeId == place.id,
                                             onActivate = { activePlaceSwipeId = place.id },
                                             onOpen = {
@@ -310,7 +299,6 @@ fun PlaceManagerScreen(
                                         .width(18.dp).fillMaxHeight().padding(end = 1.dp, top = 4.dp, bottom = 4.dp),
                                     onLetter = ::jumpToLetter
                                 )
-                            }
                             }
                         }
                     }
@@ -423,42 +411,64 @@ private fun PlaceTypeOverview(
                 PlaceKind.OTHER -> "其他地点"
             }
             Surface(
-                modifier = Modifier
-                    .size(width = 98.dp, height = 60.dp)
-                    .shadow(if (active) 12.dp else 1.dp, RoundedCornerShape(22.dp))
-                    .clickable { onSelect(index) },
-                shape = RoundedCornerShape(22.dp),
-                color = if (active) MaterialTheme.colorScheme.primaryContainer
-                else placeCardColor(0.10f),
-                tonalElevation = 0.dp,
-                shadowElevation = 0.dp
+                onClick = { onSelect(index) },
+                shape = MaterialTheme.shapes.large,
+                color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
             ) {
                 Row(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 9.dp),
+                    modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     PlaceKindIcon(kind, Modifier.size(22.dp))
-                    Column(Modifier.padding(start = 6.dp)) {
-                        Text(counter, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                        Text(
-                            "${places.count { it.kind == kind }} 家",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
+                    Text(
+                        "$counter ${places.count { it.kind == kind }}",
+                        modifier = Modifier.padding(start = 7.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                    )
                 }
             }
         }
     }
 }
 
+private val PlaceListTopPadding = 12.dp
+
+// Leave at least half the viewport unobscured, even in a small split-screen window.
+internal fun placeListFadeDepth(heightPx: Float, requestedPx: Float): Float =
+    minOf(heightPx / 4f, requestedPx).coerceAtLeast(0f)
+
+// Fade in as the top gap scrolls away, without dimming the first rounded card at rest.
+internal fun placeListTopFade(firstIndex: Int, offsetPx: Int, paddingPx: Float): Float =
+    if (firstIndex > 0) 1f else (offsetPx / paddingPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+
+/** Keep the fades fixed to the viewport, outside the elastic translation and below the A–Z rail. */
 @Composable
-private fun placeCardColor(emphasis: Float = 0.14f): Color = lerp(
-    MaterialTheme.colorScheme.surface,
-    MaterialTheme.colorScheme.primaryContainer,
-    emphasis.coerceIn(0f, 1f)
-)
+private fun Modifier.placeListEdges(state: LazyListState, bottomPadding: Dp): Modifier {
+    val paper = LocalPageBackgroundColor.current
+    val clear = paper.copy(alpha = 0f)
+    return drawWithCache {
+        val paddingPx = PlaceListTopPadding.toPx()
+        val top = placeListFadeDepth(size.height, 24.dp.toPx())
+        val bottom = placeListFadeDepth(size.height, minOf(80.dp, bottomPadding).toPx())
+        val topBrush = Brush.verticalGradient(listOf(paper, clear), endY = top)
+        val bottomBrush = Brush.verticalGradient(
+            listOf(clear, paper.copy(alpha = 0.65f), paper),
+            startY = size.height - bottom,
+            endY = size.height
+        )
+        onDrawWithContent {
+            drawContent()
+            if (state.canScrollBackward && top > 0f) {
+                val alpha = placeListTopFade(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset, paddingPx)
+                drawRect(topBrush, size = Size(size.width, top), alpha = alpha)
+            }
+            if (state.canScrollForward && bottom > 0f) {
+                drawRect(bottomBrush, topLeft = Offset(0f, size.height - bottom), size = Size(size.width, bottom))
+            }
+        }
+    }
+}
 
 internal fun sortedPlacesForDisplay(places: List<Place>, alphabetical: Boolean): List<Place> {
     if (!alphabetical) return places.sortedByDescending(Place::createdAt)
@@ -572,28 +582,26 @@ private fun PlaceCatalogDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 286.dp).elasticVerticalOverscroll(maxTravel = 30.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 286.dp).elasticVerticalOverscroll(maxTravel = 30.dp)
                 ) {
                     if (results.isEmpty()) {
                         item { Text("没有找到匹配的地点，可以用右下角的加号添加喔。", modifier = Modifier.padding(18.dp)) }
                     }
-                    items(results, key = { "${it.kind.value}-${it.name}" }) { item ->
+                    itemsIndexed(results, key = { _, item -> "${item.kind.value}-${item.name}" }) { index, item ->
                         val key = canonicalPlaceKey(item.name, item.kind)
                         val existingPlace = existingByKey[key]
                         val added = existingPlace != null
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                if (existingPlace != null) onRemove(existingPlace)
-                                else onAdd(Place(name = item.name, kind = item.kind))
-                            },
-                            shape = RoundedCornerShape(15.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                        ) {
-                            Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                PlaceKindIcon(item.kind, Modifier.size(24.dp))
+                        SettingsListItem(index, results.size) {
+                            Row(
+                                Modifier.fillMaxWidth().clickable {
+                                    if (existingPlace != null) onRemove(existingPlace)
+                                    else onAdd(Place(name = item.name, kind = item.kind))
+                                }.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SettingsIconTile { PlaceKindIcon(item.kind, Modifier.size(24.dp)) }
                                 Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                                    Text(item.name, fontWeight = FontWeight.SemiBold)
+                                    Text(item.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                                     Text(item.kind.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Icon(

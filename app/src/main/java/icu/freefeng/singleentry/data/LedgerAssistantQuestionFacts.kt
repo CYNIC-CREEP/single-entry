@@ -51,13 +51,10 @@ internal fun buildLedgerAssistantQuestionSummary(
     val months = JSONArray()
     (byMonth.keys + YearMonth.from(today)).sorted().forEach { month ->
         val budget = preferences.budgetForMonth(month)
-        fun budgetMoney(value: Double) = if (value.isFinite()) {
-            money((value * 100).toLong().coerceAtLeast(0L))
-        } else "0.00"
         months.put(totals(byMonth[month].orEmpty())
             .put("月份", month.toString())
-            .put("支出预算", budgetMoney(budget.expenseBudget))
-            .put("收入目标", budgetMoney(budget.incomeTarget)))
+            .put("支出预算", money(budget.expenseBudget.toBudgetCents()))
+            .put("收入目标", money(budget.incomeTarget.toBudgetCents())))
     }
     val catalog = JSONObject()
         .put("收入来源", JSONArray(defaultIncomeSources.map { it.label }))

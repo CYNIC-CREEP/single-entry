@@ -105,6 +105,10 @@ GitHub 仓库和默认分支应以 `git remote -v` / GitHub 当前状态为准�
 
 ## 当前发布状态
 
+2026-12-17 已发布 [v1.5.2](https://github.com/CYNIC-CREEP/single-entry/releases/tag/v1.5.2)（构建 77，源码提交 `0bbb8cf`）。GitHub、百度网盘和蓝奏云的安装包 SHA-256 均为 `2EC6F95CB073471B7D61A19B123951DF3C597D01B9E51250F7BAC26F318E9D08`。同一版号的早期验收包从未公开分发。两端清单备份与发布回读记录在 `tmp/release-1.5.2/`。
+
+本次归档使用 `git -c core.autocrlf=false archive`，逐项核对源码压缩包内文件与 Git 对象，保留第三方字体和原始许可。百度代理若把 Markdown 说明返回为 HTML，在其下载链接的查询参数追加 `raw=1` 读取原文件，再比对哈希。
+
 2026-12-04 已发布 `v1.5.1`（versionCode 65）。源码提交为 `5b17188`。GitHub、蓝奏云和百度网盘的 APK 回读 SHA-256 均为 `F6BDFBBE4C9C3E0A6D6D98BC08BAB919273C48D7CEAABC36322F1421853D5641`。蓝奏云和百度网盘清单均可按客户端读取流程取得 1.5.1。原清单与回读文件保存在 `tmp/release-1.5.1/`。[GitHub Release v1.5.1](https://github.com/CYNIC-CREEP/single-entry/releases/tag/v1.5.1) [百度网盘 1.5.1](https://pan.freefeng.icu/24.Personal/3_SingleEntry/1.5.1)
 
 2026-11-30 已在 GitHub 发布 `v1.5.0`（versionCode 42），发布源码提交为 `434d8ec`。公开下载的 APK 与本地签名包 `output/single-entry-v1.5.0-build42.apk` 校验一致，校验值及验证范围见 `CURRENT_TASK.md`。[GitHub Release v1.5.0](https://github.com/CYNIC-CREEP/single-entry/releases/tag/v1.5.0)

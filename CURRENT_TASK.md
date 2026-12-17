@@ -5,7 +5,7 @@
 ## 当前版本 / 分支
 
 - 正式版为 `1.5.2`（`versionCode=77`、`betaIteration=null`），包名为 `icu.freefeng.singleentry`。构建 77 在公开发布前按用户要求保留版号重建，替换本地验收包。上一公开版本为 `1.5.1`（构建 65）。
-- 本次发布基于 `main` 的 `bc6434a`。源码标签为 `v1.5.2`。本节记录发布构建，渠道同步结果另行登记。
+- 发布源码提交 `0bbb8cf`，标签 `v1.5.2`。GitHub、百度网盘和蓝奏云均已发布同一构建。
 
 ## 1.5.2 正式版
 
@@ -13,7 +13,15 @@
 - 预检云端 25 条问题反馈和 6 份附件，未发现新增。沿用已验收的内置词库，私有资料不进入分发文件。
 - JDK 17 下 `:app:testDebugUnitTest` 和 `:app:assembleRelease` 成功，92 个测试套件共 519 项全部通过，失败、错误和跳过均为 0。构建日志为 `tmp/gradle-1.5.2-build77-publish.log`。
 - 签名包 `output/single-entry-v1.5.2-build77.apk` 共 20,218,511 字节。SHA-256 为 `2EC6F95CB073471B7D61A19B123951DF3C597D01B9E51250F7BAC26F318E9D08`。已核对安装包完整性、内置字体及许可、非调试标志、包名、版本、APK v2 签名及交付副本哈希，证书与 beta11 和 1.5.1 正式版一致。
-- 发布说明为 `tmp/release-1.5.2/RELEASE_NOTES_1.5.2.md`。百度网盘与蓝奏云原有清单已备份。新 APK 和配套资料逐一回读核验后，才切换更新清单。
+- 发布说明为 `tmp/release-1.5.2/RELEASE_NOTES_1.5.2.md`。百度网盘与蓝奏云原有清单已备份。APK、源码包和说明文件的回读均已通过，清单已切换到 1.5.2。
+
+## 1.5.2 发布核验
+
+- [GitHub 正式发布](https://github.com/CYNIC-CREEP/single-entry/releases/tag/v1.5.2) 已设为最新版本。APK 及源码 ZIP 已下载并与本地逐字节核对，公开 Release 的两个资产摘要也一致。源码归档由发布提交生成，295 个文件与对应 Git 对象一致。
+- [百度网盘版本目录](https://pan.freefeng.icu/24.Personal/3_SingleEntry/1.5.2) 和蓝奏云均已上传 APK、源码 ZIP 和更新说明。两端新文件回读一致后，切换 `update.json` 和 `version.json`。已核对上一版 APK 元数据仍可用。
+- `tmp/release-1.5.2/single-entry-v1.5.2-source.zip` 共 20,478,017 字节，SHA-256 为 `854595486B351A85EF0371B26A09F940466E172FFFC512C10FE9EF20253C9A3A`。旧清单、远端回读与校验记录保存在同目录。原验收包仅在本机留存备份。
+- 在本地 JVM 分别用应用的更新检查逻辑访问百度、蓝奏云和 GitHub，验证 65 可发现 77，77 无需升级，六项均通过。见 `update-client-check.txt` 和 `update-protocol-check.json`。未运行设备安装测试。
+- 已在验收包关闭过 1.5.2 更新说明的设备，覆盖同版本后沿用已读状态。已发布的构建 77 不再原位替换。
 
 ## 1.5.2beta11 标签、字体与预算细节
 
@@ -152,7 +160,7 @@
 
 ## 当前仍在进行
 
-用户已确认发布 1.5.2，按流程将同一份安装包分发至 GitHub 和 OpenList 两个网盘。
+1.5.2 已完成分发，暂无待上传项目。
 
 ## 尚未完成
 

@@ -31,6 +31,8 @@ internal data class AssistantLedgerToolExecution(
     val verifiedFacts: String = "",
     val action: AssistantAppAction? = null,
     val finishAfterTools: Boolean = false,
+    val proposal: AssistantProposal? = null,
+    val clarification: AssistantIntentQuestion? = null,
 )
 
 /** Tools operate on the same read-only snapshot and never dispatch themselves. */
@@ -42,12 +44,14 @@ internal class AssistantLedgerTools(
     private val previous: AssistantQueryScope? = null,
     private val preferences: AppPreferences = AppPreferences(),
     private val recognize: ((List<LedgerEntry>) -> List<LedgerEntry>)? = null,
+    private val changeRequest: String? = null,
+    private val recent: List<LedgerEntry> = emptyList(),
 ) {
     private val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
     private val merchants = AssistantMerchantIndex(places)
 
     val definitions: JSONArray
-        get() = ledgerToolDefinitions()
+        get() = ledgerToolDefinitions(changeRequest != null)
 
     fun execute(name: String, arguments: String): AssistantLedgerToolExecution {
         if (arguments.length !in 2..MAX_ARGUMENT_CHARS || !arguments.trim().let { it.startsWith('{') && it.endsWith('}') }) {
@@ -65,6 +69,8 @@ internal class AssistantLedgerTools(
                 "analyze_month" -> analyzeMonth(args)
                 "identify_tags" -> identifyTags(args)
                 "prepare_tag_review" -> prepareTagReview(args)
+                "prepare_ledger_change" -> prepareChange(args)
+                "ask_clarification" -> clarifyChange(args)
                 "open_page" -> openPage(args)
                 else -> toolError("unknown_tool", "请从本轮提供的可用工具中选择。")
             }
@@ -76,6 +82,30 @@ internal class AssistantLedgerTools(
         } catch (_: JSONException) {
             toolError("invalid_arguments", "参数必须包含必填字段，且字段类型须符合工具定义。")
         }
+    }
+
+    private fun clarifyChange(args: JSONObject): AssistantLedgerToolExecution {
+        args.only("command")
+        val request = requireNotNull(changeRequest)
+        require(!hasTagIntent(request) && !Regex("名字|名称|改名|标题|日期|地点|金额|备注").containsMatchIn(request))
+        val command = args.get("command") as? String ?: return toolError("invalid_arguments", "请明确修改对象。")
+        val preview = modelCommandPreview(request, command, entries, recent, places, preferences, now, zone)
+        val choices = ambiguousEdit(preview, preferences)?.takeIf { request.contains(it.newValue, true) }
+            ?: return toolError("invalid_arguments", "不能确定修改对象，请直接问用户具体要改哪一笔。")
+        return AssistantLedgerToolExecution("""{"ok":true,"status":"等待用户选择"}""", clarification = choices)
+    }
+
+    private fun prepareChange(args: JSONObject): AssistantLedgerToolExecution {
+        args.only("command")
+        val request = requireNotNull(changeRequest) { "本轮不允许操作账本。" }
+        val command = args.get("command") as? String ?: return toolError("invalid_arguments", "请提供操作描述。")
+        val preview = modelCommandPreview(request, command, entries, recent, places, preferences, now, zone)
+            ?: return toolError("invalid_arguments", "未能核对原指令，请用户明确操作、日期和项目，禁止猜测金额或写入。")
+        val clarify = ambiguousEdit(preview, preferences)
+        if (clarify != null && !request.contains(clarify.newValue, true))
+            return toolError("invalid_arguments", "请用户给出新名称或标签，不能代为猜测。")
+        return AssistantLedgerToolExecution("""{"ok":true,"status":"等待用户核对，尚未写入"}""",
+            proposal = preview.takeIf { clarify == null }, clarification = clarify)
     }
 
     private fun identifyTags(args: JSONObject): AssistantLedgerToolExecution {
@@ -146,8 +176,9 @@ internal class AssistantLedgerTools(
                     ).toPlainString())
             }
         } else budgetInfo.put("说明", "支出预算为零或尚未设置，无法计算可用额度。")
+        val comparison = if (through == month.atEndOfMonth()) "上月整月" else "上月1日至${comparisonEnd.dayOfMonth}日"
         val content = JSONObject().put("ok", true).put("data", result.modelData).put("budget", budgetInfo)
-            .put("note", "第一组为指定月份，第二组为上月可比范围。核对每组起止日期和记录天数，未记账不等于没有消费。")
+            .put("note", "第一组为指定月份截至$through，第二组为$comparison。天数不等时同时看日均。未记账不等于没有消费。")
         return AssistantLedgerToolExecution(content.toString(), result.evidence, scopes, verifiedFacts = result.facts)
     }
 
@@ -357,6 +388,10 @@ private fun JSONObject.filters(key: String): List<AssistantQueryFilter> {
         val value = boundedText(filter.get("value"))
         when (kind) {
             AssistantFilterKind.TAG, AssistantFilterKind.GROUP, AssistantFilterKind.SOURCE -> catalogFilter(kind, value)
+            AssistantFilterKind.FAST_FOOD -> {
+                require(value == "快餐" || value == "汉堡") { "fast_food 的 value 须为快餐或汉堡。" }
+                AssistantQueryFilter(kind, value, value)
+            }
             AssistantFilterKind.DINING -> {
                 require(value == "餐饮") { "dining 的 value 须为餐饮。" }
                 AssistantQueryFilter(kind, value, value)
@@ -413,7 +448,7 @@ private inline fun <reified E : Enum<E>> enumChoice(value: String, key: String):
     enumValues<E>().firstOrNull { it.name.equals(value, ignoreCase = true) }
         ?: throw IllegalArgumentException("不支持的 " + key + " 取值。")
 
-private fun ledgerToolDefinitions(): JSONArray {
+private fun ledgerToolDefinitions(withChanges: Boolean): JSONArray {
     fun strings(description: String) = JSONObject().put("type", "string").put("description", description)
     fun choice(vararg values: String) = JSONObject().put("type", "string").put("enum", JSONArray(values.toList()))
     fun array(items: JSONObject, maxItems: Int) = JSONObject().put("type", "array").put("items", items).put("maxItems", maxItems)
@@ -428,7 +463,7 @@ private fun ledgerToolDefinitions(): JSONArray {
     }
     val filterKinds = AssistantFilterKind.entries.map { it.name.lowercase(Locale.ROOT) }
     val filterSchema = obj(JSONObject().put("kind", choice(*filterKinds.toTypedArray()))
-        .put("value", strings("find_tags 返回的 value、确定的店名或具体文字。dining 的 value 为餐饮。")), "kind", "value")
+        .put("value", strings("find_tags 返回的 value、确定的店名或具体文字。dining 为餐饮。fast_food 为快餐或汉堡，自动合并店铺、名称和标签。")), "kind", "value")
     val scopeSchema = obj(JSONObject()
         .put("start", JSONObject().put("type", JSONArray(listOf("string", "null")))
             .put("description", "YYYY-MM-DD，含当日。明确查全部历史才设为 null。"))
@@ -454,7 +489,7 @@ private fun ledgerToolDefinitions(): JSONArray {
             obj(JSONObject().put("start", scopeSchema.getJSONObject("properties").getJSONObject("start"))
                 .put("end", scopeSchema.getJSONObject("properties").getJSONObject("end"))
                 .put("keyword", strings("可选，用户指定的账目标题关键词。")), "start", "end")),
-        tool("analyze_month", "分析指定月份收支、主分类、上月对比、预算及本月剩余日均可用额。",
+        tool("analyze_month", "分析指定月份收支、与上月可比期间的主类金额和笔均变化、小额频次、最大单笔影响、预算及本月剩余日均可用额。",
             obj(JSONObject().put("month", strings("YYYY-MM，省略时为本月。")))),
         tool("open_page", "用户想操作应用时提供可点击入口。daily 需要具体日期。其他页面为每月预算、账单分析和标签管理。",
             obj(JSONObject().put("page", choice("daily", "budget", "analysis", "tags"))
@@ -466,10 +501,16 @@ private fun ledgerToolDefinitions(): JSONArray {
                 .put("group", strings("可选，只在指定分类组内找标签。")).put("limit", number(MAX_CATALOG_ITEMS)))),
         tool("find_merchants", "按具体名称查找店铺，识别常用别名，但目录本身不证明有消费。",
             obj(JSONObject().put("query", strings("具体店铺名或别名。")).put("limit", number(MAX_MERCHANTS)), "query")),
-        tool("search_ledger", "执行本机只读账本查询，分别返回每个范围的实际金额和笔数。只使用已确定的日期、对象和标签。新查询必须填写 flow。默认只返回汇总。用户需看名称时可显式要求少量样本。",
+        tool("search_ledger", "本机只读查询，返回每个范围的金额、笔数和消费洞察。两个不重叠的同筛选时段可比较主类变化。只用已确定的日期、对象和标签。新查询须填 flow。默认只返回汇总。用户需看名称时可显式要求少量样本。",
             obj(JSONObject().put("scopes", array(scopeSchema, MAX_SCOPES))
                 .put("names", choice("none", "titles", "shops", "both")
                     .put("description", "默认 none。每个有明确起止日期且不超过366天的范围最多返回六笔的名称样本，不含备注和路线。")),
                 "scopes")),
-    ))
+    )).apply {
+        if (withChanges) put(tool("ask_clarification", "不确定是改名称还是改标签时，询问用户。",
+            obj(JSONObject().put("command", strings("复述用户指令，例如把早餐改为咖啡。保留用户指定的范围、对象、目标值，不添加名字或分类字眼。")), "command")))
+        if (withChanges) put(tool("prepare_ledger_change",
+            "仅由用户明确要求修改时准备一项待确认操作。使用用户原文中的名称、日期、金额，不能虚构，不会直接写入。",
+            obj(JSONObject().put("command", strings("简短指令。例如：把昨天的拿铁标签改成咖啡、把本月奶茶全部归入饮品、记午饭18元、把昨天的午饭金额改成19元、把这笔地点改成食堂、删除昨天重复的消费、设置本月预算2000元、今天备注 聚餐。")), "command")))
+    }
 }

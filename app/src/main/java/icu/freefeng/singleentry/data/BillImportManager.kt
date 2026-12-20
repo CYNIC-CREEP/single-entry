@@ -40,7 +40,7 @@ object BillImportManager {
     private val expenseHeaders = setOf("支出", "消费", "支出金额", "消费金额", "实付", "实付金额", "付款金额", "expense")
     private val incomeHeaders = setOf("收入", "入账", "收入金额", "入账金额", "收款金额", "income")
     private val amountHeaders = expenseHeaders + incomeHeaders + setOf("金额", "收支", "amount")
-    private val titleHeaders = listOf("项目", "明细", "名称", "title", "商品", "备注")
+    private val titleHeaders = listOf("项目", "明细", "名称", "账单名", "title", "商品", "备注")
     private val directionHeaders = setOf("收支类型", "收支方向", "收支", "收入/支出", "支出/收入", "收/支")
     // XLSX stores sparse rows. Keep real column numbers without allocating all the
     // empty cells between the first column and e.g. XFD (column 16,384).
@@ -110,14 +110,34 @@ object BillImportManager {
         .withTagPreference(allowMultiple)
 
     private fun textRows(lines: Sequence<String>, sourceName: String): List<InputRow> {
+        val iterator = lines.iterator()
+        if (!iterator.hasNext()) return emptyList()
+        val first = iterator.next().removePrefix("\uFEFF")
+        val all = sequence { yield(first); yieldAll(iterator) }
+        if (first == ANALYSIS_MD_HEADER) {
+            return all.mapIndexedNotNull { index, line ->
+                if (line.isBlank() || line.startsWith("| --- |")) return@mapIndexedNotNull null
+                val cells = line.removePrefix("|").removeSuffix("|").split('|', limit = 5)
+                require(cells.size == 4) { "第 ${index + 1} 行的账单列数有误" }
+                InputRow(index + 1, cells.map { cell ->
+                    cell.trim().replace("<br>", "\n").replace("&lt;", "<").replace("&gt;", ">")
+                        .replace("&#124;", "|").replace("&amp;", "&")
+                })
+            }.toList()
+        }
         val delimiter = when (sourceName.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
             "csv" -> ','
             "tsv" -> '\t'
-            else -> null
+            else -> when {
+                first == ANALYSIS_TXT_HEADER -> '\t'
+                first.startsWith("日期,账单名,收入金额,支出金额") -> ','
+                else -> null
+            }
         }
-        return lines.mapIndexedNotNull { index, line ->
+        if (delimiter != null) return delimitedRows(all, delimiter)
+        return all.mapIndexedNotNull { index, line ->
             if (line.isBlank()) null
-            else InputRow(index + 1, if (delimiter == null) listOf(line) else parseDelimited(line, delimiter))
+            else InputRow(index + 1, listOf(line))
         }.toList()
     }
 
@@ -188,7 +208,41 @@ object BillImportManager {
         }
     }
 
+    private val exportedDay = Regex("""(?:\*\*)?(\d{4})年(\d{1,2})月(\d{1,2})日 \([^)]+\)(?:\*\*)?""")
+    private val exportedPayment = Regex("""(?:\*\*)?(收入|支出)：￥[+-]?(\d+\.\d{2})(?:\*\*)?\s+(.+)""")
+
+    // Only the app's signed rows are records. Never read a date or amount out of the
+    // summary, a quoted daily note, or a title such as "3月1日车票 2张".
+    private fun exportedRows(lines: List<InputRow>): ParseResult? {
+        val first = lines.firstOrNull()?.cells?.singleOrNull()?.trimStart('\uFEFF') ?: return null
+        if (first.removePrefix("# ") != EXPORTED_BILL_TITLE) return null
+        val details = lines.indexOfFirst { it.cells.singleOrNull()?.removePrefix("## ") == EXPORTED_DETAILS_TITLE }
+        if (details < 0) return null
+        var date: LocalDate? = null
+        val entries = mutableListOf<LedgerEntry>()
+        for (index in details + 1 until lines.size) {
+            val row = lines[index]
+            val line = row.cells.single()
+            val day = exportedDay.matchEntire(line)
+            if (day != null) {
+                val (year, month, dayOfMonth) = day.destructured
+                date = try {
+                    LocalDate.of(year.toInt(), month.toInt(), dayOfMonth.toInt())
+                } catch (_: DateTimeException) {
+                    invalidDate(row.number, line)
+                }
+                continue
+            }
+            val (direction, amount, title) = exportedPayment.matchEntire(line)?.destructured ?: continue
+            val cents = amount.toBigDecimalOrNull()?.toCents()?.takeIf { it > 0 } ?: continue
+            val type = if (direction == "收入") EntryType.INCOME else EntryType.EXPENSE
+            entries += importedEntry(title.trim(), cents, type, date ?: invalidDate(row.number, line), index)
+        }
+        return ParseResult(entries, ignored = 0, hasDate = date != null, inferredPreviousYearDates = emptyList())
+    }
+
     private fun parseLooseLines(lines: List<InputRow>, today: LocalDate): ParseResult {
+        exportedRows(lines)?.let { return it }
         val entries = mutableListOf<LedgerEntry>()
         val dates = ImportDates(today)
         var ignored = 0
@@ -271,7 +325,7 @@ object BillImportManager {
         fun column(matches: (String) -> Boolean) = rows[headerIndex].columnAt(header.indexOfFirst(matches))
         fun findColumn(vararg words: String) = column { cell -> words.any(cell::contains) }
         val dateColumn = findColumn("日期", "时间", "date")
-        val titleColumn = findColumn("项目", "明细", "名称", "title", "商品")
+        val titleColumn = findColumn("项目", "明细", "名称", "账单名", "title", "商品")
             .takeIf { it >= 0 } ?: findColumn("备注")
         // Match value columns independently. “消费时间” and “收入/支出” do not contain prices.
         val expenseColumn = column { it in expenseHeaders }
@@ -281,10 +335,11 @@ object BillImportManager {
         val typeColumn = column { it in directionHeaders }.takeIf { it >= 0 } ?: findColumn("类型", "类别", "type")
         if (titleColumn < 0 || (amountColumn < 0 && expenseColumn < 0 && incomeColumn < 0)) return StructuredResult(emptyList(), false)
         val dates = ImportDates(today)
+        val exported = header.take(4) == listOf("日期", "账单名", "收入金额", "支出金额")
         val entries = rows.asSequence().drop(headerIndex + 1).mapIndexedNotNull { index, row ->
             fun cell(column: Int) = row.valueAt(column).trim()
-            val title = cleanMarkup(cell(titleColumn)).trim()
-            if (title.contains(Regex("当日(结余|合计)|日合计|总计|期末余额"))) return@mapIndexedNotNull null
+            val title = if (exported) cell(titleColumn) else cleanMarkup(cell(titleColumn)).trim()
+            if (!exported && title.contains(Regex("当日(结余|合计)|日合计|总计|期末余额"))) return@mapIndexedNotNull null
             if (dateColumn >= 0) parseDate(cell(dateColumn), today, row.number)?.let(dates::advance)
             if (title.isBlank()) return@mapIndexedNotNull null
             fun amount(column: Int) = if (column < 0) null else
@@ -364,29 +419,47 @@ object BillImportManager {
         return uri.lastPathSegment ?: "账单文件"
     }
 
-    private fun parseDelimited(line: String, delimiter: Char): List<String> {
-        val values = mutableListOf<String>()
+    /** Stream quoted fields across physical lines, preserving the original row number for errors. */
+    private fun delimitedRows(lines: Sequence<String>, delimiter: Char): List<InputRow> = buildList {
+        var values = mutableListOf<String>()
         val current = StringBuilder()
         var quoted = false
-        var index = 0
-        while (index < line.length) {
-            val char = line[index]
-            when {
-                char == '"' && quoted && index + 1 < line.length && line[index + 1] == '"' -> {
-                    current.append('"'); index++
-                }
-                char == '"' -> quoted = !quoted
-                char == delimiter && !quoted -> {
-                    check(values.size < 16_383) { "账单列数过多，请只保留需要导入的列。" }
-                    values += current.toString()
-                    current.clear()
-                }
-                else -> current.append(char)
-            }
-            index++
+        var row = 1
+        var exported = false
+        fun finishCell() {
+            check(values.size < 16_384) { "账单列数过多，请只保留需要导入的列。" }
+            val raw = current.toString()
+            val literal = raw.removePrefix("'")
+            values += if (exported && raw.startsWith("'") && CsvBillManager.needsLiteralPrefix(literal)) literal else raw
+            current.clear()
         }
-        values += current.toString()
-        return values
+        for ((lineIndex, line) in lines.withIndex()) {
+            if (quoted) current.append('\n') else {
+                if (line.isBlank()) continue
+                row = lineIndex + 1
+            }
+            var index = 0
+            while (index < line.length) {
+                val char = line[index]
+                when {
+                    char == '"' && quoted && line.getOrNull(index + 1) == '"' -> {
+                        current.append('"')
+                        index++
+                    }
+                    char == '"' && (quoted || current.isEmpty()) -> quoted = !quoted
+                    char == delimiter && !quoted -> finishCell()
+                    else -> current.append(char)
+                }
+                index++
+            }
+            if (!quoted) {
+                finishCell()
+                if (isEmpty()) exported = values.take(4) == listOf("日期", "账单名", "收入金额", "支出金额")
+                add(InputRow(row, values))
+                values = mutableListOf()
+            }
+        }
+        check(!quoted) { "第 $row 行引号没有闭合，请检查原文件。" }
     }
 
     private fun readDocx(zip: ZipFile): List<InputRow> {

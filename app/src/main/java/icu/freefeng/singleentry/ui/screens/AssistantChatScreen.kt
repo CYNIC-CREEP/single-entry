@@ -3,6 +3,8 @@ package icu.freefeng.singleentry.ui.screens
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,18 +31,51 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import icu.freefeng.singleentry.LedgerAssistantViewModel
+import icu.freefeng.singleentry.AssistantBookkeeper
+import icu.freefeng.singleentry.data.ASSISTANT_READ_ONLY
+import icu.freefeng.singleentry.data.AssistantChange
+import icu.freefeng.singleentry.data.AssistantExport
+import icu.freefeng.singleentry.data.EntryType
+import icu.freefeng.singleentry.data.ambiguousEdit
+import icu.freefeng.singleentry.data.assistantExportRequest
+import icu.freefeng.singleentry.data.billDateLabel
+import icu.freefeng.singleentry.data.localAssistantBills
+import icu.freefeng.singleentry.data.lastReadTurn
+import icu.freefeng.singleentry.data.isAssistantResume
+import icu.freefeng.singleentry.data.resumeAssistantQuery
+import icu.freefeng.singleentry.data.AssistantMerchantIndex
+import icu.freefeng.singleentry.data.withCurrentFoodSelection
+import icu.freefeng.singleentry.data.visibleAssistantAnswer
+import icu.freefeng.singleentry.data.wantsBillRows
+import icu.freefeng.singleentry.data.showOperationRows
+import icu.freefeng.singleentry.data.plainAssistantChat
+import icu.freefeng.singleentry.ui.rememberRootMotionEnabled
+import icu.freefeng.singleentry.data.AssistantOperation
+import icu.freefeng.singleentry.data.AssistantPage
+import icu.freefeng.singleentry.data.AssistantPermission
+import icu.freefeng.singleentry.data.AssistantProposal
+import icu.freefeng.singleentry.data.conversationCommand
+import icu.freefeng.singleentry.data.useDisplayedRows
+import icu.freefeng.singleentry.data.ordinalBatch
+import icu.freefeng.singleentry.data.assistantCapabilityAnswer
+import icu.freefeng.singleentry.data.assistantReadOnlyRequest
+import icu.freefeng.singleentry.data.requestedOperations
 import icu.freefeng.singleentry.ProblemUploadState
 import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.AssistantAppAction
@@ -69,7 +104,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val ChatDateFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.SIMPLIFIED_CHINESE)
-private val ChatMessageEdgeHeight = 18.dp
+private val ChatMessageEdgeHeight = 32.dp
+
+internal fun chatEdgeOpacity(distance: Int, depth: Float): Float =
+    if (depth <= 0f) 0f else (distance / depth).coerceIn(0f, 1f)
 
 private fun chatDateLabel(day: String): String =
     runCatching { LocalDate.parse(day).format(ChatDateFormatter) }.getOrDefault(day)
@@ -77,6 +115,9 @@ private fun chatDateLabel(day: String): String =
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AssistantChatScreen(
+    example: String?,
+    onExampleConsumed: () -> Unit,
+    onExport: (AssistantExport) -> Unit,
     entries: List<LedgerEntry>,
     places: List<Place>,
     preferences: AppPreferences,
@@ -84,7 +125,7 @@ internal fun AssistantChatScreen(
     onConfigure: () -> Unit,
     onAppAction: (AssistantAppAction) -> Unit,
     recognize: (List<LedgerEntry>) -> List<LedgerEntry>,
-    onSaveRelabel: (LedgerEntry, LedgerEntry) -> Boolean,
+    bookkeeper: AssistantBookkeeper,
     problemUploadState: ProblemUploadState,
     onUploadProblems: (List<ProblemIssueDraft>) -> Unit,
     onDismissProblemUploadState: () -> Unit
@@ -97,17 +138,48 @@ internal fun AssistantChatScreen(
     var draft by rememberSaveable { mutableStateOf("") }
     var followSentDay by remember { mutableStateOf<String?>(null) }
     var pendingRelabel by remember { mutableStateOf<AssistantLedgerAction.Relabel?>(null) }
+    var preparing by remember { mutableStateOf(false) }
+    LaunchedEffect(example) {
+        if (example != null && (draft.isBlank() || draft == example)) {
+            historyDay = null
+            draft = example
+            onExampleConsumed()
+        }
+    }
+    if (example != null && draft.isNotBlank() && draft != example) {
+        GlassAlertDialog(
+            onDismissRequest = onExampleConsumed,
+            title = { Text("用示例替换草稿？") },
+            text = { Text(example) },
+            dismissButton = { TextButton(onClick = onExampleConsumed) { Text("保留草稿") } },
+            confirmButton = { TextButton(onClick = {
+                historyDay = null
+                draft = example
+                onExampleConsumed()
+            }) { Text("替换") } }
+        )
+    }
+    val readOnly = assistant.operationPermission == AssistantPermission.READ_ONLY
+    val canSend = assistant.initialized && !assistant.busy && !preparing && !bookkeeper.busy
     var feedbackText by rememberSaveable { mutableStateOf<String?>(null) }
     val messagePositions = rememberSaveableStateHolder()
     val sessions = assistant.chatDays
     val selectedDay = historyDay ?: today
     val isToday = selectedDay == today
-    val turns = sessions.firstOrNull { it.day == selectedDay }?.turns.orEmpty()
+    val savedTurns = sessions.firstOrNull { it.day == selectedDay }?.turns.orEmpty()
+    val motion = rememberRootMotionEnabled()
+    var newTurn by remember { mutableStateOf<String?>(null) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val focus = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val paper = LocalPageBackgroundColor.current
     val ledgerById = remember(entries) { entries.associateBy { it.id } }
+    val turns = remember(savedTurns, ledgerById, places) {
+        val merchants = AssistantMerchantIndex(places)
+        savedTurns.map { it.withCurrentFoodSelection(ledgerById, merchants) }
+    }
+    val currentLedger by rememberUpdatedState(entries)
+    val currentPlaces by rememberUpdatedState(places)
     // Keep the previous computation out of a send when the ledger input changes.
     var facts by remember(entries, places, preferences, clock) { mutableStateOf<LedgerAssistantFacts?>(null) }
     LaunchedEffect(entries, places, preferences, clock) {
@@ -129,28 +201,133 @@ internal fun AssistantChatScreen(
             onBack()
         }
     }
+    fun report(question: String, message: String, affected: List<LedgerEntry> = emptyList()) {
+        assistant.recordLocalLedgerAction(question, message, affected)
+        followSentDay = today
+    }
+    fun applyOperation(plan: AssistantProposal, selected: List<AssistantChange>, rememberRule: Boolean, confirmed: Boolean) {
+        assistant.pendingOperation = null
+        draft = ""
+        bookkeeper.apply(plan, selected, rememberRule, confirmed) { message, rows ->
+            report(plan.question, message, rows)
+        }
+    }
+    fun undo() {
+        if (!canSend || readOnly) return
+        bookkeeper.undo { message, rows -> report("撤销上次操作", message, rows) }
+    }
     fun send() {
         val snapshot = facts ?: return
-        when (val action = assistantLedgerAction(draft)) {
-            is AssistantLedgerAction.Relabel -> {
-                focus.clearFocus()
-                pendingRelabel = action
-                return
-            }
-            is AssistantLedgerAction.Feedback -> {
-                focus.clearFocus()
-                if (problemUploadState != ProblemUploadState.Uploading) onDismissProblemUploadState()
-                feedbackText = action.text
+        val question = draft.trim()
+        if (!canSend || question.isBlank() || preparing || bookkeeper.busy) return
+        val resume = if (isAssistantResume(question)) {
+            resumeAssistantQuery(turns) ?: run {
                 draft = ""
-                assistant.recordLocalLedgerAction(action.question, "反馈草稿写好啦，检查后再上传 🍊")
-                followSentDay = today
+                report(question, "想接着查哪笔账？请告诉我时间或项目。")
                 return
             }
-            null -> Unit
-        }
-        if (assistant.ask(snapshot, draft, entries, places, preferences, recognize)) {
-            followSentDay = today
+        } else null
+        assistantCapabilityAnswer(question, assistant.operationPermission)?.let { answer ->
             draft = ""
+            report(question, answer)
+            return
+        }
+        val legacy = assistantLedgerAction(question)
+        if (legacy is AssistantLedgerAction.Feedback) {
+            focus.clearFocus()
+            if (problemUploadState != ProblemUploadState.Uploading) onDismissProblemUploadState()
+            feedbackText = legacy.text
+            draft = ""
+            report(legacy.question, "反馈草稿写好啦，检查后再上传 🍊")
+            return
+        }
+        if (question in setOf("撤销", "撤销上次操作", "撤回", "撤销刚才的操作")) {
+            draft = ""
+            if (readOnly || bookkeeper.undoTitle == null) {
+                report(question, if (readOnly) ASSISTANT_READ_ONLY else "当前没有可撤销的操作。")
+            } else undo()
+            return
+        }
+        preparing = true
+        scope.launch {
+          try {
+            val now = System.currentTimeMillis()
+            val recent = ordinalBatch(question, turns, ledgerById)
+                ?: assistant.recentForOperation(turns, ledgerById, useDisplayedRows(question))
+            val export = withContext(Dispatchers.Default) {
+                assistantExportRequest(question, entries, recent, places, now,
+                    previousLabel = turns.lastOrNull()?.evidence?.singleOrNull()?.label)
+            }
+            if (export != null && draft.trim() == question) {
+                focus.clearFocus()
+                draft = ""
+                if (export.error != null) report(question, export.error)
+                else {
+                    report(question, "已打开导出预览。核对后点「导出」保存文件。", export.selection.orEmpty())
+                    onExport(export)
+                }
+                return@launch
+            }
+            if (!assistant.configured && plainAssistantChat(question)) {
+                draft = ""
+                report(question, assistantCapabilityAnswer("你能做什么", assistant.operationPermission)
+                    ?: "你好，我是小橘。")
+                return@launch
+            }
+            val configured = assistant.configured
+            val queryQuestion = resume?.question ?: question
+            val bills = withContext(Dispatchers.Default) {
+                localAssistantBills(queryQuestion, entries, places, now, configured = configured,
+                    previous = if (resume == null) turns.lastReadTurn() else resume.previous)
+            }
+            if (draft.trim() != question || historyDay != null || assistantChatDay(System.currentTimeMillis()) != today) return@launch
+            if (bills != null) {
+                focus.clearFocus()
+                draft = ""
+                if (currentLedger != entries || currentPlaces != places) {
+                    report(question, "账本已更新，请重新查询。")
+                } else {
+                    assistant.recordLocalLedgerAction(question, bills.reply(), list = bills, queryQuestion = queryQuestion)
+                }
+                followSentDay = today
+                return@launch
+            }
+            // Retries never enter command parsing, direct edits or the operation confirmation flow.
+            if (resume != null) {
+                if (assistant.ask(snapshot, question, entries, places, preferences, recognize, resume = resume)) {
+                    followSentDay = today
+                    draft = ""
+                }
+                return@launch
+            }
+            val plan = withContext(Dispatchers.Default) {
+                conversationCommand(question, entries, recent, places, preferences, now, turns.lastOrNull())
+            }
+            if (draft.trim() != question || historyDay != null || assistantChatDay(System.currentTimeMillis()) != today) return@launch
+            if (readOnly && (plan != null || requestedOperations(question).isNotEmpty() && legacy != null)) {
+                draft = ""
+                report(question, ASSISTANT_READ_ONLY)
+            } else if (plan != null) {
+                focus.clearFocus()
+                if (!plan.actionable) {
+                    draft = ""
+                    report(question, plan.message ?: "没有可操作的账目。")
+                } else if (plan.canApplyDirectly(assistant.operationPermission)) {
+                    applyOperation(plan, plan.changes, false, false)
+                } else {
+                    val choices = ambiguousEdit(plan, preferences)
+                    if (choices == null) assistant.pendingOperation = plan else assistant.clarification = choices
+                }
+            } else if (legacy is AssistantLedgerAction.Relabel && !readOnly && !assistantReadOnlyRequest(question)) {
+                focus.clearFocus()
+                pendingRelabel = legacy
+            } else if (assistant.ask(snapshot, question, entries, places, preferences, recognize, recent)) {
+                followSentDay = today
+                draft = ""
+            }
+          } finally {
+            preparing = false
+          }
         }
     }
     SubpageBackHandler(onBack = ::back)
@@ -189,44 +366,74 @@ internal fun AssistantChatScreen(
                         val list = rememberLazyListState()
                         var lastSeenQuestion by rememberSaveable { mutableStateOf<String?>(null) }
                         val latest = turns.lastOrNull()?.id
+                        var following by remember(latest) { mutableStateOf(false) }
                         LaunchedEffect(latest) {
                             if (latest == null || latest == lastSeenQuestion) return@LaunchedEffect
                             val follow = followSentDay == selectedDay
+                            if (follow) newTurn = latest
                             if (follow) followSentDay = null
                             val latestQuestionIndex = turns.lastIndex * 2
                             val atRecentTurn = lastSeenQuestion != null && list.firstVisibleItemIndex >=
                                 (latestQuestionIndex - 2).coerceAtLeast(0)
                             if (lastSeenQuestion == null || follow || atRecentTurn) {
+                                following = true
                                 list.scrollToItem(latestQuestionIndex)
                             }
                             lastSeenQuestion = latest
+                            // Cards resolve after the first measurement, and an SSE reply grows a line at a time.
+                            // Keep the new question in view until its top reaches the toolbar or the user touches the list.
+                            if (following) snapshotFlow {
+                                following && list.canScrollForward && list.firstVisibleItemIndex < latestQuestionIndex
+                            }.collect { needed ->
+                                if (needed && following) list.scrollToItem(latestQuestionIndex)
+                            }
                         }
                         if (turns.isEmpty()) {
                             AssistantConversationEmpty(
                                 ready = assistant.initialized,
                                 isToday = isToday,
                                 configured = assistant.configured,
+                                readOnly = readOnly,
                                 modifier = Modifier.align(Alignment.Center)
                             )
                         } else {
                             LazyColumn(
                                 modifier = Modifier.widthIn(max = 700.dp).fillMaxWidth().fillMaxHeight()
+                                    .pointerInput(latest) {
+                                        awaitEachGesture {
+                                            awaitFirstDown(requireUnconsumed = false)
+                                            following = false
+                                        }
+                                    }
                                     .clipToBounds()
                                     .drawWithCache {
-                                        val fadeHeight = ChatMessageEdgeHeight.toPx().coerceAtMost(size.height)
-                                        val fade = Brush.verticalGradient(
-                                            colors = listOf(paper, paper.copy(alpha = 0f)),
-                                            endY = fadeHeight
-                                        )
+                                        val depth = ChatMessageEdgeHeight.toPx().coerceAtMost(size.height / 4f)
+                                        val colors = listOf(paper, paper.copy(alpha = 0.83f),
+                                            paper.copy(alpha = 0.46f), paper.copy(alpha = 0.12f), paper.copy(alpha = 0f))
+                                        val top = Brush.verticalGradient(colors, endY = depth)
+                                        val bottom = Brush.verticalGradient(colors.asReversed(),
+                                            startY = size.height - depth, endY = size.height)
                                         onDrawWithContent {
                                             drawContent()
-                                            if (list.canScrollBackward && fadeHeight > 0f) {
-                                                drawRect(fade, size = Size(size.width, fadeHeight))
+                                            if (depth <= 0f) return@onDrawWithContent
+                                            val strip = Size(size.width, depth)
+                                            if (list.canScrollBackward) {
+                                                val alpha = if (list.firstVisibleItemIndex > 0) 1f
+                                                    else chatEdgeOpacity(list.firstVisibleItemScrollOffset, depth)
+                                                drawRect(top, size = strip, alpha = alpha)
+                                            }
+                                            if (list.canScrollForward) {
+                                                val layout = list.layoutInfo
+                                                val last = layout.visibleItemsInfo.lastOrNull()
+                                                val alpha = if (last == null || last.index < layout.totalItemsCount - 1) 1f
+                                                    else chatEdgeOpacity(last.offset + last.size + layout.afterContentPadding -
+                                                        layout.viewportEndOffset, depth)
+                                                drawRect(bottom, Offset(0f, size.height - depth), strip, alpha = alpha)
                                             }
                                         }
                                     },
                                 state = list,
-                                contentPadding = ledgerPagePadding(top = ChatMessageEdgeHeight, bottom = 22.dp),
+                                contentPadding = ledgerPagePadding(top = ChatMessageEdgeHeight, bottom = ChatMessageEdgeHeight),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 turns.forEach { turn ->
@@ -234,7 +441,9 @@ internal fun AssistantChatScreen(
                                     item(key = "reply-${turn.id}") {
                                         val pending = assistant.activeChatTurnId == turn.id
                                         AssistantChatReply(turn, ledgerById, pending, if (pending) assistant.streamingReply else "",
-                                            onAppAction = onAppAction.takeIf { isToday && !assistant.busy })
+                                            onAppAction = onAppAction.takeIf { isToday && canSend },
+                                            animate = motion && (pending || turn.id == newTurn || followSentDay == selectedDay && turn.id == latest),
+                                            readOnly = readOnly)
                                     }
                                 }
                             }
@@ -254,10 +463,11 @@ internal fun AssistantChatScreen(
                         )
                     }
                     if (isToday) {
+                        if (bookkeeper.busy) LinearProgressIndicator(Modifier.widthIn(max = 670.dp).fillMaxWidth())
                         AssistantChatComposer(
                             question = draft,
                             onChange = { draft = it.take(800) },
-                            canSend = assistant.initialized && !assistant.busy && facts != null && draft.isNotBlank(),
+                            canSend = canSend && facts != null && draft.isNotBlank(),
                             onSend = ::send
                         )
                     } else {
@@ -283,10 +493,28 @@ internal fun AssistantChatScreen(
             dismissButton = { TextButton(onClick = { deleteDay = null }) { Text("取消") } }
         )
     }
-    pendingRelabel?.let { request ->
+    assistant.clarification?.takeIf { isToday && !readOnly }?.let { choice ->
+        fun select(plan: AssistantProposal) {
+            assistant.clarification = null
+            assistant.pendingOperation = plan
+        }
+        GlassAlertDialog(
+            onDismissRequest = { assistant.clarification = null },
+            title = { Text("想改哪一项？") },
+            text = { Text("改为「${choice.newValue}」", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            dismissButton = { TextButton(onClick = { select(choice.relabel) }) { Text("改标签") } },
+            confirmButton = { TextButton(onClick = { select(choice.rename) }) { Text("改名称") } }
+        )
+    }
+    assistant.pendingOperation?.takeIf { isToday && !readOnly }?.let { pending ->
+        val plan = remember(pending) { bookkeeper.prepare(pending) }
+        AssistantMutationDialog(plan, onDismiss = { assistant.pendingOperation = null }) { selected, rememberRule ->
+            applyOperation(plan, selected, rememberRule, true)
+        }
+    }
+    pendingRelabel?.takeUnless { readOnly }?.let { request ->
         val evidence = remember(turns, ledgerById) {
-            turns.asReversed().firstOrNull { it.evidence.isNotEmpty() }?.evidence.orEmpty()
-                .flatMap { it.resolve(ledgerById).entries }.distinctBy(LedgerEntry::id)
+            assistant.recentForOperation(turns, ledgerById, false)
         }
         AssistantRelabelDialog(
             request = request,
@@ -297,11 +525,11 @@ internal fun AssistantChatScreen(
             suggestWithModel = assistant::suggestLedgerRelabel,
             onDismiss = { pendingRelabel = null },
             onApply = { original, updated, displayName ->
-                if (!onSaveRelabel(original, updated)) false else {
-                    assistant.recordLocalLedgerAction(request.question, "改好啦，新的标签是「$displayName」🍊")
-                    followSentDay = today
+                if (ledgerById[original.id] != original || bookkeeper.busy) false else {
+                    val plan = AssistantProposal(request.question, AssistantOperation.TAG, "改为$displayName",
+                        listOf(AssistantChange(original, updated)))
                     pendingRelabel = null
-                    draft = ""
+                    applyOperation(plan, plan.changes, false, true)
                     true
                 }
             },
@@ -363,7 +591,7 @@ private fun ChatToolbar(
         IconButton(
             onClick = onConfigure,
             modifier = Modifier.semantics {
-                contentDescription = "模型连接设置"
+                contentDescription = "模型和账本操作权限设置"
                 if (needsModelConfiguration) stateDescription = "未配置模型"
             }
         ) {
@@ -456,7 +684,7 @@ private fun AssistantConversationList(
 }
 
 @Composable
-private fun AssistantConversationEmpty(ready: Boolean, isToday: Boolean, configured: Boolean, modifier: Modifier = Modifier) {
+private fun AssistantConversationEmpty(ready: Boolean, isToday: Boolean, configured: Boolean, readOnly: Boolean, modifier: Modifier = Modifier) {
     Column(
         modifier.padding(26.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -474,8 +702,9 @@ private fun AssistantConversationEmpty(ready: Boolean, isToday: Boolean, configu
             textAlign = TextAlign.Center
         )
         if (ready && isToday) Text(
-            if (configured) "模型会按问题调用查账工具。需要辨认账目时，匹配的少量名称会发给当前模型。"
-            else "请先选择支持工具调用的模型。",
+            if (readOnly) "当前仅查询。请先选择支持工具调用的模型，查账时可能发送少量匹配名称。"
+            else if (configured) "试试「今天早餐8元，午餐15元」或「把本月奶茶全部归入饮品」。查账需要辨认项目时，会发送少量匹配名称给当前模型。"
+            else "记账、改分类和设预算可在本机处理。试试「今天早餐8元，午餐15元」。查账分析请先选模型。",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall,
             textAlign = TextAlign.Center
@@ -510,6 +739,8 @@ private fun AssistantChatReply(
     pending: Boolean,
     streamingText: String,
     onAppAction: ((AssistantAppAction) -> Unit)?,
+    animate: Boolean,
+    readOnly: Boolean,
 ) {
     Column(
         Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 10.dp),
@@ -530,26 +761,79 @@ private fun AssistantChatReply(
                 fontWeight = FontWeight.SemiBold
             )
         }
-        (turn.answer ?: streamingText).takeIf(String::isNotBlank)?.let { answer ->
-            SelectionContainer { Text(answer, style = MaterialTheme.typography.bodyLarge) }
+        (turn.visibleAssistantAnswer() ?: streamingText).takeIf(String::isNotBlank)?.let { answer ->
+            AssistantAnswerText(turn.id, answer, animate, pending)
         }
         turn.error?.takeIf(String::isNotBlank)?.let { message ->
             Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
         }
         if (onAppAction != null) {
-            turn.actions.forEach { action ->
+            turn.actions.filterNot { readOnly && it.page == AssistantPage.REVIEW_TAGS }.forEach { action ->
                 OutlinedButton(onClick = { onAppAction(action) }) { Text(action.label) }
             }
         }
-        val evidence = remember(turn.evidence, ledgerById) { turn.evidence.map { it.resolve(ledgerById) } }
-        evidence.forEachIndexed { index, result ->
-            key(index) { AssistantRelatedEntries(result, initiallyExpanded = false) }
+        val cards by produceState<List<Pair<String, List<LedgerEntry>>>>(emptyList(), turn.id, turn.evidence, ledgerById) {
+            value = withContext(Dispatchers.Default) {
+                when {
+                    turn.affected.isNotEmpty() && showOperationRows(turn.question) -> {
+                        val rows = turn.affected.mapNotNull { it.resolve(ledgerById) }.filterNot { it.type == EntryType.NOTE }
+                        if (rows.isEmpty()) emptyList() else listOf(billDateLabel(rows) to rows)
+                    }
+                    turn.evidence.isNotEmpty() && (turn.local || wantsBillRows(
+                        turn.followUp?.question ?: turn.question, verifiedLookup = true
+                    )) -> turn.evidence.mapNotNull {
+                        val rows = it.resolve(ledgerById).entries
+                        if (rows.isEmpty()) null else it.label to rows
+                    }
+                    else -> emptyList()
+                }
+            }
         }
-        if (evidence.indices.any { evidence[it].entries.size < turn.evidence[it].entries.size }) {
-            Text("部分相关账目已变更，保留查询时的汇总。", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        cards.forEachIndexed { index, (label, rows) -> key(index) { AssistantRelatedEntries(label, rows) } }
+    }
+}
+
+/** Apply formatting only to assistant text. Incomplete delimiters may arrive in separate SSE frames. */
+internal fun assistantAnswerMarkdown(text: String, pending: Boolean = false) = buildAnnotatedString {
+    val raw = if (pending && text.endsWith('*') && !text.endsWith("**")) text.dropLast(1) else text
+    var start = 0
+    while (start < raw.length) {
+        val open = raw.indexOf("**", start)
+        if (open < 0) {
+            append(raw.substring(start))
+            break
+        }
+        append(raw.substring(start, open))
+        val close = raw.indexOf("**", open + 2)
+        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+            append(raw.substring(open + 2, if (close < 0) raw.length else close))
+        }
+        if (close < 0) break
+        start = close + 2
+    }
+}
+
+@Composable
+private fun AssistantAnswerText(id: String, text: String, animate: Boolean, pending: Boolean) {
+    var shown by rememberSaveable(id) { mutableIntStateOf(if (animate) 0 else text.length) }
+    val latest by rememberUpdatedState(text)
+    // Pace bursts from buffered providers. Already displayed history is never replayed.
+    LaunchedEffect(id, animate) {
+        if (!animate) return@LaunchedEffect
+        snapshotFlow { latest.length }.collect {
+            while (shown < latest.length) {
+                val current = latest
+                val step = (1 + (current.length - shown) / 75).coerceAtMost(12)
+                var end = minOf(shown + step, current.length)
+                if (end < current.length && current[end - 1].isHighSurrogate()) end++
+                shown = end
+                kotlinx.coroutines.delay(22)
+            }
         }
     }
+    val count = if (animate) minOf(shown, text.length) else text.length
+    val formatted = remember(text, count, pending) { assistantAnswerMarkdown(text.take(count), pending || count < text.length) }
+    SelectionContainer { Text(formatted, style = MaterialTheme.typography.bodyLarge) }
 }
 
 @Composable

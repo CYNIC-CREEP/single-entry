@@ -19,6 +19,34 @@ import java.util.UUID
 
 internal class LedgerAssistantViewModel(application: Application) : AndroidViewModel(application) {
     private val settings = AssistantSettingsStore(application)
+    private var permission by mutableStateOf(settings.operationPermission)
+    val operationPermission get() = permission
+    var pendingOperation by mutableStateOf<AssistantProposal?>(null)
+    var clarification by mutableStateOf<AssistantIntentQuestion?>(null)
+    private var lastSelection: Pair<String, List<LedgerEntry>>? = null
+
+    /** The visible five-row viewport scrolls over all requested items. Hidden analyses are not displayed selections. */
+    fun recentForOperation(turns: List<AssistantChatTurn>, entries: Map<Long, LedgerEntry>, displayedOnly: Boolean): List<LedgerEntry> {
+        val turn = turns.lastOrNull() ?: return emptyList()
+        // A pre-upgrade fast-food card can have a narrower verified selection on screen.
+        val full = lastSelection?.takeIf { (id, rows) ->
+            id == turn.id && (!turn.local || turn.evidence.singleOrNull()?.matchedCount == rows.size ||
+                (turn.evidence.isEmpty() && chatDays.any { it.turns.lastOrNull() === turn }))
+        }?.second
+        if (full != null && (!displayedOnly || turn.affected.isNotEmpty())) {
+            return full.takeIf { rows -> rows.all { entries[it.id] == it } }.orEmpty()
+        }
+        return turn.operationRows(entries, displayedOnly)
+    }
+
+    fun setOperationPermission(value: AssistantPermission) {
+        settings.operationPermission = value
+        permission = value
+        if (value == AssistantPermission.READ_ONLY) {
+            pendingOperation = null
+            clarification = null
+        }
+    }
     private var library = AssistantModelLibrary()
     private val modelDrafts = mutableMapOf<AssistantProvider, AssistantConfig>()
     private var modelRequestRevision = 0
@@ -273,17 +301,14 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
         settingsMessage = "已从服务端识别 ${models.size} 个模型，请选择支持对话的模型"
     }
 
-    fun testAndSaveModel(config: AssistantConfig) = launchOperation(Operation.SETTINGS) {
+    fun saveModel(config: AssistantConfig) = launchOperation(Operation.SETTINGS) {
         if (modelLoadFailed) throw ModelStorageException()
-        val revision = modelRequestRevision
         val connection = validateModelDraft(config)
-        LedgerAssistantClient.testToolConnection(connection.withThinking(AssistantThinking.OFF))
-        if (revision != modelRequestRevision) return@launchOperation
         val reportedName = models.firstOrNull { it.id == connection.model }?.name
-        storeModels(library.saveTested(connection, reportedName))
+        storeModels(library.save(connection, reportedName))
         val provider = AssistantProvider.forEndpoint(connection.endpoint)
         library.active?.let { modelDrafts[provider] = it }
-        settingsMessage = "工具调用和结果回传测试通过，模型已保存"
+        settingsMessage = "模型已保存"
         profileRevision++
     }
 
@@ -304,13 +329,27 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
         return assistantSuggestedTagFromReply(reply, choices)
     }
 
-    /** Store the user-visible outcome; action turns are never reused as model-query evidence. */
-    fun recordLocalLedgerAction(question: String, response: String) {
+    /** Store the literal chat bubble separately from the query recovered for a retry. */
+    fun recordLocalLedgerAction(question: String, response: String, affected: List<LedgerEntry> = emptyList(),
+        list: AssistantBillList? = null, queryQuestion: String = question) {
         if (!initialized || chatLoadFailed) return
         val day = assistantChatDay(System.currentTimeMillis())
         if (day in unreadableChatDays || day in deletingChatDays) return
         val session = chatDays.firstOrNull { it.day == day } ?: AssistantChatDay(day, emptyList())
-        val turn = AssistantChatTurn(UUID.randomUUID().toString(), question.trim().take(800), answer = response)
+        val refs = affected.map(AssistantChatEntryRef::from)
+        val results = list?.entries.orEmpty()
+        val evidence = if (list == null || !list.showRows || results.isEmpty()) emptyList() else listOf(
+            AssistantChatEvidence(list.label, "", assistantBillSummary(results), results.map(AssistantChatEntryRef::from),
+                results.size, AssistantQueryOrder.RECENT))
+        val query = list?.let { AssistantQueryTurn(question = queryQuestion.trim().take(800),
+            scopeSummary = it.label, reusableScope = it.scope) }
+        val turn = AssistantChatTurn(UUID.randomUUID().toString(), question.trim().take(800),
+            answer = friendlyAssistantReply(response, question), affected = refs, evidence = evidence,
+            local = query != null, followUp = query,
+            contextKey = if (configuration.isConfigured) assistantContextKey(configuration, boundQuestionContext)
+                else boundQuestionContext,
+            conversationKey = if (configuration.isConfigured) assistantContextKey(configuration, "chat-v1") else "local")
+        if (affected.isNotEmpty() || results.isNotEmpty()) lastSelection = turn.id to affected.ifEmpty { results }
         updateChatDay(session.copy(turns = session.turns + turn))
     }
 
@@ -321,8 +360,10 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
         places: List<Place>,
         preferences: AppPreferences,
         recognize: (List<LedgerEntry>) -> List<LedgerEntry>,
+        recent: List<LedgerEntry> = emptyList(),
+        resume: AssistantResumedQuery? = null,
     ): Boolean {
-        val text = question.trim().take(800)
+        val text = (resume?.question ?: question).trim().take(800)
         if (busy || !initialized || text.isBlank()) return false
         val requestedAt = System.currentTimeMillis()
         val day = assistantChatDay(requestedAt)
@@ -334,9 +375,10 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
         val queryContext = if (config.isConfigured) assistantContextKey(config, ledgerContext) else ledgerContext
         val conversationKey = if (config.isConfigured) assistantContextKey(config, "chat-v1") else "local"
         val session = chatDays.firstOrNull { it.day == day } ?: AssistantChatDay(day, emptyList())
-        val previous = session.previousQuestion(queryContext, conversationKey)
+        val previous = if (resume == null) session.previousQuestion(queryContext, conversationKey)
+            else resume.previous?.let { AssistantChatDay(day, listOf(it)).previousQuestion(queryContext, conversationKey) }
         val pending = AssistantChatTurn(
-            UUID.randomUUID().toString(), text, contextKey = queryContext, conversationKey = conversationKey
+            UUID.randomUUID().toString(), question.trim().take(800), contextKey = queryContext, conversationKey = conversationKey
         )
         activeChatDay = day
         activeChatTurnId = pending.id
@@ -352,7 +394,13 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
                     stillCurrent = ::stillCurrent,
                     onEvidence = { evidence ->
                         if (stillCurrent()) {
-                            draft = draft.copy(evidence = evidence.map(AssistantChatEvidence::from))
+                            val visible = wantsBillRows(text, verifiedLookup = true)
+                            val matches = evidence.map { if (visible) it.rowsForChat(text) else it.allMatches }
+                            lastSelection = pending.id to matches.flatten().distinctBy { it.id }
+                            val display = if (!visible) emptyList() else evidence.zip(matches) { item, rows ->
+                                AssistantChatEvidence.from(item.copy(entries = rows, matchedCount = rows.size))
+                            }
+                            draft = draft.copy(evidence = display)
                             saveChatTurn(day, draft)
                         }
                     },
@@ -361,9 +409,17 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
                         reply.append(delta)
                         streamingReply = reply.toString()
                     },
-                    places = places, preferences = preferences, recognize = recognize)
+                    places = places, preferences = preferences, recognize = recognize.takeIf { resume == null },
+                    permission = if (resume != null) AssistantPermission.READ_ONLY else operationPermission,
+                    recent = if (resume != null) emptyList() else recent)
                 if (!stillCurrent()) throw AssistantLedgerChangedException()
-                saveChatTurn(day, draft.copy(answer = result.text, followUp = result.turn, actions = result.actions))
+                if (resume == null && operationPermission != AssistantPermission.READ_ONLY) {
+                    pendingOperation = result.proposal
+                    clarification = result.clarification
+                }
+                if (result.clarification != null || result.proposal != null) draft = draft.copy(evidence = emptyList())
+                saveChatTurn(day, draft.copy(answer = result.text, followUp = result.turn,
+                    actions = if (resume == null) result.actions else emptyList()))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -398,6 +454,7 @@ internal class LedgerAssistantViewModel(application: Application) : AndroidViewM
     fun deleteChatDay(day: String) {
         if (!initialized) return
         val deleted = chatDays.firstOrNull { it.day == day } ?: return
+        if (deleted.turns.any { it.id == lastSelection?.first }) lastSelection = null
         deletingChatDays.add(day)
         if (activeChatDay == day) {
             activeChatDay = null

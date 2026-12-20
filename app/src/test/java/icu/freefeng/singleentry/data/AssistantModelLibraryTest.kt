@@ -14,10 +14,10 @@ class AssistantModelLibraryTest {
     private val gateway = AssistantConfig("https://my-gateway.example.test/v1", "deepseek-flash", "fake-custom-key")
 
     @Test fun fullVersionLabelsApplyOnlyToOfficialProfilesAndRespectNewerServiceMetadata() {
-        val official = AssistantModelLibrary().saveTested(deepseek).models.single().profile()
+        val official = AssistantModelLibrary().save(deepseek).models.single().profile()
         assertEquals("DeepSeek-V4.1-Flash-1214", official.displayName)
         assertEquals("deepseek-flash", official.model)
-        val custom = AssistantModelLibrary().saveTested(gateway).models.single().profile()
+        val custom = AssistantModelLibrary().save(gateway).models.single().profile()
         assertEquals(gateway.model, custom.displayName)
         val specific = AssistantCatalogModel("deepseek-flash", "Different version from service")
         assertEquals(specific.name, specific.displayName(AssistantProvider.DEEPSEEK))
@@ -25,7 +25,7 @@ class AssistantModelLibraryTest {
     }
 
     @Test fun changingAndDisablingSelectionKeepsEveryCredentialSeparate() {
-        val library = AssistantModelLibrary().saveTested(deepseek) { "deepseek" }.saveTested(mimo) { "mimo" }
+        val library = AssistantModelLibrary().save(deepseek) { "deepseek" }.save(mimo) { "mimo" }
         assertEquals(mimo.apiKey, library.active?.apiKey)
         assertEquals(deepseek.apiKey, library.select("deepseek").active?.apiKey)
         val disabled = library.select(null)
@@ -38,16 +38,16 @@ class AssistantModelLibraryTest {
         assertFalse(removed.models.single().profile().toString().contains(deepseek.apiKey))
     }
 
-    @Test fun reTestingCanonicalConnectionUpdatesOnlyThatProfileAndKeepsThinking() {
-        val initially = AssistantModelLibrary().saveTested(deepseek) { "old" }.thinking(AssistantThinking.HIGH)
-        val retested = initially.saveTested(
+    @Test fun resavingCanonicalConnectionUpdatesOnlyThatProfileAndKeepsThinking() {
+        val initially = AssistantModelLibrary().save(deepseek) { "old" }.thinking(AssistantThinking.HIGH)
+        val retested = initially.save(
             AssistantConfig("HTTPS://API.DEEPSEEK.COM:443/chat/completions/", " deepseek-flash ", "new-test-key")
         ) { "new" }
         assertEquals("old", retested.selectedId)
         assertEquals(1, retested.models.size)
         assertEquals("new-test-key", retested.active?.apiKey)
         assertEquals(AssistantThinking.HIGH, retested.active?.thinking)
-        val fromOtherService = retested.saveTested(gateway) { "custom" }
+        val fromOtherService = retested.save(gateway) { "custom" }
         assertEquals(listOf("custom", "old"), fromOtherService.models.map { it.id })
         assertEquals(AssistantThinking.DEFAULT, fromOtherService.thinking(AssistantThinking.MAX).active?.thinking)
     }

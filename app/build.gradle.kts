@@ -12,9 +12,9 @@ val keystoreProperties = Properties().apply {
     if (propertiesFile.exists()) propertiesFile.inputStream().use(::load)
 }
 
-val releaseVersion = "1.5.2"
+val releaseVersion = "1.5.3"
 val betaIteration: Int? = null
-val apkVersionCode = 77
+val apkVersionCode = 89
 check(betaIteration == null || betaIteration > 0)
 
 android {

@@ -104,7 +104,7 @@ class AssistantWorkflowTest {
         val flash = detected.first()
         assertEquals("DeepSeek-V4.1-Flash-1214", flash.displayName(AssistantProvider.DEEPSEEK))
         assertEquals("Other Model v7", detected.last().displayName(AssistantProvider.CUSTOM))
-        val library = AssistantModelLibrary().saveTested(AssistantConfig(endpoint, flash.id, "test-placeholder"), flash.name)
+        val library = AssistantModelLibrary().save(AssistantConfig(endpoint, flash.id, "test-placeholder"), flash.name)
         val profile = library.thinking(AssistantThinking.HIGH).models.single().profile()
         assertEquals("deepseek-flash", profile.model)
         assertEquals("DeepSeek-V4.1-Flash-1214", profile.displayName)

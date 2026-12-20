@@ -2,18 +2,15 @@ package icu.freefeng.singleentry.ui.screens
 
 import android.Manifest
 import android.content.ClipboardManager
-import android.content.ClipData
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,17 +24,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudDownload
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FolderShared
-import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -50,9 +43,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import icu.freefeng.singleentry.data.CLOUD_PAUSED
 import icu.freefeng.singleentry.data.ProjectDirectory
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,9 +59,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import icu.freefeng.singleentry.BillImportState
 import icu.freefeng.singleentry.DataTransferState
 import icu.freefeng.singleentry.SharedBillState
+import icu.freefeng.singleentry.data.BillExportFormat
+import icu.freefeng.singleentry.data.BillExportSnapshot
 import icu.freefeng.singleentry.data.EntryType
 import icu.freefeng.singleentry.data.ExportedDocument
 import icu.freefeng.singleentry.data.LedgerEntry
@@ -83,18 +80,16 @@ import icu.freefeng.singleentry.ui.SubpageBackHandler
 import icu.freefeng.singleentry.ui.SubpageTransitionHost
 import icu.freefeng.singleentry.ui.elasticVerticalOverscroll
 import icu.freefeng.singleentry.ui.subpageOrigin
-import icu.freefeng.singleentry.ui.monthKey
-import icu.freefeng.singleentry.ui.monthTitle
 import icu.freefeng.singleentry.ui.glassDialogFieldColors
 import java.util.Calendar
 
-private enum class ExportKind { PDF, EXCEL, MARKDOWN, TEXT }
 private enum class RangeEnd { START, END }
 private enum class SoftwareDataPage { HOME, EXPORT, SHARES }
 
 @Composable
 fun SoftwareDataScreen(
     entries: List<LedgerEntry>,
+    showSpecificTime: Boolean,
     dataTransferState: DataTransferState,
     billImportState: BillImportState,
     sharedBillState: SharedBillState,
@@ -107,10 +102,7 @@ fun SoftwareDataScreen(
     onSetBillImportDate: (Long) -> Unit,
     onConfirmBillImport: () -> Unit,
     onDismissBillImport: () -> Unit,
-    onExportPdf: (String) -> Unit,
-    onExportExcel: (String) -> Unit,
-    onExportMarkdown: (String) -> Unit,
-    onExportText: (String) -> Unit,
+    onExport: (BillExportSnapshot, BillExportFormat) -> Unit,
     onShareBill: (String, String, Long, Long, Int) -> Unit,
     onUpdateSharedBill: (SharedBillRecord, String, Long, Long) -> Unit,
     onExtendSharedBill: (SharedBillRecord, String, Int) -> Unit,
@@ -133,25 +125,12 @@ fun SoftwareDataScreen(
     var showReceiveDialog by remember { mutableStateOf(false) }
     var showImportDatePicker by remember { mutableStateOf(false) }
     var showPreviousYearConfirm by remember { mutableStateOf(false) }
-    var permissionDenied by remember { mutableStateOf(false) }
-    var pendingLegacyAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val withWritePermission = rememberDownloadPermission()
     val backupImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) pendingBackupImport = uri
     }
     val billFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onPrepareBillFile(uri)
-    }
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) pendingLegacyAction?.invoke() else permissionDenied = true
-        pendingLegacyAction = null
-    }
-    fun withWritePermission(action: () -> Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-        ) action() else {
-            pendingLegacyAction = action
-            permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        }
     }
 
     SubpageBackHandler(enabled = selectedPage != SoftwareDataPage.HOME) { selectedPage = SoftwareDataPage.HOME }
@@ -176,20 +155,12 @@ fun SoftwareDataScreen(
     if (page == SoftwareDataPage.EXPORT) {
         ExportBillScreen(
             entries = entries,
+            showSpecificTime = showSpecificTime,
             busy = busy,
             dataTransferState = dataTransferState,
             onBack = { selectedPage = SoftwareDataPage.HOME },
             onDismissMessage = onDismissMessage,
-            onExport = { kind, period ->
-                withWritePermission {
-                    when (kind) {
-                        ExportKind.PDF -> onExportPdf(period)
-                        ExportKind.EXCEL -> onExportExcel(period)
-                        ExportKind.MARKDOWN -> onExportMarkdown(period)
-                        ExportKind.TEXT -> onExportText(period)
-                    }
-                }
-            }
+            onExport = onExport
         )
         return@SubpageTransitionHost
     }
@@ -224,7 +195,7 @@ fun SoftwareDataScreen(
                     SettingsRowContent(
                         Icons.Rounded.UploadFile,
                         "导入账单",
-                        "XLSX · CSV · TSV · DOCX · TXT · Markdown",
+                        "XLSX · CSV · TSV · DOCX · TXT · MD",
                         enabled = !busy,
                         onClick = {
                             billFileLauncher.launch(
@@ -251,8 +222,9 @@ fun SoftwareDataScreen(
                     SettingsRowContent(
                         Icons.Rounded.FileDownload,
                         "导出账单",
+                        "PDF · Excel · CSV · MD · TXT",
                         modifier = Modifier.subpageOrigin(SoftwareDataPage.EXPORT, MaterialTheme.colorScheme.surface),
-                        enabled = entries.isNotEmpty() && !busy,
+                        enabled = !busy,
                         onClick = { selectedPage = SoftwareDataPage.EXPORT }
                     )
                 }
@@ -341,11 +313,6 @@ fun SoftwareDataScreen(
                 )
             }
         }
-    }
-    if (permissionDenied) {
-        DataMessageDialog("无法写入 Download", "请允许存储权限后重试。此权限只用于 Android 8 和 9 的公共文件。", onDismiss = {
-            permissionDenied = false
-        })
     }
     when (billImportState) {
         is BillImportState.Preview -> {
@@ -457,168 +424,94 @@ fun SoftwareDataScreen(
         is SharedBillState.Error -> DataMessageDialog("共享账单失败", sharedBillState.message, onDismissSharedMessage)
         SharedBillState.Idle -> Unit
     }
-    when (dataTransferState) {
-        is DataTransferState.Working -> WorkingDialog(dataTransferState.message)
-        is DataTransferState.Success -> DataMessageDialog(
-            title = dataTransferState.title,
-            message = dataTransferState.message,
-            onDismiss = onDismissMessage,
-            actionLabel = dataTransferState.document?.let { "分享" },
-            onAction = dataTransferState.document?.let { document ->
-                { shareDocument(context, document) }
-            }
-        )
-        is DataTransferState.Error -> DataMessageDialog("操作失败", dataTransferState.message, onDismissMessage)
-        DataTransferState.Idle -> Unit
+    DataTransferDialogs(dataTransferState, onDismissMessage)
     }
+}
+
+/** Android 8 and 9 still require storage permission for files in public Downloads. */
+@Composable
+internal fun rememberDownloadPermission(): (() -> Unit) -> Unit {
+    val context = LocalContext.current
+    var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var denied by remember { mutableStateOf(false) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val action = pending
+        pending = null
+        if (granted) action?.invoke() else denied = true
+    }
+    if (denied) {
+        DataMessageDialog("无法写入 Download", "请允许存储权限后重试。此权限只用于 Android 8 和 9 的公共文件。",
+            onDismiss = { denied = false })
+    }
+    return { action ->
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        ) action() else if (pending == null) {
+            pending = action
+            launcher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
     }
 }
 
 @Composable
-private fun ExportBillScreen(
-    entries: List<LedgerEntry>,
-    busy: Boolean,
-    dataTransferState: DataTransferState,
-    onBack: () -> Unit,
-    onDismissMessage: () -> Unit,
-    onExport: (ExportKind, String) -> Unit
-) {
-    val context = LocalContext.current
-    var selectedKind by remember { mutableStateOf<ExportKind?>(null) }
-    val monthCounts = remember(entries) {
-        entries.groupingBy { monthKey(it.timestamp) }.eachCount().toSortedMap(reverseOrder())
-    }
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = { SettingsTopBar("导出账单", onBack) }
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().elasticVerticalOverscroll(),
-            contentPadding = ledgerPagePadding(bottom = 80.dp) + padding,
-            verticalArrangement = Arrangement.spacedBy(SettingsGroupGap)
-        ) {
-            item {
-                SettingsCard {
-                    SettingsRowContent(Icons.Rounded.PictureAsPdf, "PDF 报告", enabled = !busy, onClick = { selectedKind = ExportKind.PDF })
-                    SettingsDivider()
-                    SettingsRowContent(Icons.Rounded.TableChart, "Excel 表格", enabled = !busy, onClick = { selectedKind = ExportKind.EXCEL })
-                }
-            }
-            item {
-                SettingsCard {
-                    SettingsRowContent(Icons.Rounded.Description, "TXT 文本", enabled = !busy, onClick = { selectedKind = ExportKind.TEXT })
-                    SettingsDivider()
-                    SettingsRowContent(Icons.Rounded.Code, "Markdown", enabled = !busy, onClick = { selectedKind = ExportKind.MARKDOWN })
-                }
-            }
-        }
-    }
-
-    selectedKind?.let { kind ->
-        val options = remember(monthCounts, kind) {
-            buildList {
-                monthCounts.entries.groupBy { it.key.substringBefore('-') }.forEach { (year, months) ->
-                    if (kind == ExportKind.PDF) {
-                        add(Triple(year, "${year}年度", months.sumOf { it.value }))
-                    }
-                    months.forEach { (month, count) -> add(Triple(month, monthTitle(month), count)) }
-                }
-            }
-        }
-        GlassAlertDialog(
-            onDismissRequest = { selectedKind = null },
-            title = {
-                Text(
-                    when (kind) {
-                        ExportKind.PDF -> "选择 PDF 账单范围"
-                        ExportKind.EXCEL -> "选择 Excel 账单月份"
-                        ExportKind.MARKDOWN -> "选择 Markdown 账单月份"
-                        ExportKind.TEXT -> "选择 TXT 账单月份"
-                    }
-                )
-            },
-            text = {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(options, key = { it.first }) { (period, label, count) ->
-                        ExportMonthOption(
-                            monthLabel = label,
-                            count = count,
-                            onClick = {
-                                selectedKind = null
-                                onExport(kind, period)
-                            }
-                        )
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { selectedKind = null }) { Text("取消") } },
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-            sectionSpacing = 2.dp
-        )
-    }
+internal fun DataTransferDialogs(dataTransferState: DataTransferState, onDismissMessage: () -> Unit) {
     when (dataTransferState) {
         is DataTransferState.Working -> WorkingDialog(dataTransferState.message)
-        is DataTransferState.Success -> DataMessageDialog(
-            title = dataTransferState.title,
-            message = dataTransferState.message,
-            onDismiss = onDismissMessage,
-            actionLabel = dataTransferState.document?.let { "分享" },
-            onAction = dataTransferState.document?.let { document ->
-                { shareDocument(context, document) }
-            }
+        is DataTransferState.AnalysisFailed -> GlassAlertDialog(
+            onDismissRequest = onDismissMessage,
+            title = { Text("AI 分析未生成") },
+            text = { Text(dataTransferState.message) },
+            scrollText = true,
+            confirmButton = {
+                TextButton(onClick = dataTransferState.exportWithoutAnalysis) { Text("仅导出账单") }
+            },
+            dismissButton = { TextButton(onClick = onDismissMessage) { Text("取消") } }
         )
+        is DataTransferState.Success -> {
+            val document = dataTransferState.document
+            if (document == null) DataMessageDialog(dataTransferState.title, dataTransferState.message, onDismissMessage)
+            else ExportSuccessDialog(dataTransferState, document, onDismissMessage)
+        }
         is DataTransferState.Error -> DataMessageDialog("操作失败", dataTransferState.message, onDismissMessage)
         DataTransferState.Idle -> Unit
     }
+}
+
+@Composable
+private fun ExportSuccessDialog(
+    state: DataTransferState.Success, document: ExportedDocument, onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var pending by remember(document, activity) { mutableStateOf<BillFileAction?>(null) }
+    // Dismissing this exact result cancels preparation. Recomposition must not launch a second chooser.
+    LaunchedEffect(document, activity, pending) {
+        val action = pending ?: return@LaunchedEffect
+        try {
+            val failure = if (activity == null) "请回到账单导出页面重试。"
+            else launchExportedBill(activity, document, action) {
+                lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            }
+            if (failure != null) Toast.makeText(context, failure, Toast.LENGTH_LONG).show()
+        } finally {
+            pending = null
+        }
+    }
+    DataMessageDialog(
+        title = state.title,
+        message = state.message,
+        onDismiss = onDismiss,
+        actionLabel = if (pending == BillFileAction.SHARE) "准备中…" else "分享",
+        onAction = { if (pending == null) pending = BillFileAction.SHARE },
+        onOpen = { if (pending == null) pending = BillFileAction.OPEN },
+        actionsEnabled = pending == null
+    )
 }
 
 private fun fullDateLabel(timestamp: Long): String = Calendar.getInstance().run {
     timeInMillis = timestamp
     "${get(Calendar.YEAR)}年${get(Calendar.MONTH) + 1}月${get(Calendar.DAY_OF_MONTH)}日"
-}
-
-@Composable
-private fun ExportMonthOption(
-    monthLabel: String,
-    count: Int,
-    onClick: () -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val containerColor by animateColorAsState(
-        targetValue = if (pressed) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-        } else {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
-        },
-        label = "export_month_press"
-    )
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            ),
-        shape = LedgerControlShape,
-        color = containerColor,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(monthLabel, fontWeight = FontWeight.SemiBold)
-            Text("$count 条", color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.76f))
-        }
-    }
 }
 
 @Composable
@@ -1003,33 +896,27 @@ private fun DataMessageDialog(
     message: String,
     onDismiss: () -> Unit,
     actionLabel: String? = null,
-    onAction: (() -> Unit)? = null
+    onAction: (() -> Unit)? = null,
+    onOpen: (() -> Unit)? = null,
+    actionsEnabled: Boolean = true
 ) {
     GlassAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Text(message) },
+        scrollText = true,
         confirmButton = {
             if (actionLabel != null && onAction != null) {
-                TextButton(onClick = onAction) { Text(actionLabel) }
+                TextButton(onClick = onAction, enabled = actionsEnabled) { Text(actionLabel) }
             } else {
                 TextButton(onClick = onDismiss) { Text("知道了") }
             }
         },
         dismissButton = {
             if (actionLabel != null) TextButton(onClick = onDismiss) { Text("完成") }
+            if (onOpen != null) TextButton(onClick = onOpen, enabled = actionsEnabled) { Text("打开") }
         },
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         sectionSpacing = 16.dp
     )
-}
-
-private fun shareDocument(context: Context, document: ExportedDocument) {
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = document.mimeType
-        putExtra(Intent.EXTRA_STREAM, document.uri)
-        clipData = ClipData.newUri(context.contentResolver, "single entry 账单", document.uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    context.startActivity(Intent.createChooser(intent, "分享账单"))
 }

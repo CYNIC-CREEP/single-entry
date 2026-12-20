@@ -128,6 +128,186 @@ class AssistantAgentTest {
 
     private fun search(vararg scopes: JSONObject) = JSONObject().put("scopes", JSONArray(scopes.toList()))
 
+    private fun envelope(message: JSONObject): String = JSONObject().put("choices", JSONArray().put(
+        JSONObject().put("message", message).put("finish_reason", if (message.has("tool_calls")) "tool_calls" else "stop")
+    )).toString()
+
+    @Test
+    fun markupIsNeverExecutedOrEchoedAndOneCorrectionCanRecoverARealReceipt() = runBlocking {
+        val rows = listOf(row(1, "2026-11-05", 1200, "meal", "PRIVATE_ROW"))
+        val leaked = "<｜｜DSML｜｜calls><｜｜DSML｜｜invoke name=\"prepare_ledger_change\">PRIVATE_CALL"
+        val provider = model(
+            answer(leaked),
+            calls(call("sum", "search_ledger", search(scope(end = "2026-11-23")))),
+            answer("【答复】本月支出 12 元。")
+        ) { index, messages ->
+            assertFalse(messages.toString().contains("PRIVATE_"))
+            if (index == 1) {
+                assertEquals(2, messages.length())
+                assertTrue(messages.getJSONObject(0).getString("content").contains("tool_calls"))
+            }
+        }
+        var queried = 0
+        val output = mutableListOf<String>()
+        val result = runAssistantAgent(config, "本月花了多少？", null, rows, now, { true }, {
+            queried++
+            assertEquals(1, it.single().matchedCount)
+        }, zone, transport = provider, onDelta = { output += it })
+        assertNull(result.proposal)
+        assertEquals(1, queried)
+        assertEquals("本月支出 12 元。", result.text)
+        assertEquals(listOf(result.text), output)
+    }
+
+    @Test
+    fun repeatedTextCallsStopAndWriteRequestsAreNotReplayed() = runBlocking {
+        for ((question, limit) in listOf("本月支出多少" to 2, "把早餐改成咖啡" to 1)) {
+            var requests = 0
+            val provider = AssistantStreamTransport { _, _, _, emit ->
+                requests++
+                emit("【答复】<|")
+                emit("|DS")
+                emit("ML||invoke name=\"prepare_ledger_change\">PRIVATE")
+                error("Markup should interrupt the response")
+            }
+            val failure = runCatching {
+                runAssistantAgent(config, question, null, emptyList(), now, { true }, { fail("unexpected query") },
+                    zone, streamTransport = provider, onDelta = { fail("markup reached the UI") })
+            }.exceptionOrNull()
+            assertTrue(failure is AssistantToolRunException)
+            assertFalse(failure.toString().contains("PRIVATE"))
+            assertEquals(limit, requests)
+        }
+    }
+
+    @Test
+    fun neverReplayAfterVisibleTextWhenMarkupArrivesLate() = runBlocking {
+        val visible = mutableListOf<String>()
+        var requests = 0
+        val failure = runCatching {
+            runAssistantAgent(config, "分析本月开销", null, emptyList(), now, { true }, {}, zone,
+                streamTransport = AssistantStreamTransport { _, _, _, emit ->
+                    requests++
+                    emit("【答复】先看这部分。<")
+                    emit("｜DSML｜calls>")
+                    error("Markup should interrupt the response")
+                }, onDelta = { visible += it })
+        }.exceptionOrNull()
+        assertTrue(failure is AssistantToolRunException)
+        assertEquals(1, requests)
+        assertEquals(listOf("先看这部分。"), visible)
+    }
+
+    @Test
+    fun followUpIncludesBothSidesOfEarlierDialogueButNoToolsFromThatHistory() = runBlocking {
+        val prior = AssistantChatTurn(
+            "query", "刚才两种建议怎么选", "可以先按周比较，再按店铺比较。",
+            contextKey = "same", followUp = AssistantQueryTurn("刚才两种建议怎么选")
+        )
+        val interrupted = prior.copy(id = "interrupted", question = "private-failed",
+            answer = "<｜｜DSML｜｜calls>do-not-replay")
+        val stored = AssistantChatDay(today.toString(), listOf(prior, interrupted))
+        val previous = decodeAssistantChatDay(stored.day, encodeAssistantChatDay(stored)).previousQuestion("same")
+        val transport = model(answer("可以按周比较。")) { _, messages ->
+            val prompt = messages.getJSONObject(1).getString("content")
+            assertTrue(prior.question in prompt)
+            assertTrue(prior.answer!! in prompt)
+            assertTrue(prompt.endsWith("那第一个呢"))
+            assertFalse("private-failed" in prompt)
+            assertFalse("do-not-replay" in prompt)
+        }
+        val result = runAssistantAgent(config, "那第一个呢", previous, emptyList(), now,
+            stillCurrent = { true }, onEvidence = { fail() }, zone = zone, transport = transport)
+        assertEquals("可以按周比较。", result.text)
+    }
+
+    @Test
+    fun greetingStreamsWithoutToolsOrPriorLedgerContext() = runBlocking {
+        val visible = mutableListOf<String>()
+        val stream = AssistantStreamTransport { _, _, body, emit ->
+            val request = JSONObject(body.toString(Charsets.UTF_8))
+            assertTrue(request.getBoolean("stream"))
+            assertFalse(request.has("tools"))
+            assertFalse(request.has("tool_choice"))
+            assertFalse(request.toString().contains("PRIVATE_"))
+            emit("你好，")
+            assertEquals(listOf("你好，"), visible)
+            emit("我在呢。")
+            envelope(answer("你好，我在呢。"))
+        }
+        val previous = AssistantQueryTurn("PRIVATE_PREVIOUS")
+        val reply = runAssistantAgent(config, "你好", previous,
+            listOf(row(1, "2026-11-05", 1200, "meal", "PRIVATE_ROW")), now,
+            stillCurrent = { true }, onEvidence = { fail("Greeting returned bills") }, zone = zone,
+            streamTransport = stream, onDelta = { visible += it })
+        assertEquals(listOf("你好，", "我在呢。"), visible)
+        assertEquals(visible.joinToString(""), reply.text)
+        assertNull(reply.turn.reusableScope)
+    }
+
+    @Test
+    fun verifiedTotalsCanStreamWithoutAnExplicitFinalToolFlag() = runBlocking {
+        var turn = 0
+        val visible = mutableListOf<String>()
+        val stream = AssistantStreamTransport { _, _, body, emit ->
+            val request = JSONObject(body.toString(Charsets.UTF_8))
+            assertTrue(request.getBoolean("stream"))
+            assertTrue(request.has("tools"))
+            assertFalse(request.has("tool_choice"))
+            assertFalse(request.toString().contains("PRIVATE_ROW"))
+            if (++turn == 1) {
+                emit("先查一下")
+                assertTrue(visible.isEmpty())
+                envelope(calls(call("sum", "search_ledger", search(scope(end = "2026-11-23"))))
+                    .put("content", "先查一下"))
+            } else {
+                assertTrue(resultFor(request.getJSONArray("messages"), "sum").getBoolean("ok"))
+                emit("【答")
+                assertTrue(visible.isEmpty())
+                emit("复】本月")
+                assertEquals(listOf("本月"), visible)
+                emit("花了 ¥12。")
+                envelope(answer("【答复】本月花了 ¥12。"))
+            }
+        }
+        val reply = runAssistantAgent(config, "本月花了多少？", null,
+            listOf(row(1, "2026-11-05", 1200, "meal", "PRIVATE_ROW")), now,
+            stillCurrent = { true }, onEvidence = { assertEquals(1, it.single().matchedCount) }, zone = zone,
+            streamTransport = stream, onDelta = { visible += it })
+        assertEquals(2, turn)
+        assertEquals(listOf("本月", "花了 ¥12。"), visible)
+        assertEquals(visible.joinToString(""), reply.text)
+    }
+
+    @Test
+    fun anEarlyAnswerMarkerCannotBypassTheAmountCheckOrPublishAfterSnapshotChanges() = runBlocking {
+        var requests = 0
+        val failure = runCatching {
+            runAssistantAgent(config, "本月花了多少？", null, emptyList(), now,
+                stillCurrent = { true }, onEvidence = { fail("No ledger query") }, zone = zone,
+                streamTransport = AssistantStreamTransport { _, _, _, emit ->
+                    requests++
+                    emit("【答复】¥900")
+                    envelope(answer("【答复】¥900"))
+                }, onDelta = { fail("Unverified amount leaked") })
+        }.exceptionOrNull()
+        assertTrue(failure is AssistantToolRunException)
+        assertEquals(2, requests)
+        var current = true
+        val received = mutableListOf<String>()
+        val stale = runCatching {
+            runAssistantAgent(config, "你好", null, emptyList(), now, { current }, {}, zone,
+                streamTransport = AssistantStreamTransport { _, _, _, emit ->
+                    emit("你好")
+                    current = false
+                    emit("旧消息")
+                    envelope(answer("你好旧消息"))
+                }, onDelta = { received += it })
+        }.exceptionOrNull()
+        assertTrue(stale is AssistantLedgerChangedException)
+        assertEquals(listOf("你好"), received)
+    }
+
     @Test
     fun modelRequestsAStreamingAnswerOnlyAfterASuccessfulToolBatch() = runBlocking {
         val rows = listOf(row(1, "2026-11-05", 1200, "meal", "午饭"))

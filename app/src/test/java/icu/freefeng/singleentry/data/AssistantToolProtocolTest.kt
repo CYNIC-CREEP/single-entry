@@ -8,6 +8,33 @@ import org.junit.Test
 import java.io.Reader
 
 class AssistantToolProtocolTest {
+    /** Test the entire native call/result exchange with a private, synthetic tool. No ledger is opened. */
+    private suspend fun LedgerAssistantClient.testToolConnection(config: AssistantConfig, transport: AssistantTransport) {
+        val name = "check_connection"
+        val definition = JSONObject().put("type", "function").put(
+            "function", JSONObject().put("name", name).put("description", "取得本轮连接测试的确认码。")
+                .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject())
+                    .put("additionalProperties", false))
+        )
+        val tools = JSONArray().put(definition)
+        val messages = mutableListOf(
+            JSONObject().put("role", "user").put("content",
+                "请调用一次 check_connection 工具，传入空对象。收到工具结果后只回复工具给出的确认码。")
+        )
+        val first = toolTurn(config, messages, tools, transport = transport)
+        val probe = first.calls.singleOrNull()
+        if (probe?.name != name || runCatching { JSONObject(probe.arguments).length() }.getOrNull() != 0) {
+            throw AssistantToolRunException("模型没有完成测试工具调用，请确认所选模型支持工具调用。")
+        }
+        val code = java.util.UUID.randomUUID().toString().take(8)
+        messages += first.message
+        messages += JSONObject().put("role", "tool").put("tool_call_id", probe.id)
+            .put("content", JSONObject().put("code", code).toString())
+        val reply = toolTurn(config, messages, tools, transport = transport, finalAnswer = true)
+        if (reply.calls.isNotEmpty() || !reply.text.contains(code, ignoreCase = true)) {
+            throw AssistantToolRunException("模型未能读取测试工具的结果，请检查接口的工具调用兼容性。")
+        }
+    }
     private fun frame(delta: JSONObject = JSONObject(), finish: String? = null): String =
         "data: " + JSONObject().put("choices", JSONArray().put(
             JSONObject().put("delta", delta).put("finish_reason", finish ?: JSONObject.NULL)
@@ -28,7 +55,49 @@ class AssistantToolProtocolTest {
     ).toString()
 
     @Test
-    fun probeOnlySavesAfterAnIsolatedToolAndResultRoundTrip() = runBlocking {
+    fun textToolMarkupIsRejectedWithoutRevealingItsArgumentsOrRunningMixedCalls() {
+        for (body in listOf(
+            "<｜｜DSML｜｜calls><｜｜DSML｜｜invoke name=\"find_merchants\">PRIVATE",
+            "【答复】<|DSML|function_calls>PRIVATE",
+            "后面是</ | | dsml | | parameter>PRIVATE",
+            "＜｜DSML｜invoke name=\"prepare_ledger_change\"＞PRIVATE",
+            "<｜｜DSM"
+        )) {
+            assertTrue(containsAssistantDsml(body))
+            for (message in listOf(JSONObject(), partialCall(0, "fake", "prepare_ledger_change", "{}"))) {
+                val error = runCatching {
+                    parseAssistantNativeTurn(answerEnvelope(message.put("content", body), "stop"))
+                }.exceptionOrNull()
+                assertTrue(error is AssistantToolProtocolException && error.textToolCall)
+                assertFalse(error.toString().contains("PRIVATE"))
+            }
+        }
+        val ordinary = "DSML 是什么？2 < 3，3 ＜ 4。"
+        assertFalse(containsAssistantDsml(ordinary))
+        assertEquals(ordinary, AssistantReplyText().consume(ordinary, complete = true))
+    }
+
+    @Test
+    fun splitDsmlNeverReachesAnyStreamEvenWithAnAnswerPrefix() = runBlocking {
+        val markup = "<｜｜DSML｜｜calls><｜｜DSML｜｜invoke name=\"find_tags\">PRIVATE"
+        for (cut in 1..markup.indexOf('>')) {
+            val input = frame(JSONObject().put("content", "【答复】" + markup.take(cut))) +
+                frame(JSONObject().put("content", markup.drop(cut))) + frame(finish = "stop")
+            for (allowCalls in listOf(true, false)) {
+                val failure = runCatching {
+                    readAssistantNativeStream(input.reader(), allowCalls) { fail("Stream revealed markup") }
+                }.exceptionOrNull()
+                assertTrue(failure is AssistantToolProtocolException && failure.textToolCall)
+            }
+            val failure = runCatching {
+                readAssistantResponseStream(input.reader()) { fail("Text stream revealed markup") }
+            }.exceptionOrNull()
+            assertTrue(failure is AssistantToolProtocolException && failure.textToolCall)
+        }
+    }
+
+    @Test
+    fun isolatedToolAndResultRoundTripWorksWithoutSharingTheLedger() = runBlocking {
         val config = AssistantConfig("https://example.test/v1", "test-model", "unit-test-secret")
         var calls = 0
         LedgerAssistantClient.testToolConnection(config, AssistantTransport { _, _, _, bytes ->
@@ -107,6 +176,79 @@ class AssistantToolProtocolTest {
     }
 
     @Test
+    fun autoTurnStreamsOnlyMarkedAnswerFramesBeforeTheTerminalEvent() = runBlocking {
+        val visible = mutableListOf<String>()
+        val frames = listOf(
+            frame(JSONObject().put("reasoning_content", "private thought")),
+            frame(JSONObject().put("content", "  <thi")),
+            frame(JSONObject().put("content", "nk>private text</thi")),
+            frame(JSONObject().put("content", "nk>【答")),
+            frame(JSONObject().put("content", "复】\n这周")),
+            frame(JSONObject().put("content", "支出 **¥21**。")),
+            frame(finish = "stop")
+        )
+        val source = object : Reader() {
+            var next = 0
+            override fun read(buffer: CharArray, offset: Int, count: Int): Int {
+                if (next == frames.size) return -1
+                if (next <= 4) assertTrue(visible.isEmpty())
+                if (next == 5) assertEquals(listOf("这周"), visible)
+                if (next == 6) assertEquals(listOf("这周", "支出 **¥21**。"), visible)
+                val data = frames[next++]
+                data.toCharArray(buffer, offset)
+                return data.length
+            }
+            override fun close() = Unit
+        }
+        val reply = readAssistantNativeStream(source, allowCalls = true) { visible += it }
+        assertEquals("这周支出 **¥21**。", reply.text)
+        assertEquals(reply.text, visible.joinToString(""))
+    }
+
+    @Test
+    fun preamblesAndTextAfterToolCallsStayInsideTheProtocol() = runBlocking {
+        val input = frame(JSONObject().put("content", "我先看看账本。")) +
+            frame(partialCall(0, "private-id", "find_tags", "{}").put("content", "【答复】前言")) +
+            frame(JSONObject().put("content", "【答复】继续调用")) + frame(finish = "tool_calls")
+        val turn = readAssistantNativeStream(input.reader(), allowCalls = true) { fail("Tool preamble leaked") }
+        assertEquals("private-id", turn.calls.single().id)
+        assertEquals("", turn.text)
+        assertTrue(turn.message.getString("content").contains("先看看"))
+    }
+
+    @Test
+    fun inlineControlBlocksAreHiddenInLiveAndJsonRepliesWithoutDroppingNormalPunctuation() = runBlocking {
+        val fragments = listOf("<th", "ink>private", " reasoning</th", "ink>", "【答", "复】",
+            "第一句", "<tool_", "call>{private}</tool_call>", "，2 < 3。", "【账单】")
+        val visible = mutableListOf<String>()
+        val stream = fragments.joinToString("") { frame(JSONObject().put("content", it)) } + frame(finish = "stop")
+        val reply = readAssistantNativeStream(stream.reader()) { visible += it }
+        val json = parseAssistantNativeTurn(answerEnvelope(JSONObject().put("content", fragments.joinToString("")), "stop"))
+        assertEquals("第一句，2 < 3。【账单】", reply.text)
+        assertEquals(reply.text, visible.joinToString(""))
+        assertEquals(reply.text, json.text)
+        assertFalse(json.message.toString().contains("private"))
+        assertTrue(runCatching {
+            parseAssistantNativeTurn(answerEnvelope(JSONObject().put("content", "<think>unfinished"), "stop"))
+        }.exceptionOrNull() is AssistantToolProtocolException)
+    }
+
+    @Test
+    fun unmarkedToolCapableTextWaitsForValidationAndIsEmittedOnce() = runBlocking {
+        val config = AssistantConfig("https://example.test/v1", "test-model", "unit-test")
+        val deltas = mutableListOf<String>()
+        val turn = LedgerAssistantClient.toolTurn(config, emptyList(), JSONArray().put(JSONObject()),
+            streamTransport = AssistantStreamTransport { _, _, _, publish ->
+                publish("普通")
+                publish("回答")
+                assertTrue(deltas.isEmpty())
+                answerEnvelope(JSONObject().put("content", "普通回答"), "stop")
+            }, onDelta = { deltas += it })
+        assertEquals(listOf("普通回答"), deltas)
+        assertEquals(turn.text, deltas.single())
+    }
+
+    @Test
     fun liveFinalDeltasAreNeverDuplicatedOrReplayedAfterFailure() = runBlocking {
         val config = AssistantConfig("https://example.test/v1", "test-model", "unit-test")
         for (interrupt in listOf(true, false)) {
@@ -150,6 +292,24 @@ class AssistantToolProtocolTest {
             })
         assertEquals(listOf(true, false), attempts)
         assertEquals("确认完成", reply.text)
+    }
+
+    @Test
+    fun jsonStreamRejectionRetriesOnceWithoutLosingToolsOrExposingTheDiagnostic() = runBlocking {
+        val config = AssistantConfig("https://example.test/v1", "test-model", "unit-test")
+        val attempts = mutableListOf<Boolean>()
+        val visible = mutableListOf<String>()
+        val reply = LedgerAssistantClient.toolTurn(config, emptyList(), JSONArray().put(JSONObject()),
+            streamTransport = AssistantStreamTransport { _, _, bytes, _ ->
+                val request = JSONObject(bytes.toString(Charsets.UTF_8))
+                assertEquals(1, request.getJSONArray("tools").length())
+                attempts += request.getBoolean("stream")
+                if (attempts.size == 1) """{"error":{"message":"stream must be false. private detail"}}"""
+                else answerEnvelope(JSONObject().put("content", "【答复】已收到"), "stop")
+            }, onDelta = { visible += it })
+        assertEquals(listOf(true, false), attempts)
+        assertEquals(listOf("已收到"), visible)
+        assertEquals(visible.single(), reply.text)
     }
 
     @Test

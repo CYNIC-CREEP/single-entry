@@ -64,6 +64,13 @@ internal class LoadedAssistantModels(val library: AssistantModelLibrary, val leg
 internal class AssistantSettingsStore(context: Context) {
     private val preferences = context.getSharedPreferences("assistant_settings", Context.MODE_PRIVATE)
 
+    var operationPermission: AssistantPermission
+        get() {
+            val saved = preferences.getString("ledger_permission", null)
+            return AssistantPermission.entries.find { it.name == saved } ?: AssistantPermission.CONFIRM
+        }
+        set(value) = preferences.edit { putString("ledger_permission", value.name) }
+
     private fun loadLegacy(): AssistantConfig {
         val key = runCatching {
             val encrypted = preferences.getString("key_cipher", null) ?: return@runCatching ""
@@ -97,7 +104,7 @@ internal class AssistantSettingsStore(context: Context) {
         if (!legacy.isConfigured) return LoadedAssistantModels(AssistantModelLibrary(), legacy.takeIf {
             it.endpoint.isNotBlank()
         })
-        val migrated = AssistantModelLibrary().saveTested(legacy)
+        val migrated = AssistantModelLibrary().save(legacy)
         // Leave legacy fields intact when migration cannot be committed.
         // The view model will report the error rather than overwrite them.
         saveModels(migrated)

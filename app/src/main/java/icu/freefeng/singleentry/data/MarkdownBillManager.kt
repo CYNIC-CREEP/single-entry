@@ -1,112 +1,114 @@
 package icu.freefeng.singleentry.data
 
-import android.content.ContentValues
-import android.content.Context
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
-import androidx.core.content.FileProvider
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.math.BigDecimal
+import java.time.Instant
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
 import java.util.Locale
-import icu.freefeng.singleentry.ui.formatSignedMoney
 
 object MarkdownBillManager {
-    fun writeMonth(context: Context, entries: List<LedgerEntry>, month: String): ExportedDocument {
-        val content = buildMonthContent(entries, month)
-        return writeText(context, fileName(month), content)
-    }
-
-    internal fun fileName(month: String): String {
-        val values = month.split('-')
-        return if (values.size == 2) {
-            "${values[0]}年${values[1].toIntOrNull() ?: values[1]}月账单.md"
-        } else "$month 账单.md"
+    internal fun fileName(month: String): String = YearMonth.parse(month).let {
+        "${it.year}年${it.monthValue}月账单.md"
     }
 
     internal fun buildMonthContent(entries: List<LedgerEntry>, month: String): String {
-        val monthEntries = entries.filter {
-            SimpleDateFormat("yyyy-MM", Locale.US).format(Date(it.timestamp)) == month
-        }.sortedBy { it.timestamp }
-        val dayGroups = monthEntries
-            .groupBy { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(it.timestamp)) }
-            .toSortedMap()
-            .filterValues { day -> day.any { it.type == EntryType.INCOME || it.type == EntryType.EXPENSE } }
-        if (dayGroups.isEmpty()) error("这个月没有可以导出的收支账目")
-        return buildString {
-            dayGroups.forEach { (_, dayEntries) ->
-                    val date = Date(dayEntries.first().timestamp)
-                    append("**")
-                    append(SimpleDateFormat("M月d日", Locale.CHINA).format(date))
-                    append(" (")
-                    append(SimpleDateFormat("EEE", Locale.CHINA).format(date))
-                    appendLine(")**")
-                    appendLine()
-                    val incomes = dayEntries.filter { it.type == EntryType.INCOME }
-                    val income = incomes.sumOf { it.amountCents }
-                    if (incomes.isNotEmpty()) {
-                        append("**收入：")
-                        append(formatSignedMoney(income))
-                        append(" (")
-                        append(incomes.joinToString("/") { "${it.title} ${money(it.amountCents)}" })
-                        append(')')
-                        appendLine("**")
-                        appendLine()
-                    }
-                    val expenses = dayEntries.filter { it.type == EntryType.EXPENSE }
-                    if (expenses.isNotEmpty()) {
-                        appendLine("**支出：**")
-                        appendLine()
-                        expenses.forEach {
-                            appendLine("- ${it.title} ${money(it.amountCents)}")
-                            appendLine()
-                        }
-                    }
-                    val expense = expenses.sumOf { it.amountCents }
-                    val balance = income - expense
-                    appendLine("  **当日合计：${formatSignedMoney(balance)}**")
-                    appendLine()
-                    dayEntries.firstOrNull { it.type == EntryType.NOTE }?.let {
-                        appendLine("> ${it.title.replace("\n", "  \n> ")}")
-                        appendLine()
-                    }
-                }
-        }
+        val selected = YearMonth.parse(month)
+        val range = BillExportRange(selected.atDay(1), selected.atEndOfMonth(), BillExportPeriod.MONTH)
+        val snapshot = billExportSnapshot(entries, range, selected.atEndOfMonth())
+        require(snapshot.transactionCount > 0) { "这个月没有可以导出的收支账目" }
+        return textBill(snapshot, markdown = true, legacyMonth = true)
     }
 
-    private fun money(cents: Long) = String.format(Locale.US, "%.2f", cents / 100.0)
+    internal fun buildContent(snapshot: BillExportSnapshot): String = textBill(snapshot, markdown = true)
+}
 
-    private fun writeText(context: Context, fileName: String, content: String): ExportedDocument {
-        val bytes = content.toByteArray(Charsets.UTF_8)
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-                put(MediaStore.Downloads.MIME_TYPE, "text/markdown")
-                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/single entry")
-                put(MediaStore.Downloads.IS_PENDING, 1)
-            }
-            val resolver = context.contentResolver
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: error("无法在 Download 中创建 Markdown")
-            try {
-                resolver.openOutputStream(uri, "w")?.use { it.write(bytes) } ?: error("无法写入 Markdown")
-                resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
-            } catch (error: Throwable) {
-                resolver.delete(uri, null, null)
-                throw error
-            }
-            ExportedDocument("Download/single entry/$fileName", uri, "text/markdown")
-        } else {
-            @Suppress("DEPRECATION")
-            val directory = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "single entry")
-            if (!directory.exists() && !directory.mkdirs()) error("无法创建 Download/single entry")
-            val file = File(directory, fileName).apply { writeText(content, Charsets.UTF_8) }
-            ExportedDocument(
-                file.absolutePath,
-                FileProvider.getUriForFile(context, "${context.packageName}.files", file),
-                "text/markdown"
-            )
+internal const val EXPORTED_BILL_TITLE = "single entry · 账单"
+internal const val EXPORTED_DETAILS_TITLE = "每日明细"
+internal const val ANALYSIS_MD_HEADER = "| 日期 | 账单名 | 收入金额 | 支出金额 |"
+internal const val ANALYSIS_TXT_HEADER = "日期\t账单名\t收入金额\t支出金额"
+
+private fun StringBuilder.appendAnalysisTable(snapshot: BillExportSnapshot, markdown: Boolean) {
+    val table = BillExportTable(snapshot)
+    if (markdown) {
+        appendLine(ANALYSIS_MD_HEADER)
+        appendLine("| --- | --- | ---: | ---: |")
+    } else appendLine(ANALYSIS_TXT_HEADER)
+    for (entry in table.entries) {
+        val cells = table.row(entry)
+        if (markdown) appendLine(cells.joinToString(" | ", prefix = "| ", postfix = " |") { cell ->
+            cell.replace("&", "&amp;").replace("|", "&#124;").replace("<", "&lt;").replace(">", "&gt;")
+                .lineSequence().joinToString("<br>")
+        }) else appendLine(cells.joinToString("\t", transform = CsvBillManager::escape))
+    }
+}
+
+/** Format row fields directly so a literal Markdown character in a title survives TXT export. */
+internal fun textBill(snapshot: BillExportSnapshot, markdown: Boolean, legacyMonth: Boolean = false): String = buildString {
+    val options = snapshot.options
+    if (!options.includeTags && !options.includeTime && !options.includePlaces && !options.includeNotes && !options.includeSummary) {
+        appendAnalysisTable(snapshot, markdown)
+        return@buildString
+    }
+    val emphasis = if (markdown) "**" else ""
+    val quote = if (markdown) "> " else "备注："
+    val date = DateTimeFormatter.ofPattern(if (legacyMonth) "M月d日 (EEE)" else "uuuu年M月d日 (EEE)", Locale.CHINA)
+    fun amount(cents: Long) = BigDecimal.valueOf(cents, 2).toPlainString()
+    fun signed(cents: Long) = "￥" + (if (cents > 0) "+" else "") + amount(cents)
+    if (!legacyMonth) {
+        appendLine((if (markdown) "# " else "") + EXPORTED_BILL_TITLE)
+        appendLine()
+        if (options.includeSummary) {
+            appendLine("${snapshot.range.start} 至 ${snapshot.range.end} · ${snapshot.calendarDays} 个自然日")
+            appendLine()
+            appendLine("收入 ￥${amount(snapshot.incomeCents)}（${snapshot.incomeCount} 笔） · 支出 ￥${amount(snapshot.expenseCents)}（${snapshot.expenseCount} 笔）")
+            if (markdown) appendLine()
+            append("结余 ${signed(snapshot.balanceCents)} · 日均支出 ￥${amount(snapshot.dailyExpenseCents)}")
+            if (options.includeNotes) append(" · 每日备注 ${snapshot.noteCount} 条")
+            appendLine()
+            appendLine()
         }
+        appendLine((if (markdown) "## " else "") + EXPORTED_DETAILS_TITLE)
+        appendLine()
+    }
+    for ((day, rows) in snapshot.byDay) {
+        val transactions = rows.filter { it.type != EntryType.NOTE }
+        if ((legacyMonth || !options.includeNotes) && transactions.isEmpty()) continue
+        appendLine("$emphasis${day.format(date)}$emphasis")
+        if (markdown) appendLine()
+        var balance = 0L
+        for (entry in transactions) {
+            val income = entry.type == EntryType.INCOME
+            val cents = if (income) entry.amountCents else -entry.amountCents
+            val label = if (income) "收入" else "支出"
+            val title = entry.title.lineSequence().joinToString(" ")
+            when {
+                legacyMonth && income -> appendLine("**收入：${signed(cents)} ($title ${amount(cents)})**")
+                legacyMonth -> appendLine("- $title ${amount(entry.amountCents)}")
+                else -> appendLine("$emphasis$label：${signed(cents)}$emphasis  $title")
+            }
+            if (!legacyMonth) {
+                val metadata = buildList {
+                    if (options.includeTime) add(Instant.ofEpochMilli(entry.timestamp).atZone(snapshot.zone).format(exportClock))
+                    if (options.includeTags) markerLabelOf(entry)?.takeIf(String::isNotBlank)?.let { add("标签 · $it") }
+                    if (options.includePlaces) entry.exportLocation().takeIf(String::isNotBlank)?.let { add("地点 · $it") }
+                }
+                if (metadata.isNotEmpty()) appendLine("  " + metadata.joinToString("   ").lineSequence().joinToString(" "))
+                if (options.includeNotes && entry.note.isNotBlank()) {
+                    entry.note.lineSequence().forEach { appendLine(quote + it) }
+                }
+            }
+            if (markdown) appendLine()
+            balance += cents
+        }
+        if (options.includeSummary && transactions.isNotEmpty()) {
+            appendLine("${emphasis}当日合计：${signed(balance)}$emphasis")
+            if (markdown) appendLine()
+        }
+        for (entry in rows) if (options.includeNotes && entry.type == EntryType.NOTE) {
+            val prefix = if (legacyMonth) quote else if (markdown) "> 每日备注 · " else "每日备注："
+            entry.exportNote().lineSequence().forEach { appendLine(prefix + it) }
+            if (markdown) appendLine()
+        }
+        if (!markdown) appendLine()
     }
 }

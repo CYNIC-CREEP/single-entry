@@ -121,23 +121,8 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
     }
 
     fun saveEntry(value: LedgerEntry): Long {
-        val entry = value.withMultiExpenseTags()
-        val values = ContentValues().apply {
-            put("title", entry.title.trim())
-            put("amount_cents", entry.amountCents)
-            put("entry_type", entry.type.value)
-            put("category", entry.category)
-            if (entry.incomeSource.isNullOrBlank()) putNull("income_source") else put("income_source", entry.incomeSource)
-            if (entry.placeId == null) putNull("place_id") else put("place_id", entry.placeId)
-            if (entry.placeName.isNullOrBlank()) putNull("place_name") else put("place_name", entry.placeName)
-            put("note", entry.note.trim())
-            put("entry_time", entry.timestamp)
-            if (entry.singleLevelCategory.isNullOrBlank()) putNull("single_level_category") else put("single_level_category", entry.singleLevelCategory)
-            if (entry.multiLevelCategory.isNullOrBlank()) putNull("multi_level_category") else put("multi_level_category", entry.multiLevelCategory)
-            put("multi_level_categories", encodeMultiCategories(entry.multiLevelCategories))
-            if (entry.routeOrigin.isNullOrBlank()) putNull("route_origin") else put("route_origin", entry.routeOrigin.trim())
-            if (entry.routeDestination.isNullOrBlank()) putNull("route_destination") else put("route_destination", entry.routeDestination.trim())
-        }
+        val entry = value.forLedgerStorage()
+        val values = ledgerEntryValues(entry)
         return if (entry.id == 0L) {
             writableDatabase.insertOrThrow("ledger_entries", null, values)
         } else {
@@ -227,26 +212,7 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
         if (entries.isEmpty()) return
         val deletedAt = System.currentTimeMillis()
         writableDatabase.transaction {
-            entries.forEach { entry ->
-                insertOrThrow("recycle_bin", null, ContentValues().apply {
-                    put("original_entry_id", entry.id)
-                    put("title", entry.title)
-                    put("amount_cents", entry.amountCents)
-                    put("entry_type", entry.type.value)
-                    put("category", entry.category)
-                    if (entry.incomeSource.isNullOrBlank()) putNull("income_source") else put("income_source", entry.incomeSource)
-                    if (entry.placeId == null) putNull("place_id") else put("place_id", entry.placeId)
-                    if (entry.placeName.isNullOrBlank()) putNull("place_name") else put("place_name", entry.placeName)
-                    put("note", entry.note)
-                    put("entry_time", entry.timestamp)
-                    if (entry.singleLevelCategory.isNullOrBlank()) putNull("single_level_category") else put("single_level_category", entry.singleLevelCategory)
-                    if (entry.multiLevelCategory.isNullOrBlank()) putNull("multi_level_category") else put("multi_level_category", entry.multiLevelCategory)
-                    put("multi_level_categories", encodeMultiCategories(entry.multiLevelCategories))
-                    if (entry.routeOrigin.isNullOrBlank()) putNull("route_origin") else put("route_origin", entry.routeOrigin.trim())
-                    if (entry.routeDestination.isNullOrBlank()) putNull("route_destination") else put("route_destination", entry.routeDestination.trim())
-                    put("deleted_at", deletedAt)
-                })
-            }
+            entries.forEach { entry -> recycleEntry(entry, deletedAt) }
             ids.chunked(500).forEach { chunk ->
                 val placeholders = chunk.joinToString(",") { "?" }
                 delete("ledger_entries", "id IN ($placeholders)", chunk.map(Long::toString).toTypedArray())
@@ -440,6 +406,45 @@ class LedgerDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
             db.execSQL("CREATE INDEX IF NOT EXISTS recycle_deleted_at_index ON recycle_bin(deleted_at DESC)")
         }
     }
+}
+
+internal fun LedgerEntry.forLedgerStorage(previous: LedgerEntry? = null): LedgerEntry = withMultiExpenseTags().let { entry ->
+    entry.copy(
+        title = if (entry.title == previous?.title) entry.title else entry.title.trim(),
+        note = if (entry.note == previous?.note) entry.note else entry.note.trim(),
+        incomeSource = entry.incomeSource?.takeIf(String::isNotBlank),
+        placeName = entry.placeName?.takeIf(String::isNotBlank),
+        singleLevelCategory = entry.singleLevelCategory?.takeIf(String::isNotBlank),
+        multiLevelCategory = entry.multiLevelCategory?.takeIf(String::isNotBlank),
+        routeOrigin = entry.routeOrigin?.trim()?.takeIf(String::isNotEmpty),
+        routeDestination = entry.routeDestination?.trim()?.takeIf(String::isNotEmpty)
+    )
+}
+
+// Snapshots used by the recycle bin and undo must retain the exact saved text.
+internal fun ledgerEntryValues(entry: LedgerEntry) = ContentValues().apply {
+    put("title", entry.title)
+    put("amount_cents", entry.amountCents)
+    put("entry_type", entry.type.value)
+    put("category", entry.category)
+    put("income_source", entry.incomeSource)
+    put("place_id", entry.placeId)
+    put("place_name", entry.placeName)
+    put("note", entry.note)
+    put("entry_time", entry.timestamp)
+    put("single_level_category", entry.singleLevelCategory)
+    put("multi_level_category", entry.multiLevelCategory)
+    put("multi_level_categories", encodeMultiCategories(entry.multiLevelCategories))
+    put("route_origin", entry.routeOrigin)
+    put("route_destination", entry.routeDestination)
+}
+
+internal fun SQLiteDatabase.recycleEntry(entry: LedgerEntry, deletedAt: Long): RecycleBinEntry {
+    val values = ledgerEntryValues(entry).apply {
+        put("original_entry_id", entry.id)
+        put("deleted_at", deletedAt)
+    }
+    return RecycleBinEntry(insertOrThrow("recycle_bin", null, values), entry, deletedAt)
 }
 
 private fun android.database.Cursor.nullableString(column: String): String? =

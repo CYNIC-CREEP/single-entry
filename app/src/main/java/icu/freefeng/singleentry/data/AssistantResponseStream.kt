@@ -19,7 +19,9 @@ internal suspend fun readAssistantResponseStream(
     onDelta: suspend (String) -> Unit
 ): String {
     val answer = StringBuilder()
+    val visible = AssistantReplyText()
     var finishReason: String? = null
+    var contentSize = 0
     val done = readAssistantSse(source) { json ->
         val choice = json.optJSONArray("choices")?.optJSONObject(0)
         val reason = choice?.opt("finish_reason") as? String
@@ -29,29 +31,53 @@ internal suspend fun readAssistantResponseStream(
         }
         val delta = choice?.optJSONObject("delta")?.opt("content") as? String
         if (!delta.isNullOrEmpty()) {
-            if (answer.length + delta.length > MAX_ANSWER_CHARS) throw AssistantStreamException()
-            answer.append(delta)
-            onDelta(delta)
+            contentSize += delta.length
+            if (contentSize > MAX_ANSWER_CHARS) throw AssistantStreamException()
+            val chunk = visible.consume(delta)
+            if (chunk.isNotEmpty()) {
+                answer.append(chunk)
+                onDelta(chunk)
+            }
         }
     }
-    val text = answer.toString().trim()
+    val tail = visible.consume("", complete = true)
+    val text = answer.append(tail).toString().trim()
     if ((!done && finishReason == null) || text.isBlank()) throw AssistantStreamException()
+    if (tail.isNotEmpty()) onDelta(tail)
     return if (finishReason == "length") {
         "$text\n\n（回复达到输出上限，可缩小问题后重试。）"
     } else text
 }
 
-/** Only a request with tool_choice=none may publish text before the stream finishes. */
 internal suspend fun readAssistantNativeStream(
     source: Reader,
     onAnswerDelta: (suspend (String) -> Unit)? = null,
+): AssistantNativeTurn = readAssistantNativeStream(source, onAnswerDelta == null, onAnswerDelta)
+
+internal suspend fun readAssistantNativeStream(
+    source: Reader,
+    allowCalls: Boolean,
+    onAnswerDelta: (suspend (String) -> Unit)?,
 ): AssistantNativeTurn {
     val chunks = AssistantNativeChunks()
+    val visible = AssistantReplyText(requirePrefix = allowCalls)
+    var started = false
     val done = readAssistantSse(source, nativeToolStream = true) { frame ->
-        val text = chunks.add(frame, allowCalls = onAnswerDelta == null)
-        if (!text.isNullOrEmpty()) onAnswerDelta?.invoke(text)
+        val text = chunks.add(frame, allowCalls = allowCalls && !started)
+        if (!text.isNullOrEmpty() && onAnswerDelta != null) {
+            val chunk = visible.consume(text)
+            if (chunk.isNotEmpty()) {
+                started = true
+                onAnswerDelta(chunk)
+            }
+        }
     }
-    return chunks.complete(done)
+    val result = chunks.complete(done)
+    if (result.calls.isEmpty() && onAnswerDelta != null) {
+        val tail = visible.consume("", complete = true)
+        if (tail.isNotEmpty()) onAnswerDelta(tail)
+    }
+    return result
 }
 
 private suspend fun readAssistantSse(

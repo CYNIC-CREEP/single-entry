@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 import java.time.ZoneId
@@ -15,6 +16,26 @@ class AssistantChatHistoryTest {
         val instant = Instant.parse("2026-11-22T16:10:00Z").toEpochMilli()
         assertEquals(day, assistantChatDay(instant, ZoneId.of("Asia/Shanghai")))
         assertEquals("2026-11-22", assistantChatDay(instant, ZoneId.of("UTC")))
+    }
+
+    @Test fun boundedConversationRetainsRepliesAndRedactsChangedAmountsAndLocalEdits() {
+        val questions = (1..10).map { n ->
+            AssistantChatTurn("id$n", "话题$n", "回复$n", followUp = AssistantQueryTurn("话题$n"),
+                contextKey = "rev1", conversationKey = "model")
+        }
+        val query = questions.last().copy(id = "bill", answer = "以前花了 1288.88 元",
+            followUp = AssistantQueryTurn("本月餐饮花了多少", scopeSummary = "本月餐饮"))
+        val action = AssistantChatTurn("local", "把私密项目改为别名", "私人回复", conversationKey = "model",
+            affected = listOf(AssistantChatEntryRef(1L, "revision")))
+        val session = AssistantChatDay(day, questions + query + action)
+        val reopened = decodeAssistantChatDay(day, encodeAssistantChatDay(session))
+        val result = reopened.previousQuestion("rev2", "model")!!
+        assertEquals(ASSISTANT_CONTEXT_PAIRS, result.conversation.size)
+        val text = result.conversationContext()
+        assertTrue("回复6" in text && "回复10" in text && "已处理 1 笔" in text)
+        for (secret in listOf("回复2", "1288.88", "私密项目", "私人回复", "revision")) assertFalse(secret in text)
+        assertNull(result.reusableScope)
+        assertNull(reopened.previousQuestion("other-rev", "other-model"))
     }
 
     @Test fun historyRoundTripPreservesRepliesAndValidFollowUpWithoutStoringRawLedgerRows() {

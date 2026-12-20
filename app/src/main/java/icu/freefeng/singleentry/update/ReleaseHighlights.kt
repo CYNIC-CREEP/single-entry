@@ -19,6 +19,12 @@ internal fun unreadReleaseHighlights(version: String, acknowledgedVersion: Strin
             "本月和平均预算分开显示，左右滑动概览就能切换月份",
             "剪贴板识别支持指定日期、笔数上限和分隔符"
         )
+        "1.5.3" -> listOf(
+            "小橘能批量记账、改标签",
+            "查账可看明细，还能接着问",
+            "导出时可自选日期和字段",
+            "PDF 新增三种风格和 AI 解读"
+        )
         else -> null
     }
 }

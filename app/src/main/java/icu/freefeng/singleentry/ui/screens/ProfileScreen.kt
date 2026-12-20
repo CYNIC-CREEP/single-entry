@@ -90,6 +90,8 @@ import icu.freefeng.singleentry.MoreFeatureState
 import icu.freefeng.singleentry.ProblemUploadState
 import icu.freefeng.singleentry.R
 import icu.freefeng.singleentry.data.AppPreferences
+import icu.freefeng.singleentry.data.BillExportFormat
+import icu.freefeng.singleentry.data.BillExportSnapshot
 import icu.freefeng.singleentry.data.LedgerEntry
 import icu.freefeng.singleentry.data.Place
 import icu.freefeng.singleentry.data.ProblemIssueDraft
@@ -147,10 +149,7 @@ fun ProfileScreen(
     onSetBillImportDate: (Long) -> Unit,
     onConfirmBillImport: () -> Unit,
     onDismissBillImport: () -> Unit,
-    onExportPdf: (String) -> Unit,
-    onExportExcel: (String) -> Unit,
-    onExportMarkdown: (String) -> Unit,
-    onExportText: (String) -> Unit,
+    onExport: (BillExportSnapshot, BillExportFormat) -> Unit,
     onShareBill: (String, String, Long, Long, Int) -> Unit,
     onUpdateSharedBill: (SharedBillRecord, String, Long, Long) -> Unit,
     onExtendSharedBill: (SharedBillRecord, String, Int) -> Unit,
@@ -228,6 +227,7 @@ fun ProfileScreen(
             )
             ProfilePage.DATA -> SoftwareDataScreen(
                 entries = entries,
+                showSpecificTime = preferences.showSpecificTime,
                 dataTransferState = dataTransferState,
                 billImportState = billImportState,
                 sharedBillState = sharedBillState,
@@ -240,10 +240,7 @@ fun ProfileScreen(
                 onSetBillImportDate = onSetBillImportDate,
                 onConfirmBillImport = onConfirmBillImport,
                 onDismissBillImport = onDismissBillImport,
-                onExportPdf = onExportPdf,
-                onExportExcel = onExportExcel,
-                onExportMarkdown = onExportMarkdown,
-                onExportText = onExportText,
+                onExport = onExport,
                 onShareBill = onShareBill,
                 onUpdateSharedBill = onUpdateSharedBill,
                 onExtendSharedBill = onExtendSharedBill,

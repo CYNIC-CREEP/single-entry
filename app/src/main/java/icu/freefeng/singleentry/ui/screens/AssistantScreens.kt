@@ -9,34 +9,39 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
-import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
@@ -64,81 +69,56 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 @Composable
-internal fun AssistantRelatedEntries(evidence: AssistantLedgerEvidence, initiallyExpanded: Boolean) {
-    val entries = evidence.entries
-    var expanded by rememberSaveable { mutableStateOf(initiallyExpanded) }
-    val shape = RoundedCornerShape(20.dp)
+internal fun AssistantRelatedEntries(label: String, entries: List<LedgerEntry>) {
+    if (entries.isEmpty()) return
+    val shape = RoundedCornerShape(22.dp)
+    val colors = MaterialTheme.colorScheme
+    val height = 60.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val summary = remember(entries) { assistantBillSummary(entries) }
+    val date = remember { SimpleDateFormat("M月d日", Locale.CHINA) }
+    val list = rememberLazyListState()
+    val boundary = assistantBillScrollBoundary(entries.size)
+    // A drag starting on the fixed heading or bottom inset belongs to the same list.
+    val dragRows = if (boundary == null) Modifier else Modifier.scrollable(
+        state = list, orientation = Orientation.Vertical, reverseDirection = true
+    )
     Card(
-        modifier = Modifier.fillMaxWidth().ledgerModuleShadow(shape, strength = 0.68f),
-        shape = shape,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f))
+        modifier = Modifier.fillMaxWidth().ledgerModuleShadow(shape, strength = 0.6f)
+            .then(if (boundary == null) Modifier else Modifier.nestedScroll(boundary)),
+        shape = shape, colors = CardDefaults.cardColors(containerColor = colors.surfaceVariant.copy(alpha = 0.42f))
     ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                Modifier.fillMaxWidth().then(if (entries.isEmpty()) Modifier else Modifier.heightIn(min = 48.dp)
-                    .clickable(role = Role.Button, onClickLabel = if (expanded) "收起相关账目" else "展开相关账目") {
-                        expanded = !expanded
-                    }),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(evidence.label, fontWeight = FontWeight.SemiBold)
-                    Text(evidence.scope, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (evidence.summary.isNotBlank()) Text(evidence.summary, style = MaterialTheme.typography.bodyMedium)
-                    if (entries.isNotEmpty()) Text("相关账目 · ${evidence.matchedCount} 笔", style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (entries.isNotEmpty()) Icon(
-                    if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = null
-                )
-            }
-            if (expanded && entries.isNotEmpty()) {
-                val ranked = evidence.order != AssistantQueryOrder.RECENT
-                val dates = remember(entries) {
-                    val format = SimpleDateFormat("yyyy年M月d日", Locale.CHINA)
-                    entries.associate { it.id to format.format(Date(it.timestamp)) }
-                }
-                val groups = remember(entries, dates, ranked) {
-                    if (ranked) mapOf("" to entries) else entries.groupBy { dates.getValue(it.id) }
-                }
-                groups.forEach { (day, dayEntries) ->
-                    if (day.isNotBlank()) Text(day, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    dayEntries.forEach { entry ->
-                        Row(
-                            Modifier.fillMaxWidth().padding(start = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(entry.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                val detail = listOfNotNull(
-                                    dates[entry.id].takeIf { ranked },
-                                    markerLabelOf(entry)?.takeIf { it.isNotBlank() },
-                                    entry.placeName?.takeIf { it.isNotBlank() },
-                                    listOfNotNull(entry.routeOrigin, entry.routeDestination)
-                                        .filter(String::isNotBlank).joinToString(" → ").takeIf(String::isNotBlank)
-                                ).joinToString(" · ")
-                                if (detail.isNotBlank()) {
-                                    Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                            Text(
-                                (if (entry.type == EntryType.INCOME) "+" else "-") + "¥${formatMoney(entry.amountCents)}",
-                                fontWeight = FontWeight.Medium,
-                                color = if (entry.type == EntryType.INCOME) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
-                            )
+        Column(Modifier.fillMaxWidth().then(dragRows).padding(horizontal = 16.dp).padding(top = 14.dp)) {
+            Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(summary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
+            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().height(height * minOf(entries.size, AssistantBillViewportRows)),
+            state = list,
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            userScrollEnabled = boundary != null
+        ) {
+            items(entries, key = { it.id }) { entry ->
+                val income = entry.type == EntryType.INCOME
+                Row(Modifier.fillMaxWidth().height(height), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(entry.title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val detail = remember(entry) {
+                            listOfNotNull(date.format(Date(entry.timestamp)), markerLabelOf(entry)?.takeIf(String::isNotBlank),
+                                entry.placeName?.takeIf { it.isNotBlank() && it != entry.title }).distinct().joinToString(" · ")
                         }
+                        Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                }
-                if (entries.size < evidence.matchedCount) {
-                    Text("显示 ${entries.size} 笔，共 ${evidence.matchedCount} 笔。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text((if (income) "+¥" else "−¥") + formatMoney(entry.amountCents), maxLines = 1,
+                        fontWeight = FontWeight.SemiBold, color = if (income) colors.tertiary else colors.onSurface)
                 }
             }
         }
+        Spacer(Modifier.fillMaxWidth().height(6.dp).then(dragRows))
     }
 }
-
 private val AssistantControlGap = 8.dp
 private val AssistantControlHeight = 56.dp
 private val ProviderTransitionEasing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
@@ -205,9 +185,8 @@ private fun AssistantProviderSelector(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AssistantSettingsScreen(onBack: () -> Unit) {
+internal fun AssistantSettingsScreen(onFillExample: ((String) -> Unit)? = null, onBack: () -> Unit) {
     val assistant: LedgerAssistantViewModel = viewModel()
     val focus = LocalFocusManager.current
     val snackbar = remember { SnackbarHostState() }
@@ -216,6 +195,8 @@ internal fun AssistantSettingsScreen(onBack: () -> Unit) {
     var provider by rememberSaveable { mutableStateOf(AssistantProvider.DEEPSEEK) }
     var choosingSavedModel by rememberSaveable { mutableStateOf(false) }
     var choosingThinking by rememberSaveable { mutableStateOf(false) }
+    var choosingPermission by rememberSaveable { mutableStateOf(false) }
+    var showingExamples by rememberSaveable { mutableStateOf(false) }
     var deletionCandidate by rememberSaveable { mutableStateOf<String?>(null) }
     val initialProfileRevision = remember { assistant.profileRevision }
     val profiles = assistant.modelProfiles
@@ -251,7 +232,7 @@ internal fun AssistantSettingsScreen(onBack: () -> Unit) {
         }) { topInset ->
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = ledgerPagePadding(top = topInset, bottom = 24.dp),
+                contentPadding = ledgerPagePadding(top = topInset, bottom = if (onFillExample == null) 120.dp else 24.dp),
                 verticalArrangement = Arrangement.spacedBy(SettingsGroupGap)
             ) {
                 if (!assistant.modelSettingsReady) {
@@ -304,13 +285,25 @@ internal fun AssistantSettingsScreen(onBack: () -> Unit) {
                             }
                         }
                     }
-                    item(key = "privacy") {
-                        Text(
-                            "账目在手机上筛选。所选模型会收到问题和查询汇总，必要时还会收到少量匹配的店铺或商品名称。",
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                }
+                if (assistant.modelSettingsReady && (!adding || profiles.isEmpty())) {
+                    item(key = "operation-permission") {
+                        SettingsCard {
+                            SettingsRowContent(
+                                icon = Icons.Outlined.Shield,
+                                title = "账本操作权限",
+                                subtitle = assistant.operationPermission.label,
+                                onClick = {
+                                    focus.clearFocus()
+                                    choosingPermission = true
+                                }
+                            )
+                            SettingsDivider()
+                            SettingsRow(Icons.Outlined.ChatBubbleOutline, "对话示例") {
+                                focus.clearFocus()
+                                showingExamples = true
+                            }
+                        }
                     }
                 }
             }
@@ -318,6 +311,23 @@ internal fun AssistantSettingsScreen(onBack: () -> Unit) {
         SnackbarHost(
             hostState = snackbar,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+        )
+    }
+    if (showingExamples) {
+        AssistantExamples(
+            readOnly = assistant.operationPermission == AssistantPermission.READ_ONLY,
+            onDismiss = { showingExamples = false },
+            onFillExample = onFillExample
+        )
+    }
+    if (choosingPermission && assistant.modelSettingsReady) {
+        AssistantPermissionSheet(
+            selected = assistant.operationPermission,
+            onDismiss = { choosingPermission = false },
+            onSelect = {
+                assistant.setOperationPermission(it)
+                choosingPermission = false
+            }
         )
     }
     if (choosingSavedModel && profiles.isNotEmpty()) {
@@ -368,6 +378,118 @@ internal fun AssistantSettingsScreen(onBack: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { deletionCandidate = null }) { Text("取消") } }
         )
+    }
+}
+
+@Composable
+private fun AssistantExamples(
+    readOnly: Boolean,
+    onDismiss: () -> Unit,
+    onFillExample: ((String) -> Unit)?
+) {
+    val examples = remember(readOnly) {
+        buildList {
+            if (!readOnly) {
+                add("记收支" to "今天早餐8元，午餐15元，收入工资5000元")
+                add("更正名称" to "把早餐8元改成咖啡8元")
+                add("接着修改" to "把第二笔金额改成16元")
+                add("更正金额" to "把昨天午饭的金额改成18元")
+                add("修改分类" to "把昨天的拿铁标签改成咖啡")
+                add("批量调整" to "把这个月的奶茶全部归入饮品")
+                add("追加标签" to "给这笔消费再加一个早餐标签")
+                add("修改日期" to "这笔应该记在昨天")
+                add("关联地点" to "把昨天的午饭地点改成食堂")
+                add("每日备注" to "今天和朋友聚餐，记录一下")
+                add("设置预算" to "把下个月预算调整为2000元")
+                add("核对重复" to "删除昨天重复记的消费")
+            }
+            add("查账" to "本月在哪些店吃过饭？")
+            add("消费分析" to "这个月哪类小额消费最频繁？最大一笔占了多少？")
+            add("分析" to "这个月比上月同期多花在哪里？")
+        }
+    }
+    GlassAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("对话示例") },
+        text = {
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    val hint = if (onFillExample == null) "长按示例可以复制。" else "点选示例填入聊天框，编辑后再发送。"
+                    val scope = if (readOnly) "当前权限为「仅查询」。" else "「这笔」指上次查询或操作的账目。"
+                    Text(hint + scope, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                items(examples, key = { it.first }) { (label, example) ->
+                    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        val select = if (onFillExample == null) Modifier else Modifier.clickable(
+                            role = Role.Button, onClickLabel = "填入聊天框"
+                        ) {
+                            onDismiss()
+                            onFillExample(example)
+                        }
+                        Column(Modifier.fillMaxWidth().then(select).padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            if (onFillExample == null) {
+                                SelectionContainer { Text(example, style = MaterialTheme.typography.bodyMedium) }
+                            } else Text(example, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } }
+    )
+}
+
+private val AssistantPermission.label: String
+    get() = when (this) {
+        AssistantPermission.READ_ONLY -> "仅查询"
+        AssistantPermission.CONFIRM -> "确认后执行"
+        AssistantPermission.DIRECT -> "允许直接执行"
+    }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AssistantPermissionSheet(
+    selected: AssistantPermission,
+    onDismiss: () -> Unit,
+    onSelect: (AssistantPermission) -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp)
+        ) {
+            item {
+                Text("账本操作权限", Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold)
+            }
+            items(AssistantPermission.entries) { option ->
+                val active = option == selected
+                val description = when (option) {
+                    AssistantPermission.READ_ONLY -> "小橘可以查账和分析收支，不会改动账本。"
+                    AssistantPermission.CONFIRM -> "每次先预览改动，你确认后小橘才会保存。"
+                    AssistantPermission.DIRECT -> "只有明确指定新标签且只匹配到一笔账时，小橘才会直接改标签。其他操作仍需确认。"
+                }
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().selectable(active, role = Role.RadioButton) { onSelect(option) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(option.label, fontWeight = FontWeight.SemiBold)
+                            Text(description, style = MaterialTheme.typography.bodySmall,
+                                color = LocalContentColor.current.copy(alpha = 0.8f))
+                        }
+                        RadioButton(selected = active, onClick = null)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -509,22 +631,16 @@ private fun AssistantModelSetup(
                     SettingsRowContent(
                         icon = Icons.Outlined.Search,
                         title = "识别服务端模型",
-                        modifier = Modifier.alpha(if (canConnect) 1f else 0.48f),
                         enabled = canConnect,
                         onClick = { assistant.discoverModels(draft) }
                     )
-                    SettingsDivider()
-                    val canTest = canConnect && draft.model.isNotBlank() && draft.model.none(Char::isISOControl)
-                    SettingsRowContent(
-                        icon = Icons.Outlined.Bolt,
-                        title = "测试工具调用并保存",
-                        subtitle = "验证工具调用和结果回传，测试时不会发送账目。",
-                        modifier = Modifier.alpha(if (canTest) 1f else 0.48f),
-                        enabled = canTest,
-                        onClick = { assistant.testAndSaveModel(draft) },
-                        trailing = {}
-                    )
                 }
+                Button(
+                    onClick = { assistant.saveModel(draft) },
+                    enabled = canConnect && draft.model.isNotBlank() && draft.model.none(Char::isISOControl),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = LedgerControlShape
+                ) { Text("保存") }
                 if (active && assistant.settingsBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
             if (active && showModels && options.isNotEmpty()) {

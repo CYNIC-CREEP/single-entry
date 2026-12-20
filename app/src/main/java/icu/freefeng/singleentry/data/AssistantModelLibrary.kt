@@ -22,7 +22,10 @@ internal fun AssistantConfig.withThinking(value: AssistantThinking): AssistantCo
 
 internal fun AssistantConfig.putThinking(payload: JSONObject, mode: AssistantResponseMode) {
     val options = thinkingOptions()
-    val supported = if (mode == AssistantResponseMode.PLAN || mode == AssistantResponseMode.TAG) AssistantThinking.OFF else thinking
+    val supported = when (mode) {
+        AssistantResponseMode.PLAN, AssistantResponseMode.TAG, AssistantResponseMode.PDF_ANALYSIS -> AssistantThinking.OFF
+        else -> thinking
+    }
     if (supported !in options || supported == AssistantThinking.DEFAULT) return
     val enabled = supported != AssistantThinking.OFF
     payload.put("thinking", JSONObject().put("type", if (enabled) "enabled" else "disabled"))
@@ -37,6 +40,8 @@ internal fun AssistantConfig.putThinking(payload: JSONObject, mode: AssistantRes
 internal fun AssistantConfig.completionTokenLimit(mode: AssistantResponseMode): Int = when {
     mode == AssistantResponseMode.PLAN -> 2_200
     mode == AssistantResponseMode.TAG -> 128
+    // Some compatible services count hidden reasoning against the completion limit.
+    mode == AssistantResponseMode.PDF_ANALYSIS -> if (thinkingOptions().size == 1) 3_200 else 1_200
     thinking == AssistantThinking.OFF || thinkingOptions().size == 1 -> 1_600
     thinking == AssistantThinking.MAX -> 16_384
     else -> 8_192
@@ -75,7 +80,7 @@ internal class AssistantModelLibrary(
     fun remove(id: String): AssistantModelLibrary =
         AssistantModelLibrary(models.filterNot { it.id == id }, selectedId.takeUnless { it == id })
 
-    fun saveTested(
+    fun save(
         input: AssistantConfig,
         reportedName: String? = null,
         newId: () -> String = { UUID.randomUUID().toString() }

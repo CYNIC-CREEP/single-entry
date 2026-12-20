@@ -39,6 +39,24 @@ internal fun isAssistantMerchantDiningQuestion(question: String): Boolean =
 /** A query-scoped view of saved places and the existing offline place catalogue. */
 internal class AssistantMerchantIndex(places: List<Place>) {
     private val savedIds = places.filter { it.id > 0 }.associateBy { it.id }
+    // Resolve user-defined restaurant aliases once per query. Never expand the whole catalogue per row.
+    private val restaurantAliases by lazy {
+        buildMap {
+            for (place in places) {
+                if (place.kind != PlaceKind.RESTAURANT || place.aliases.isEmpty()) continue
+                val terms = listOf(place.name) + place.aliases
+                for (term in terms) {
+                    val key = normalizePlaceNameForComparison(term)
+                    if (key.length >= 2 && key !in genericMealNames) put(key, terms)
+                }
+            }
+        }
+    }
+
+    internal fun restaurantNamesFor(receipt: String): List<String> =
+        if (restaurantAliases.isEmpty()) emptyList()
+        else restaurantAliases[normalizePlaceNameForComparison(receipt)].orEmpty()
+
     private val names by lazy {
         val knownNames = (places.map { Triple(it.name, it.kind, it.aliases) } +
             PlaceCatalog.entries.map { Triple(it.name, it.kind, emptyList()) })

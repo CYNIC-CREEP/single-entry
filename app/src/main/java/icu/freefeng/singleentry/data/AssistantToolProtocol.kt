@@ -12,7 +12,10 @@ internal data class AssistantNativeTurn(
     val text: String,
 )
 
-internal class AssistantToolProtocolException(val unsupported: Boolean = false) : Exception(
+internal class AssistantToolProtocolException(
+    val unsupported: Boolean = false,
+    val textToolCall: Boolean = false,
+) : Exception(
     if (unsupported) "当前模型或接口不支持工具调用" else "模型没有返回完整的工具调用或回复"
 )
 
@@ -24,14 +27,119 @@ private const val MAX_TOOL_ANSWER_CHARS = 24_000
 private const val MAX_REASONING_CHARS = 256_000
 private val toolNamePattern = Regex("[A-Za-z0-9_-]{1,64}")
 
-internal fun parseAssistantNativeTurn(body: String): AssistantNativeTurn {
+internal const val ASSISTANT_REPLY_PREFIX = "【答复】"
+private val hiddenBlocks = listOf("think", "thinking", "reasoning", "analysis", "tool_call", "tool_calls", "function_call")
+    .associate { "<$it>" to "</$it>" }
+
+/** Some gateways forward the model's tool markup as content. Never interpret it as a call. */
+internal fun containsAssistantDsml(text: String): Boolean =
+    text.indices.any { text.dsmlAt(it, complete = true) == true }
+
+// null means the next SSE fragment is needed to distinguish a tag from ordinary punctuation.
+private fun String.dsmlAt(offset: Int, complete: Boolean): Boolean? {
+    if (this[offset] != '<' && this[offset] != '＜') return false
+    var bar = false
+    var matched = 0
+    for (i in offset + 1 until length) {
+        val ch = this[i]
+        when {
+            ch.isWhitespace() || ch == '\u200B' -> continue
+            matched == 0 && !bar && ch in "/／" -> continue
+            matched == 0 && ch in "|｜∣│" -> bar = true
+            ch.equals("DSML"[matched], ignoreCase = true) -> if (++matched == 4) return true
+            else -> return false
+        }
+    }
+    return if (complete) bar else null
+}
+
+/**
+ * A tool-capable turn may start with a preamble and issue calls much later. Only opt in to
+ * early delivery when the model explicitly begins its answer. Unmarked text is still accepted
+ * once the full turn is checked. Some gateways put reasoning in content instead of a side field.
+ */
+internal class AssistantReplyText(private val requirePrefix: Boolean = false) {
+    private var pending = ""
+    private var closing: String? = null
+    private var started = false
+    private var marked = false
+    private var buffered = false
+
+    fun consume(part: String, complete: Boolean = false): String {
+        if (buffered) return ""
+        val text = pending + part
+        pending = ""
+        val visible = StringBuilder()
+        var offset = 0
+        while (offset < text.length) {
+            val end = closing
+            if (end != null) {
+                val at = text.indexOf(end, offset, ignoreCase = true)
+                if (at < 0) {
+                    // Retain at most a partial closing tag, never the entire reasoning block.
+                    pending = text.substring(maxOf(offset, text.length - end.length + 1))
+                    break
+                }
+                closing = null
+                offset = at + end.length
+                continue
+            }
+            if (!started && text[offset].isWhitespace()) {
+                offset++
+                continue
+            }
+            if (text[offset] == '<' || text[offset] == '＜') {
+                when (text.dsmlAt(offset, complete)) {
+                    true -> throw AssistantToolProtocolException(textToolCall = true)
+                    null -> {
+                        pending = text.substring(offset)
+                        break
+                    }
+                    false -> Unit
+                }
+                val opening = hiddenBlocks.keys.firstOrNull { text.startsWith(it, offset, ignoreCase = true) }
+                if (opening != null) {
+                    closing = hiddenBlocks.getValue(opening)
+                    offset += opening.length
+                    continue
+                }
+                if (!complete && hiddenBlocks.keys.any { it.length > text.length - offset &&
+                        it.startsWith(text.substring(offset), ignoreCase = true) }) {
+                    pending = text.substring(offset)
+                    break
+                }
+            }
+            if (!started && !marked) {
+                if (text.startsWith(ASSISTANT_REPLY_PREFIX, offset)) {
+                    marked = true
+                    offset += ASSISTANT_REPLY_PREFIX.length
+                    continue
+                }
+                if (!complete && text.length - offset < ASSISTANT_REPLY_PREFIX.length &&
+                    ASSISTANT_REPLY_PREFIX.startsWith(text.substring(offset))) {
+                    pending = text.substring(offset)
+                    break
+                }
+                if (requirePrefix) {
+                    buffered = true
+                    break
+                }
+            }
+            started = true
+            visible.append(text[offset++])
+        }
+        return visible.toString()
+    }
+}
+
+internal fun parseAssistantNativeTurn(body: String, streaming: Boolean = false): AssistantNativeTurn {
     val json = try {
         JSONObject(body)
     } catch (_: JSONException) {
         throw AssistantToolProtocolException()
     }
     if (!json.isNull("error")) {
-        val failure = assistantToolCapabilityFailure(body, streaming = false)
+        val failure = assistantToolCapabilityFailure(body, streaming)
         throw failure ?: AssistantToolProtocolException()
     }
     val choice = json.optJSONArray("choices")?.optJSONObject(0) ?: throw AssistantToolProtocolException()
@@ -82,13 +190,17 @@ private fun nativeTurn(
             !toolNamePattern.matches(call.name) || call.arguments.length > MAX_ARGUMENT_CHARS
         ) throw AssistantToolProtocolException()
     }
+    // Reject a mixed envelope before a real call can be executed or a bogus message replayed.
+    if (calls.isNotEmpty() && content != null && containsAssistantDsml(content)) {
+        throw AssistantToolProtocolException(textToolCall = true)
+    }
+    val text = if (calls.isEmpty()) AssistantReplyText().consume(content.orEmpty(), complete = true).trim() else ""
     if (finishReason == "tool_calls" && calls.isEmpty() || finishReason == "length" && calls.isNotEmpty()) {
         throw AssistantToolProtocolException()
     }
-    val text = content.orEmpty().trim()
     if (calls.isEmpty() && text.isEmpty()) throw AssistantToolProtocolException()
 
-    val message = JSONObject().put("role", "assistant").put("content", content.orEmpty())
+    val message = JSONObject().put("role", "assistant").put("content", if (calls.isEmpty()) text else content.orEmpty())
     if (reasoning != null) message.put("reasoning_content", reasoning)
     if (calls.isNotEmpty()) {
         message.put("tool_calls", JSONArray(calls.map { call ->
@@ -123,6 +235,7 @@ internal class AssistantNativeChunks {
         choice.protocolString("finish_reason")?.let { finishReason = it }
         if (!allowCalls && finishReason == "tool_calls") throw AssistantToolProtocolException()
         val delta = choice.optJSONObject("delta") ?: return null
+        if (delta.protocolString("role")?.let { it.isNotEmpty() && it != "assistant" } == true) throw AssistantToolProtocolException()
         if (!delta.isNull("function_call")) throw AssistantToolProtocolException(unsupported = true)
         val text = delta.protocolString("content")
         content.appendLimited(text, MAX_TOOL_ANSWER_CHARS)
@@ -130,7 +243,7 @@ internal class AssistantNativeChunks {
             hasReasoning = true
             reasoning.appendLimited(it, MAX_REASONING_CHARS)
         }
-        val parts = delta.protocolArray("tool_calls") ?: return text
+        val parts = delta.protocolArray("tool_calls") ?: return text.takeIf { calls.isEmpty() && finishReason != "tool_calls" }
         if (parts.length() > MAX_CALLS || !allowCalls && parts.length() > 0) throw AssistantToolProtocolException()
         for (partIndex in 0 until parts.length()) {
             val part = parts.optJSONObject(partIndex) ?: throw AssistantToolProtocolException()
@@ -145,7 +258,7 @@ internal class AssistantNativeChunks {
                 call.arguments.appendLimited(function.protocolString("arguments"), MAX_ARGUMENT_CHARS)
             }
         }
-        return text
+        return text.takeIf { calls.isEmpty() && finishReason != "tool_calls" }
     }
 
     fun complete(done: Boolean): AssistantNativeTurn {
@@ -184,9 +297,11 @@ internal fun assistantToolCapabilityFailure(body: String, streaming: Boolean): E
             "unknown" in diagnostic || "unrecognized" in diagnostic || "not allowed" in diagnostic
         ) return AssistantToolChoiceUnsupported()
     }
-    if (!capabilityFailureTerms.containsMatchIn(diagnostic)) return null
-    if (streaming && ("stream" in diagnostic || "流式" in diagnostic)) {
+    val unsupported = capabilityFailureTerms.containsMatchIn(diagnostic)
+    if (streaming && ("stream" in diagnostic || "流式" in diagnostic) &&
+        (unsupported || "must be false" in diagnostic || "disabled" in diagnostic || "不允许流式" in diagnostic)) {
         return AssistantStreamException(unsupported = true)
     }
+    if (!unsupported) return null
     return if (toolCapabilityTerms.containsMatchIn(diagnostic)) AssistantToolProtocolException(unsupported = true) else null
 }

@@ -16,7 +16,9 @@ internal data class AssistantLedgerEvidence(
     val summary: String,
     val entries: List<LedgerEntry>,
     val matchedCount: Int,
-    val order: AssistantQueryOrder = AssistantQueryOrder.RECENT
+    val order: AssistantQueryOrder = AssistantQueryOrder.RECENT,
+    // Only in memory for a follow-up edit. Chat history and model replies retain their own limits.
+    val allMatches: List<LedgerEntry> = entries
 )
 
 internal data class AssistantToolResult(
@@ -46,7 +48,14 @@ private data class AssistantDatedEntry(val entry: LedgerEntry, val date: LocalDa
             AssistantFilterKind.TITLE -> value in title
             AssistantFilterKind.PLACE -> value in place
             AssistantFilterKind.PLACE_KIND -> entry.type == EntryType.EXPENSE && merchants.kind(entry, entry.category, tags)?.value == value
-            AssistantFilterKind.MERCHANT -> entry.type == EntryType.EXPENSE && merchants.matches(entry, value)
+            AssistantFilterKind.MERCHANT -> entry.type == EntryType.EXPENSE && (
+                assistantFastFoodBrand(value)?.let { matchesAssistantFastFoodBrand(entry, it, merchants) }
+                    ?: merchants.matches(entry, value)
+            )
+            AssistantFilterKind.FAST_FOOD -> when (value) {
+                "快餐", "汉堡" -> isAssistantFastFood(entry, value == "汉堡", merchants)
+                else -> false
+            }
             AssistantFilterKind.NOTE -> value in note
             AssistantFilterKind.ORIGIN -> value in origin
             AssistantFilterKind.DESTINATION -> value in destination
@@ -88,7 +97,7 @@ private val weekLabels = listOf("一", "二", "三", "四", "五", "六", "日")
 private fun AssistantQueryScope.filterDescription(): String = buildString {
     append(flow.label)
     fun AssistantQueryFilter.description() = when (kind) {
-        AssistantFilterKind.DINING, AssistantFilterKind.PLACE_KIND -> label
+        AssistantFilterKind.DINING, AssistantFilterKind.PLACE_KIND, AssistantFilterKind.FAST_FOOD -> label
         else -> "${kind.label}「$label」"
     }
     if (include.isNotEmpty()) append(" · " + include.joinToString(if (matchAll) "且" else "或") { it.description() })
@@ -150,9 +159,13 @@ internal fun runAssistantLedgerTool(
     val nameFacts = JSONArray()
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
     val scopeTotals = mutableListOf<JSONObject>()
+    val spending = mutableListOf<AssistantSpendingInsights>()
     val sentences = mutableListOf<String>()
     val modelSentences = mutableListOf<String>()
     val evidence = scopes.mapIndexed { index, scope ->
+        // An extra OR condition from the model must not add an excluded restaurant back.
+        val mixedFastFood = !scope.matchAll && scope.include.size > 1 &&
+            scope.include.any { it.kind == AssistantFilterKind.FAST_FOOD }
         val matching = rows.filter { row ->
             val typeMatches = when (scope.flow) {
                 AssistantQueryFlow.EXPENSE -> row.entry.type == EntryType.EXPENSE
@@ -162,6 +175,7 @@ internal fun runAssistantLedgerTool(
             typeMatches && (scope.start == null || row.date >= scope.start) && row.date <= scope.end &&
                 (scope.weekdays.isEmpty() || row.date.dayOfWeek in scope.weekdays) &&
                 (scope.include.isEmpty() || if (scope.matchAll) scope.include.all(row::matches) else scope.include.any(row::matches)) &&
+                (!mixedFastFood || !isAssistantFastFoodExcluded(row.entry, merchants)) &&
                 scope.exclude.none(row::matches) &&
                 (!scope.merchantDiningOnly || merchants.isDiningExpense(row.entry, row.tags))
         }
@@ -170,6 +184,16 @@ internal fun runAssistantLedgerTool(
         val calendarDays = (ChronoUnit.DAYS.between(statsStart, scope.end) + 1).coerceAtLeast(1)
         val filterDescription = scope.filterDescription()
         val totals = matching.totals()
+        if (scope.flow != AssistantQueryFlow.INCOME) {
+            val insights = AssistantSpendingInsights()
+            matching.forEach { row ->
+                if (row.entry.type == EntryType.EXPENSE) {
+                    insights.add(row.date, row.entry.amountCents, row.tags.firstOrNull())
+                }
+            }
+            totals.put("消费洞察", insights.summary())
+            spending += insights
+        }
         scopeTotals += totals
         sentences += totals.totalsSentence(scope, label, filterDescription)
         val summary = if (matching.isEmpty()) "没有符合条件的已记账目" else {
@@ -224,7 +248,8 @@ internal fun runAssistantLedgerTool(
             AssistantQueryOrder.LARGEST -> " · 金额从高到低"
             AssistantQueryOrder.SMALLEST -> " · 金额从低到高"
         }
-        AssistantLedgerEvidence(label, filterDescription, summary + orderText, selected.map { it.entry }, matching.size, scope.order)
+        AssistantLedgerEvidence(label, filterDescription, summary + orderText, selected.map { it.entry }, matching.size,
+            scope.order, matching.map { it.entry })
     }
     val comparisons = JSONArray()
     scopes.indices.forEach { left ->
@@ -234,6 +259,9 @@ internal fun runAssistantLedgerTool(
             listOf("支出", "收入", "结余").forEach { field ->
                 val amount = scopeTotals[left].getString(field).toBigDecimal() - scopeTotals[right].getString(field).toBigDecimal()
                 difference.put("${field}差额", amount.toPlainString())
+            }
+            if (scopes.size == 2 && spending.size == 2 && scopes[left].comparableSpending(scopes[right])) {
+                difference.put("支出变动", spending.first().difference(spending.last()))
             }
             comparisons.put(difference)
         }
@@ -254,6 +282,12 @@ internal fun runAssistantLedgerTool(
         nameFacts,
     )
 }
+
+/** Changing filters or overlapping periods cannot isolate a change in spending over time. */
+private fun AssistantQueryScope.comparableSpending(other: AssistantQueryScope): Boolean =
+    (start?.isAfter(other.end) == true || other.start?.isAfter(end) == true) &&
+        include == other.include && exclude == other.exclude && matchAll == other.matchAll &&
+        weekdays == other.weekdays && merchantDiningOnly == other.merchantDiningOnly
 
 private fun AssistantQueryScope.permitsNameSummary(intent: AssistantLedgerNameIntent, today: LocalDate): Boolean =
     start != null || end < today || include.isNotEmpty() ||

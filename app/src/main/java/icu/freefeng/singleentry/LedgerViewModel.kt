@@ -10,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import icu.freefeng.singleentry.data.AppPreferences
 import icu.freefeng.singleentry.data.AssistantAppAction
+import icu.freefeng.singleentry.data.AssistantSettingsStore
 import icu.freefeng.singleentry.data.BillImportManager
 import icu.freefeng.singleentry.data.BillImportPreview
 import icu.freefeng.singleentry.data.ClipboardExpenseParser
@@ -25,11 +26,14 @@ import icu.freefeng.singleentry.data.EntryClassifier
 import icu.freefeng.singleentry.data.EntryRuleMemory
 import icu.freefeng.singleentry.data.EntryType
 import icu.freefeng.singleentry.data.tagRecognitionChangeDetail
-import icu.freefeng.singleentry.data.ExcelBillManager
+import icu.freefeng.singleentry.data.BillExportFormat
+import icu.freefeng.singleentry.data.BillExportSnapshot
+import icu.freefeng.singleentry.data.writeBillExport
+import icu.freefeng.singleentry.data.preparePdfAnalysis
+import icu.freefeng.singleentry.data.PdfAnalysisResult
 import icu.freefeng.singleentry.data.ExportedDocument
 import icu.freefeng.singleentry.data.LedgerDatabase
 import icu.freefeng.singleentry.data.LedgerEntry
-import icu.freefeng.singleentry.data.MarkdownBillManager
 import icu.freefeng.singleentry.data.Place
 import icu.freefeng.singleentry.data.PlaceCatalog
 import icu.freefeng.singleentry.data.PlaceCloudCatalogManager
@@ -37,12 +41,10 @@ import icu.freefeng.singleentry.data.CatalogPlace
 import icu.freefeng.singleentry.data.PlaceKind
 import icu.freefeng.singleentry.data.PlaceRecognizer
 import icu.freefeng.singleentry.data.PlaceRecognitionProposal
-import icu.freefeng.singleentry.data.PdfReportGenerator
 import icu.freefeng.singleentry.data.PreferencesStore
 import icu.freefeng.singleentry.data.RecycleBinEntry
 import icu.freefeng.singleentry.data.SharedBillManager
 import icu.freefeng.singleentry.data.SharedBillRecord
-import icu.freefeng.singleentry.data.TextBillManager
 import icu.freefeng.singleentry.data.ProblemIssueDraft
 import icu.freefeng.singleentry.data.TagCorrectionJournal
 import icu.freefeng.singleentry.data.TagCorrectionRecord
@@ -82,6 +84,7 @@ sealed interface UpdateState {
 sealed interface DataTransferState {
     data object Idle : DataTransferState
     data class Working(val message: String) : DataTransferState
+    class AnalysisFailed(val message: String, val exportWithoutAnalysis: () -> Unit) : DataTransferState
     data class Success(
         val message: String,
         val document: ExportedDocument? = null,
@@ -140,9 +143,20 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
     private val database = LedgerDatabase(application)
     private val preferencesStore = PreferencesStore(application)
     private val entryRuleMemory = EntryRuleMemory(application)
+    internal val assistantRules get() = entryRuleMemory
     private val tagCorrectionJournal = TagCorrectionJournal(application)
 
     private val ledgerReads = LedgerReadGuard()
+    internal val assistantBookkeeper = AssistantBookkeeper(
+        viewModelScope, database, entryRuleMemory, AssistantSettingsStore(application), { preferences }, ::updatePreferences
+    ) {
+        ledgerReads.changed()
+        val snapshot = ledgerReads.readLatest {
+            withContext(Dispatchers.IO) { database.allEntries() to database.allRecycleBinEntries() }
+        }
+        entries = snapshot.first
+        recycleBinEntries = snapshot.second
+    }
     private fun refreshEntries() {
         ledgerReads.changed()
         entries = database.allEntries()
@@ -349,8 +363,8 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                 EntryType.EXPENSE -> classifyNewExpense(uniqueEntry, places, preferences.multiTagSelectionEnabled)
                 EntryType.INCOME -> uniqueEntry.copy(
                     category = "income",
-                    incomeSource = uniqueEntry.incomeSource
-                        ?: entryRuleMemory.incomeSource(uniqueEntry.title)
+                    incomeSource = entryRuleMemory.incomeSource(uniqueEntry.title)
+                        ?: uniqueEntry.incomeSource
                         ?: EntryClassifier.classifyIncome(uniqueEntry.title)
                 )
                 EntryType.NOTE -> uniqueEntry.copy(amountCents = 0, category = "note", incomeSource = null, placeId = null, placeName = null)
@@ -366,8 +380,14 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                 place.id == uniqueEntry.placeId ||
                     (!uniqueEntry.placeName.isNullOrBlank() && place.name == uniqueEntry.placeName)
             }?.kind
-            val categories = recognizedExpenseTags(uniqueEntry, preferences.multiTagSelectionEnabled,
-                entryRuleMemory.multiExpenseCategories(uniqueEntry.title), selectedKind)
+            val explicit = entryRuleMemory.exactExpenseTags(uniqueEntry.title)
+            val categories = when {
+                explicit.isEmpty() -> recognizedExpenseTags(uniqueEntry, preferences.multiTagSelectionEnabled,
+                    entryRuleMemory.multiExpenseCategories(uniqueEntry.title), selectedKind)
+                uniqueEntry.title == previous.title -> previous.multiLevelCategories
+                preferences.multiTagSelectionEnabled -> explicit
+                else -> explicit.take(1)
+            }
             uniqueEntry.withExpenseTags(categories)
         } else uniqueEntry
         val savedId = database.saveEntry(classified)
@@ -385,7 +405,10 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         val selectedKind = recognizedPlace?.kind ?: availablePlaces.firstOrNull { place ->
             place.id == entry.placeId || (!entry.placeName.isNullOrBlank() && place.name == entry.placeName)
         }?.kind
-        val categories = recognizedExpenseTags(entry, allowMultiple, entryRuleMemory.multiExpenseCategories(entry.title), selectedKind)
+        val explicit = entryRuleMemory.exactExpenseTags(entry.title)
+        val categories = if (explicit.isNotEmpty()) {
+            if (allowMultiple) explicit else explicit.take(1)
+        } else recognizedExpenseTags(entry, allowMultiple, entryRuleMemory.multiExpenseCategories(entry.title), selectedKind)
         return entry.withExpenseTags(categories).copy(
             placeId = recognizedPlace?.id ?: entry.placeId,
             placeName = recognizedPlace?.name ?: entry.placeName,
@@ -966,6 +989,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }.fold(
                 onSuccess = { backup ->
+                    assistantBookkeeper.reset()
                     refreshEntries()
                     places = database.allPlaces()
                     recycleBinEntries = database.allRecycleBinEntries()
@@ -1046,72 +1070,48 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         billImportState = BillImportState.Idle
     }
 
-    fun exportPdf(context: Context, month: String) {
+    fun exportBill(context: Context, snapshot: BillExportSnapshot, format: BillExportFormat) {
         if (dataTransferState is DataTransferState.Working) return
-        dataTransferState = DataTransferState.Working("正在排版 PDF…")
-        val entrySnapshot = entries
+        val analyze = format == BillExportFormat.PDF && snapshot.options.run { aiAnalysis && includeSummary }
+        dataTransferState = DataTransferState.Working(if (analyze) "小橘正在分析账单…" else "正在导出 ${format.label}…")
         val preferenceSnapshot = preferences
+        val app = context.applicationContext
         viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    PdfReportGenerator.writeReport(context, entrySnapshot, preferenceSnapshot, month)
+            try {
+                val report = if (analyze) withContext(Dispatchers.IO) {
+                    preparePdfAnalysis(snapshot) { AssistantSettingsStore(app).loadModels().library.active }
+                } else null
+                if (report is PdfAnalysisResult.Failed) {
+                    // Do not save a plain file under the guise of an AI export. The choice is one-shot.
+                    lateinit var failure: DataTransferState.AnalysisFailed
+                    failure = DataTransferState.AnalysisFailed(report.reason) {
+                        if (dataTransferState === failure) {
+                            val plain = snapshot.copy(options = snapshot.options.copy(aiAnalysis = false), aiText = null)
+                            exportBill(app, plain, format)
+                        }
+                    }
+                    dataTransferState = failure
+                    return@launch
                 }
-            }.fold(
-                onSuccess = { dataTransferState = DataTransferState.Success("财务报告已保存到\n${it.displayPath}", it) },
-                onFailure = { dataTransferState = DataTransferState.Error(it.message ?: "PDF 导出失败") }
-            )
-        }
-    }
-
-    fun exportMarkdown(context: Context, month: String) {
-        if (dataTransferState is DataTransferState.Working) return
-        dataTransferState = DataTransferState.Working("正在整理 Markdown…")
-        val snapshot = entries
-        viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { MarkdownBillManager.writeMonth(context, snapshot, month) } }
-                .fold(
-                    onSuccess = { dataTransferState = DataTransferState.Success("Markdown 账单已保存到\n${it.displayPath}", it) },
-                    onFailure = { dataTransferState = DataTransferState.Error(it.message ?: "Markdown 导出失败") }
-                )
-        }
-    }
-
-    fun exportText(context: Context, month: String) {
-        if (dataTransferState is DataTransferState.Working) return
-        dataTransferState = DataTransferState.Working("正在整理 TXT…")
-        val snapshot = entries
-        viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { TextBillManager.writeMonth(context, snapshot, month) } }
-                .fold(
-                    onSuccess = { dataTransferState = DataTransferState.Success("TXT 账单已保存到\n${it.displayPath}", it) },
-                    onFailure = { dataTransferState = DataTransferState.Error(it.message ?: "TXT 导出失败") }
-                )
-        }
-    }
-
-    fun exportExcel(context: Context, month: String) {
-        if (dataTransferState is DataTransferState.Working) return
-        dataTransferState = DataTransferState.Working("正在整理 Excel…")
-        val snapshot = entries
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    ExcelBillManager.writeMonth(context, snapshot, month)
+                if (analyze) dataTransferState = DataTransferState.Working("正在导出 PDF…")
+                val analysis = (report as? PdfAnalysisResult.Ready)?.text
+                val document = withContext(Dispatchers.IO) {
+                    writeBillExport(app, snapshot.copy(aiText = analysis), format, preferenceSnapshot)
                 }
-            }.fold(
-                onSuccess = {
-                    dataTransferState = DataTransferState.Success(
-                        "Excel 账单已保存到\n${it.displayPath}",
-                        it
-                    )
-                },
-                onFailure = {
-                    dataTransferState = DataTransferState.Error(it.message ?: "Excel 导出失败")
+                val title = when {
+                    report !is PdfAnalysisResult.Ready -> "完成"
+                    report.selectionOnly -> "已导出 AI 选取的账单重点"
+                    else -> "已导出含 AI 分析的账单"
                 }
-            )
+                dataTransferState = DataTransferState.Success("${format.label} 账单已保存到\n${document.displayPath}",
+                    document, title = title)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                dataTransferState = DataTransferState.Error(error.message ?: "${format.label} 导出失败")
+            }
         }
     }
-
     fun shareBill(name: String, password: String, startDay: Long, endDay: Long, shareDays: Int) {
         if (sharedBillState is SharedBillState.Working) return
         val (start, end) = normalizedShareRange(startDay, endDay)

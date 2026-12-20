@@ -36,7 +36,7 @@ internal fun assistantLedgerAction(question: String): AssistantLedgerAction? {
         if (draft.isBlank()) draft = compact
         return AssistantLedgerAction.Feedback(text, draft)
     }
-    if (readOnlyChangeRequest.containsMatchIn(compact) || pastChange.containsMatchIn(compact)) return null
+    if (!hasTagIntent(compact) || readOnlyChangeRequest.containsMatchIn(compact) || pastChange.containsMatchIn(compact)) return null
     if (Regex("一键|批量|所有账|全部账|这些账|这几笔|多笔|整个账本|重新识别").containsMatchIn(compact)) return null
     val separator = changeDestination.find(compact)
     val explicitRecordChange = separator != null && changeLead.containsMatchIn(compact)
@@ -147,7 +147,7 @@ internal data class AssistantRelabelPlan(val original: LedgerEntry, val tagId: S
         return when {
             current.type == EntryType.INCOME -> current.copy(incomeSource = tagId)
             else -> {
-                val otherTags = if (!preferences.multiTagSelectionEnabled) emptyList() else current.multiLevelCategories
+                val otherTags = current.multiLevelCategories
                     .map(::canonicalMultiExpenseCategory)
                     .filter { it != assistantExistingTag(current) && it != tagId && isMultiExpenseCategory(it) }
                 current.copy(category = tagId, multiLevelCategory = tagId, multiLevelCategories = listOf(tagId) + otherTags.distinct())

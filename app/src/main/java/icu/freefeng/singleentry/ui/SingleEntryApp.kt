@@ -51,6 +51,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import icu.freefeng.singleentry.BuildConfig
 import icu.freefeng.singleentry.LedgerViewModel
 import icu.freefeng.singleentry.data.AssistantPage
+import icu.freefeng.singleentry.data.AssistantExport
+import icu.freefeng.singleentry.DataTransferState
+import icu.freefeng.singleentry.ui.screens.ExportBillScreen
 import icu.freefeng.singleentry.ui.screens.AnalysisScreen
 import icu.freefeng.singleentry.ui.screens.BudgetManagementScreen
 import icu.freefeng.singleentry.ui.screens.MoreFeatureDialogs
@@ -66,7 +69,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineStart
 
-private enum class AssistantDestination { CHAT, SETTINGS, BUDGET, TAGS, ANALYSIS }
+private enum class AssistantDestination { CHAT, SETTINGS, BUDGET, TAGS, ANALYSIS, EXPORT }
 internal val LocalLedgerDockHeight = staticCompositionLocalOf<Dp?> { null }
 private val clipboardDateLabel = DateTimeFormatter.ofPattern("uuuu年M月d日")
 
@@ -83,6 +86,8 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
     val view = LocalView.current
     val screenState = rememberSaveableStateHolder()
     var assistantDestination by rememberSaveable { mutableStateOf<AssistantDestination?>(null) }
+    var assistantExample by rememberSaveable { mutableStateOf<String?>(null) }
+    var chatExport by remember { mutableStateOf<AssistantExport?>(null) }
     var ledgerManagerClipboardDay by remember { mutableStateOf<Long?>(null) }
     var requestedLedgerDay by remember { mutableStateOf<Long?>(null) }
     fun navigateRoot(tab: RootTab) {
@@ -189,6 +194,12 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
         AssistantDestination.CHAT -> {
             screenState.SaveableStateProvider("assistant-chat") {
                 AssistantChatScreen(
+                    example = assistantExample,
+                    onExampleConsumed = { assistantExample = null },
+                    onExport = {
+                        chatExport = it
+                        assistantDestination = AssistantDestination.EXPORT
+                    },
                     entries = viewModel.entries,
                     places = viewModel.places,
                     preferences = viewModel.preferences,
@@ -204,10 +215,7 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
                             AssistantPage.ANALYSIS -> assistantDestination = AssistantDestination.ANALYSIS
                         }
                     },
-                    onSaveRelabel = { original, updated ->
-                        if (viewModel.entries.firstOrNull { it.id == original.id } != original) false
-                        else viewModel.saveEntry(updated) > 0L
-                    },
+                    bookkeeper = viewModel.assistantBookkeeper,
                     problemUploadState = viewModel.problemUploadState,
                     onUploadProblems = viewModel::uploadProblems,
                     onDismissProblemUploadState = viewModel::dismissProblemUploadState,
@@ -225,8 +233,39 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
             }
             return
         }
+        AssistantDestination.EXPORT -> {
+            val request = chatExport
+            if (request == null) {
+                LaunchedEffect(Unit) { returnToChat() }
+                return
+            }
+            fun closePreview() {
+                chatExport = null
+                returnToChat()
+            }
+            BackHandler { closePreview() }
+            ExportBillScreen(
+                entries = request.selection ?: viewModel.entries,
+                showSpecificTime = viewModel.preferences.showSpecificTime,
+                busy = viewModel.dataTransferState is DataTransferState.Working,
+                dataTransferState = viewModel.dataTransferState,
+                onBack = ::closePreview,
+                onDismissMessage = viewModel::dismissDataTransferMessage,
+                onExport = { snapshot, format -> viewModel.exportBill(context, snapshot, format) },
+                initialRange = request.range, initialFormat = request.format,
+                initialOptions = request.options,
+                selectionOnly = request.selection != null
+            )
+            return
+        }
         AssistantDestination.SETTINGS -> {
-            AssistantSettingsScreen(onBack = { assistantDestination = AssistantDestination.CHAT })
+            AssistantSettingsScreen(
+                onFillExample = { example ->
+                    assistantExample = example
+                    returnToChat()
+                },
+                onBack = ::returnToChat
+            )
             return
         }
         AssistantDestination.BUDGET -> {
@@ -302,10 +341,7 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
                         onSetBillImportDate = viewModel::setBillImportDate,
                         onConfirmBillImport = viewModel::confirmBillImport,
                         onDismissBillImport = viewModel::dismissBillImport,
-                        onExportPdf = { viewModel.exportPdf(context, it) },
-                        onExportExcel = { viewModel.exportExcel(context, it) },
-                        onExportMarkdown = { viewModel.exportMarkdown(context, it) },
-                        onExportText = { viewModel.exportText(context, it) },
+                        onExport = { snapshot, format -> viewModel.exportBill(context, snapshot, format) },
                         onShareBill = viewModel::shareBill,
                         onUpdateSharedBill = viewModel::updateSharedBill,
                         onExtendSharedBill = viewModel::extendSharedBill,
@@ -347,9 +383,9 @@ fun SingleEntryApp(viewModel: LedgerViewModel) {
             titleSpacing = 10.dp,
             title = { Text("${BuildConfig.VERSION_NAME} 更新内容") },
             text = {
-                val paragraph = MaterialTheme.typography.bodyLarge.copy(lineBreak = LineBreak.Heading)
+                val paragraph = MaterialTheme.typography.bodyLarge.copy(lineBreak = LineBreak.Simple)
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    releaseHighlights.forEach { Text(it, style = paragraph) }
+                    releaseHighlights.forEach { Text(it, modifier = Modifier.fillMaxWidth(), style = paragraph) }
                 }
             },
             confirmButton = {

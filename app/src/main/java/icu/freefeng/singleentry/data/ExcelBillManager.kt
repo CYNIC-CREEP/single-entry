@@ -1,17 +1,10 @@
 package icu.freefeng.singleentry.data
 
-import android.content.ContentValues
-import android.content.Context
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
-import androidx.core.content.FileProvider
 import java.io.ByteArrayOutputStream
-import java.io.File
-import java.io.FileOutputStream
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.math.BigDecimal
+import java.time.Instant
+import java.time.YearMonth
+import java.time.ZoneId
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -20,104 +13,95 @@ import java.util.zip.ZipOutputStream
  * bundling a heavyweight spreadsheet runtime into the Android app.
  */
 object ExcelBillManager {
-    private const val MIME_TYPE =
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-
-    fun writeMonth(context: Context, entries: List<LedgerEntry>, month: String): ExportedDocument {
-        val monthEntries = entries
-            .filter { SimpleDateFormat("yyyy-MM", Locale.US).format(Date(it.timestamp)) == month }
-            .sortedBy { it.timestamp }
-        if (monthEntries.none { it.type == EntryType.EXPENSE || it.type == EntryType.INCOME }) {
-            error("这个月没有可以导出的收支账目")
-        }
-
-        val fileName = fileName(month)
-        val bytes = buildWorkbook(monthEntries)
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            writeToMediaStore(context, fileName, bytes)
-        } else {
-            writeToLegacyDownload(context, fileName, bytes)
-        }
-    }
-
-    internal fun fileName(month: String): String {
-        val values = month.split('-')
-        return if (values.size == 2) {
-            "${values[0]}年${values[1].toIntOrNull() ?: values[1]}月账单.xlsx"
-        } else {
-            "$month 账单.xlsx"
-        }
+    internal fun fileName(month: String): String = YearMonth.parse(month).let {
+        "${it.year}年${it.monthValue}月账单.xlsx"
     }
 
     internal fun buildWorkbook(entries: List<LedgerEntry>): ByteArray {
+        val zone = ZoneId.systemDefault()
+        val dates = entries.map { Instant.ofEpochMilli(it.timestamp).atZone(zone).toLocalDate() }
+        val end = requireNotNull(dates.maxOrNull())
+        return buildWorkbook(billExportSnapshot(entries, BillExportRange(dates.min(), end), end, zone))
+    }
+
+    internal fun buildWorkbook(snapshot: BillExportSnapshot): ByteArray {
         val output = ByteArrayOutputStream()
+        val summary = snapshot.options.includeSummary
         ZipOutputStream(output).use { zip ->
-            zip.writeXml("[Content_Types].xml", contentTypesXml)
+            zip.writeXml("[Content_Types].xml", contentTypesXml(summary))
             zip.writeXml("_rels/.rels", rootRelationshipsXml)
-            zip.writeXml("xl/workbook.xml", workbookXml)
-            zip.writeXml("xl/_rels/workbook.xml.rels", workbookRelationshipsXml)
+            zip.writeXml("xl/workbook.xml", workbookXml(summary))
+            zip.writeXml("xl/_rels/workbook.xml.rels", workbookRelationshipsXml(summary))
             zip.writeXml("xl/styles.xml", stylesXml)
-            zip.writeXml("xl/worksheets/sheet1.xml", worksheetXml(entries))
+            // The import reader consumes the first worksheet only. Keep summaries separate.
+            zip.writeXml("xl/worksheets/sheet1.xml", worksheetXml(snapshot))
+            if (summary) zip.writeXml("xl/worksheets/sheet2.xml", summaryXml(snapshot))
         }
         return output.toByteArray()
     }
 
-    private fun worksheetXml(entries: List<LedgerEntry>): String {
-        val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA)
-        val rowCount = entries.size + 1
+    private fun summaryXml(snapshot: BillExportSnapshot): String = buildString {
+        append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+        append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
+        append("""<cols><col min="1" max="1" width="19" customWidth="1"/><col min="2" max="2" width="32" customWidth="1"/></cols><sheetData>""")
+        var row = 0
+        fun entry(label: String, value: Any) {
+            row++
+            append("""<row r="$row">""")
+            append(inlineStringCell("A", row, label, style = 1))
+            when (value) {
+                is Long -> append("""<c r="B$row" s="2" t="n"><v>${BigDecimal.valueOf(value, 2).toPlainString()}</v></c>""")
+                is Int -> append("""<c r="B$row" t="n"><v>$value</v></c>""")
+                else -> append(inlineStringCell("B", row, value.toString()))
+            }
+            append("</row>")
+        }
+        entry("账单范围", "${snapshot.range.start} 至 ${snapshot.range.end}")
+        entry("自然日数", snapshot.calendarDays.toInt())
+        entry("收入（元）", snapshot.incomeCents)
+        entry("支出（元）", snapshot.expenseCents)
+        entry("结余（元）", snapshot.balanceCents)
+        entry("日均支出（元）", snapshot.dailyExpenseCents)
+        entry("收入笔数", snapshot.incomeCount)
+        entry("支出笔数", snapshot.expenseCount)
+        if (snapshot.options.includeNotes) entry("每日备注条数", snapshot.noteCount)
+        append("</sheetData></worksheet>")
+    }
+
+    private fun worksheetXml(snapshot: BillExportSnapshot): String {
+        val table = BillExportTable(snapshot, excel = true)
+        val columns = table.columns
+        val ref = "A1:${columnName(columns.size)}${table.entries.size + 1}"
         return buildString {
             append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
             append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""")
-            append("""<dimension ref="A1:G$rowCount"/>""")
+            append("""<dimension ref="$ref"/>""")
             append("""<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>""")
             append("""<sheetFormatPr defaultRowHeight="20"/>""")
             append("<cols>")
-            append("""<col min="1" max="1" width="19" customWidth="1"/>""")
-            append("""<col min="2" max="2" width="10" customWidth="1"/>""")
-            append("""<col min="3" max="3" width="28" customWidth="1"/>""")
-            append("""<col min="4" max="4" width="14" customWidth="1"/>""")
-            append("""<col min="5" max="5" width="14" customWidth="1"/>""")
-            append("""<col min="6" max="6" width="24" customWidth="1"/>""")
-            append("""<col min="7" max="7" width="32" customWidth="1"/>""")
-            append("</cols>")
-            append("<sheetData>")
+            columns.forEachIndexed { index, column ->
+                val col = index + 1
+                append("""<col min="$col" max="$col" width="${column.width}" customWidth="1"/>""")
+            }
+            append("</cols><sheetData>")
             append("""<row r="1" ht="24" customHeight="1">""")
-            listOf("日期", "类型", "项目", "金额（元）", "标记", "地点", "备注")
-                .forEachIndexed { index, value ->
-                    append(inlineStringCell(columnName(index + 1), 1, value, style = 1))
-                }
+            columns.forEachIndexed { index, column ->
+                append(inlineStringCell(columnName(index + 1), 1, column.header, style = 1))
+            }
             append("</row>")
-            entries.forEachIndexed { index, entry ->
+            table.entries.forEachIndexed { index, entry ->
                 val row = index + 2
-                val typeLabel = when (entry.type) {
-                    EntryType.EXPENSE -> "支出"
-                    EntryType.INCOME -> "收入"
-                    EntryType.NOTE -> "备注"
-                }
-                val signedAmount = when (entry.type) {
-                    EntryType.EXPENSE -> -entry.amountCents / 100.0
-                    EntryType.INCOME -> entry.amountCents / 100.0
-                    EntryType.NOTE -> null
-                }
-                val marker = markerLabelOf(entry).orEmpty()
                 append("""<row r="$row">""")
-                append(inlineStringCell("A", row, dateFormat.format(Date(entry.timestamp))))
-                append(inlineStringCell("B", row, typeLabel))
-                append(inlineStringCell("C", row, entry.title))
-                if (signedAmount != null) {
-                    append(
-                        """<c r="D$row" s="2" t="n"><v>""" +
-                            String.format(Locale.US, "%.2f", signedAmount) +
-                            "</v></c>"
-                    )
+                table.row(entry).forEachIndexed { position, value ->
+                    val column = columnName(position + 1)
+                    if (columns[position].monetary) {
+                        if (value.isNotEmpty()) append("""<c r="$column$row" s="2" t="n"><v>$value</v></c>""")
+                    } else append(inlineStringCell(column, row, value))
                 }
-                append(inlineStringCell("E", row, marker))
-                append(inlineStringCell("F", row, entry.placeName.orEmpty()))
-                append(inlineStringCell("G", row, entry.note))
                 append("</row>")
             }
             append("</sheetData>")
-            append("""<autoFilter ref="A1:G$rowCount"/>""")
+            append("""<autoFilter ref="$ref"/>""")
             append("</worksheet>")
         }
     }
@@ -154,61 +138,14 @@ object ExcelBillManager {
         closeEntry()
     }
 
-    private fun writeToMediaStore(context: Context, fileName: String, bytes: ByteArray): ExportedDocument {
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-            put(MediaStore.Downloads.MIME_TYPE, MIME_TYPE)
-            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/single entry")
-            put(MediaStore.Downloads.IS_PENDING, 1)
-        }
-        val resolver = context.contentResolver
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: error("无法在 Download 中创建 Excel")
-        try {
-            resolver.openOutputStream(uri, "w")?.use { it.write(bytes) }
-                ?: error("无法写入 Excel")
-            resolver.update(
-                uri,
-                ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) },
-                null,
-                null
-            )
-        } catch (error: Throwable) {
-            resolver.delete(uri, null, null)
-            throw error
-        }
-        return ExportedDocument("Download/single entry/$fileName", uri, MIME_TYPE)
-    }
-
-    private fun writeToLegacyDownload(
-        context: Context,
-        fileName: String,
-        bytes: ByteArray
-    ): ExportedDocument {
-        @Suppress("DEPRECATION")
-        val directory = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "single entry"
-        )
-        if (!directory.exists() && !directory.mkdirs()) {
-            error("无法创建 Download/single entry")
-        }
-        val file = File(directory, fileName)
-        FileOutputStream(file).use { it.write(bytes) }
-        return ExportedDocument(
-            file.absolutePath,
-            FileProvider.getUriForFile(context, "${context.packageName}.files", file),
-            MIME_TYPE
-        )
-    }
-
-    private val contentTypesXml = """
+    private fun contentTypesXml(summary: Boolean) = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
           <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
           <Default Extension="xml" ContentType="application/xml"/>
           <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
           <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+          ${if (summary) "<Override PartName=\"/xl/worksheets/sheet2.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>" else ""}
           <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
         </Types>
     """.trimIndent()
@@ -220,20 +157,22 @@ object ExcelBillManager {
         </Relationships>
     """.trimIndent()
 
-    private val workbookXml = """
+    private fun workbookXml(summary: Boolean) = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
           <sheets>
             <sheet name="账单" sheetId="1" r:id="rId1"/>
+            ${if (summary) "<sheet name=\"汇总\" sheetId=\"2\" r:id=\"rId3\"/>" else ""}
           </sheets>
         </workbook>
     """.trimIndent()
 
-    private val workbookRelationshipsXml = """
+    private fun workbookRelationshipsXml(summary: Boolean) = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
           <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
           <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+          ${if (summary) "<Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet2.xml\"/>" else ""}
         </Relationships>
     """.trimIndent()
 

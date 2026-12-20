@@ -76,10 +76,10 @@ git commit -m "Release X.Y.Z"
 git push origin <branch>
 git tag -a vX.Y.Z -m "Release X.Y.Z"
 git push origin vX.Y.Z
-gh release create vX.Y.Z app\build\outputs\apk\release\app-release.apk --title "vX.Y.Z" --notes-file <notes-file>
+gh release create vX.Y.Z output\single-entry-vX.Y.Z-buildN.apk --title "vX.Y.Z" --notes-file <notes-file>
 ```
 
-GitHub 仓库和默认分支应以 `git remote -v` / GitHub 当前状态为准；不要假定分支名。若上传带有用户数据或敏感文件，先停止并确认范围。
+GitHub 仓库和默认分支应以 `git remote -v` / GitHub 当前状态为准；不要假定分支名。文件名中的 X.Y.Z 和 N 分别替换为实际正式版本和构建号，供客户端识别。用户要求先验收时，等待确认上传后再执行发布，使用与验收包 SHA-256 一致的文件。若上传带有用户数据或敏感文件，先停止并确认范围。
 
 ## OpenList 同步上传
 

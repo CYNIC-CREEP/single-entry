@@ -4,10 +4,14 @@
 
 ## 当前版本 / 分支
 
-- 正式版 **1.5.3**，包名 `icu.freefeng.singleentry`，`versionCode=89`，`betaIteration=null`。用户已确认修正更新弹窗后直接发布到 GitHub 和 OpenList。
-- 本次源码基线为 `main` 分支的 `e03854c`。发布前 GitHub、百度网盘和蓝奏云均核对为 1.5.2（77）。
+- 已公开正式版 **1.5.3**，包名 `icu.freefeng.singleentry`，`versionCode=89`，`betaIteration=null`。GitHub、百度网盘、蓝奏云均已完成上传、回读与更新检查。
+- 发布前源码基线为 `main` 分支的 `e03854c`。正式源码与标签 `v1.5.3` 对应 `f12fde0b51717e8d4f9696948d6680bb256e7169`。后续版本构建号须高于 89。
 
 ## 1.5.3 正式发布包
+
+- [GitHub Release](https://github.com/CYNIC-CREEP/single-entry/releases/tag/v1.5.3) 提供签名包和源码包。[百度网盘 1.5.3](https://pan.freefeng.icu/24.Personal/3_SingleEntry/1.5.3) 与蓝奏云项目目录同时保留安装包、源码包及更新说明。OpenList 两端旧清单 1.5.2（77）已备份，在各文件回读成功后切换到 1.5.3（89）。
+- 源码包 `output/single-entry-v1.5.3-source.zip`，20,685,744 字节，SHA-256 为 `B08B8BA22A8F0059959110F1ABC688EA2264BB824AD43342792F5B4722A4F5A0`。源码包中的 361 个文件与发布提交逐项一致。对外更新说明位于 `output/RELEASE_NOTES_1.5.3.md`。
+- `tmp/release-1.5.3/` 保存发布记录、清单备份与下载校验。应用更新检查代码按渠道分别验证构建 77 和 88 能发现 89，89 不重复提示，9 项均通过。旧版记录中的本地 APK 路径为历史路径，本次发布后已按要求清除项目内 29 个旧安装包，保留源码、交付文档、反馈与原始备份。未清理云端历史版本。
 
 - `output/single-entry-v1.5.3-build89.apk`，20,382,392 字节，SHA-256 为 `EEABD2EDD3F571EB2CE05E08FBAD9FFF03F75263A9B326525F9761768601F827`。已核对应用 ID、版本、正式签名、交付哈希、ZIP、DEX 和文件清单，证书与历次包一致。
 - 修复首次更新弹窗的均衡折行，四条短句使用正常正文换行。按 1080 像素屏宽及 2.75 倍密度测算，两款内置字体在应用内最大字号下均可在 848 像素宽度内逐条单行显示。更大的系统字体仍可完整换行。保留按版本记已读的行为。无 ADB 验证。
